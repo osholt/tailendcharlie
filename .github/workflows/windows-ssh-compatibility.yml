@@ -55,7 +55,10 @@ jobs:
           $listenersBefore = @(Get-NetTCPConnection -LocalPort 22 -State Listen -ErrorAction SilentlyContinue).Count
           $bash = Join-Path $env:CYGWIN_ROOT 'bin\bash.exe'
           $cygpath = Join-Path $env:CYGWIN_ROOT 'bin\cygpath.exe'
-          $path = & $cygpath -u (Join-Path $env:GITHUB_WORKSPACE '.github\scripts\windows-ssh-compatibility.sh')
+          $source = Join-Path $env:GITHUB_WORKSPACE '.github\scripts\windows-ssh-compatibility.sh'
+          $testScript = Join-Path $env:RUNNER_TEMP 'windows-ssh-compatibility.sh'
+          [IO.File]::WriteAllText($testScript, [IO.File]::ReadAllText($source).Replace("`r`n", "`n"))
+          $path = & $cygpath -u $testScript
           & $bash --noprofile --norc $path
           if ($LASTEXITCODE -ne 0) { throw "The isolated SSH check exited $LASTEXITCODE" }
           if ((Get-Service sshd -ErrorAction SilentlyContinue).Status -ne $serviceBefore) { throw 'Native service status changed' }
