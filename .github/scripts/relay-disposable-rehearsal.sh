@@ -23,7 +23,17 @@ cleanup() {
         fi
     done
     if test -r "$repo/deploy/compose.rehearsal.yaml"; then
-        (cd "$repo"; "${production_compose[@]}" down --volumes; "${staging_compose[@]}" down --volumes) || true
+        (
+            cd "$repo" || exit
+            if test "$status" -ne 0; then
+                "${staging_compose[@]}" ps --all || true
+                "${staging_compose[@]}" logs --tail 60 || true
+                "${production_compose[@]}" ps --all || true
+                "${production_compose[@]}" logs --tail 60 || true
+            fi
+            "${production_compose[@]}" down --volumes || true
+            "${staging_compose[@]}" down --volumes || true
+        )
         docker network rm ride-relay_default >/dev/null || true
     fi
     if test "$status" -ne 0; then
@@ -60,6 +70,9 @@ for file, scope, domain in [
         scope + 'RIDE_RELAY_CURSOR_SIGNING_KEY': secrets.token_urlsafe(32),
     }
     (root / file).write_text(''.join(f'{k}={v}\n' for k, v in values.items()))
+    for name, value in values.items():
+        if name != domain:
+            print(f'::add-mask::{value}')
 
 caddy = (root / 'Caddyfile').read_text()
 caddy = caddy.replace('{$RIDE_RELAY_DOMAIN} {', 'http://{$RIDE_RELAY_DOMAIN} {')
@@ -141,7 +154,7 @@ grep -Fq 'relay-deploy: refused.' "$root/refusal.log"
 
 deploy() {
     local phase=$1 proof="$root/$1-ssh.log"
-    "$wrapper" -vvv oracle-relay "$phase $revision" 2> "$proof"
+    "$wrapper" -vvv -E "$proof" oracle-relay "$phase $revision"
     grep -Fq 'kex: algorithm: mlkem768x25519-sha256' "$proof"
     grep -Fq 'kex: host key algorithm: ssh-mldsa44-ed25519' "$proof"
     grep -Fq 'signing using ssh-mldsa44-ed25519' "$proof"
