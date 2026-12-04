@@ -8,8 +8,12 @@ cd "$work"
 
 ssh_archive=openssh-10.6p2.tar.gz
 ssl_archive=openssl-3.5.10.tar.gz
-curl -fsSL --retry 3 --max-time 300 -o "$ssh_archive" \
-    "https://ftp.openbsd.org/pub/OpenBSD/OpenSSH/portable/$ssh_archive"
+for mirror in cdn.openbsd.org cloudflare.cdn.openbsd.org mirror.leaseweb.com; do
+    if curl -fsSL --connect-timeout 8 --max-time 60 -o "$ssh_archive" \
+        "https://$mirror/pub/OpenBSD/OpenSSH/portable/$ssh_archive"; then
+        break
+    fi
+done
 curl -fsSL --retry 3 --max-time 300 -o "$ssl_archive" \
     "https://github.com/openssl/openssl/releases/download/openssl-3.5.10/$ssl_archive"
 printf '%s\n' \
