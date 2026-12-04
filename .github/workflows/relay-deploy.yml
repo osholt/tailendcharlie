@@ -25,6 +25,10 @@ on:
         description: Rehearse this full commit SHA on the separate staging relay
         type: string
         default: ''
+      relay_disposable_revision:
+        description: Rehearse both deployment commands on a disposable GitHub-hosted VM
+        type: string
+        default: ''
 
 permissions:
   contents: read
@@ -32,7 +36,7 @@ permissions:
 # Never cancel a deploy in flight. A half-applied deploy is worse than a slow
 # one, and merges to main are sequential anyway.
 concurrency:
-  group: relay-deploy
+  group: ${{ inputs.relay_disposable_revision && format('relay-disposable-{0}', github.run_id) || 'relay-deploy' }}
   cancel-in-progress: false
 
 env:
@@ -41,7 +45,7 @@ env:
 
 jobs:
   test:
-    if: ${{ !inputs.relay_auth_probe && !inputs.relay_staging_revision }}
+    if: ${{ !inputs.relay_auth_probe && !inputs.relay_staging_revision && !inputs.relay_disposable_revision }}
     name: Server test suite
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -59,7 +63,7 @@ jobs:
       - run: uv run pytest
 
   deploy:
-    if: ${{ !inputs.relay_auth_probe && !inputs.relay_staging_revision }}
+    if: ${{ !inputs.relay_auth_probe && !inputs.relay_staging_revision && !inputs.relay_disposable_revision }}
     name: Deploy pre-production, then production
     needs: test
     runs-on: ubuntu-latest
@@ -168,7 +172,7 @@ jobs:
 
 
   relay-auth-probe:
-    if: github.event_name == 'workflow_dispatch' && (inputs.relay_auth_probe || inputs.relay_staging_revision)
+    if: github.event_name == 'workflow_dispatch' && !inputs.relay_disposable_revision && (inputs.relay_auth_probe || inputs.relay_staging_revision)
     name: Verify composite relay SSH authentication
     runs-on: ubuntu-24.04
     timeout-minutes: ${{ inputs.relay_staging_revision && 45 || 16 }}
@@ -245,3 +249,22 @@ jobs:
           grep -Fq 'kex: host key algorithm: ssh-mldsa44-ed25519' "$proof"
           grep -Fq 'signing using ssh-mldsa44-ed25519' "$proof"
           echo "Verified the pinned composite host and user signatures and ML-KEM key exchange."
+
+  relay-disposable-rehearsal:
+    if: github.event_name == 'workflow_dispatch' && inputs.relay_disposable_revision
+    name: Rehearse relay deployment on a disposable VM
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Build the pinned client and server
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends build-essential perl pkg-config zlib1g-dev libpam0g-dev openssh-server netcat-openbsd
+          bash .github/scripts/build-relay-pq-client.sh "$RUNNER_TEMP/relay-pq-client" rehearsal
+      - name: Verify staging, promotion, and cleanup through composite SSH
+        env:
+          REHEARSAL_REVISION: ${{ inputs.relay_disposable_revision }}
+        run: bash .github/scripts/relay-disposable-rehearsal.sh
