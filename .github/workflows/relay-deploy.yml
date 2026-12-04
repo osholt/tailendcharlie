@@ -218,7 +218,7 @@ jobs:
     if: github.event_name == 'workflow_dispatch' && (inputs.relay_auth_probe || inputs.relay_staging_revision)
     name: Verify composite relay SSH authentication
     runs-on: ubuntu-24.04
-    timeout-minutes: 16
+    timeout-minutes: ${{ inputs.relay_staging_revision && 45 || 16 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
