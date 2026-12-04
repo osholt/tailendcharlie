@@ -193,6 +193,36 @@ repository: `RELAY_DEPLOY_SSH_KEY`, `RELAY_DEPLOY_HOST`, `RELAY_DEPLOY_USER`
 and `RELAY_DEPLOY_KNOWN_HOSTS`. The workflow writes them into an `~/.ssh/config`
 alias so no command line ever carries an address.
 
+### Opt-in composite SSH deployment
+
+The existing path remains available while the replacement is qualified. The
+composite path uses the existing public SSH endpoint with a separate restricted
+P-384 transport key. Its fixed command connects only to the composite listener
+on loopback. The inner authorization uses a separate ML-DSA-44/Ed25519 key and
+the same root-owned deploy command and restrictions as the established path.
+
+Configure `RELAY_PQ_TRANSPORT_KEY`, `RELAY_PQ_DEPLOY_KEY` and `RELAY_PQ_HOST_PIN`
+as GitHub Actions secrets for production. Use the existing outer hostname and
+host pin. During the release window, give the verified composite key its
+restricted deployment command and set the repository variable
+`RELAY_PQ_DEPLOY_ENABLED` to `true` after its authentication and staging checks.
+
+The manual rehearsal and every release use a fresh GitHub-hosted VM.
+It generates its own loopback SSH keys and database values, deploys the
+requested main commit through the composite listener, runs the usual smoke
+test and tears down the staging services. A separate production job can load
+the production keys only after the staging job and server tests succeed. The
+authentication-only probe uses its own restricted credentials.
+
+Workflow-only changes can merge without triggering a deployment. Use the
+manual staging input to validate a full commit SHA from main. The production
+workflow can be started manually from main after the rehearsal passes.
+
+After verifying the production commit from outside the relay, retire the
+old deploy authorization and secret with the independent administrator
+access still available. Until retirement, clearing the variable selects the
+established credential for the next run.
+
 Three things live on the host and are not deployed by git, because a deploy must
 not be able to rewrite the thing that authorises it:
 
