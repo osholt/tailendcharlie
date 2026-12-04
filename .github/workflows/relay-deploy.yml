@@ -34,10 +34,6 @@ concurrency:
   group: ${{ (inputs.relay_auth_probe || inputs.relay_staging_revision) && format('relay-rehearsal-{0}', github.run_id) || 'relay-deploy' }}
   cancel-in-progress: false
 
-env:
-  SERVER_DIR: apps/server
-  RELAY_BASE_URL: https://relay.tailendcharlie.app
-
 jobs:
   test:
     if: github.ref == 'refs/heads/main' && !inputs.relay_auth_probe && !inputs.relay_staging_revision
@@ -79,8 +75,8 @@ jobs:
       - name: Build the pinned composite SSH client
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends build-essential perl pkg-config zlib1g-dev netcat-openbsd
-          bash .github/scripts/build-relay-pq-client.sh "$RUNNER_TEMP/relay-pq-client"
+          sudo apt-get install -y --no-install-recommends build-essential perl pkg-config zlib1g-dev libpam0g-dev openssh-server netcat-openbsd
+          bash .github/scripts/build-relay-pq-client.sh "$RUNNER_TEMP/relay-pq-client" rehearsal
       - name: Run the staging deployment and smoke test
         run: bash .github/scripts/relay-disposable-staging.sh
 
@@ -178,6 +174,7 @@ jobs:
       # config on 2 August.
       - name: Verify production from outside
         env:
+          RELAY_BASE_URL: https://relay.tailendcharlie.app
           EXPECTED_COMMIT: ${{ github.sha }}
         run: |
           set -euo pipefail

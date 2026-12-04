@@ -6,9 +6,12 @@ test "${RUNNER_ENVIRONMENT:-}" = github-hosted
 test ! -e /etc/relay-deploy.conf
 revision=${REHEARSAL_REVISION:?a full main commit is required}
 [[ "$revision" =~ ^[0-9a-f]{40}$ ]]
+bundle="$RUNNER_TEMP/relay-pq-client"
+for executable in ssh ssh-keygen sshd libexec/sshd-session libexec/sshd-auth; do
+    test -x "$bundle/$executable" || { echo "Missing rehearsal SSH tool: $executable" >&2; exit 1; }
+done
 root=$(mktemp -d "$RUNNER_TEMP/relay-rehearsal.XXXXXX")
 workspace=$PWD
-bundle="$RUNNER_TEMP/relay-pq-client"
 repo="$root/checkout"
 guard=/usr/local/bin/relay-disposable-deploy
 test ! -e "$guard"

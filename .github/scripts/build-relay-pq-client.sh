@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
-# Build a client for the relay canary without changing the runner's system SSH.
+# Build the pinned relay SSH tools without replacing system binaries.
 set -euo pipefail
 destination=${1:?provide the client directory}
+mode=${2:-client}
+case "$mode" in client|rehearsal) ;; *) exit 2 ;; esac
 work=$(mktemp -d "${RUNNER_TEMP:?}/relay-ssh-build.XXXXXX")
 trap 'rm -rf -- "$work"' EXIT
 cd "$work"
@@ -28,7 +30,12 @@ if [ "$jobs" -gt 4 ]; then
     jobs=4
 fi
 exec 3>&2
-trap 'rc=$?; tail -80 "$RUNNER_TEMP/relay-pq-build.log" >&3; exit "$rc"' ERR
+show_build_failure() {
+    local status=$?
+    tail -80 "$RUNNER_TEMP/relay-pq-build.log" >&3 || true
+    exit "$status"
+}
+trap show_build_failure ERR
 {
     cd "$work/openssl-3.5.10"
     ./Configure linux-x86_64 --prefix="$work/crypto" --libdir=lib no-shared no-tests no-docs
@@ -36,10 +43,23 @@ trap 'rc=$?; tail -80 "$RUNNER_TEMP/relay-pq-build.log" >&3; exit "$rc"' ERR
     make install_sw
 
     cd "$work/openssh-10.6p2"
+    options=(--with-ssl-dir="$work/crypto")
+    targets=(ssh)
+    if [ "$mode" = rehearsal ]; then
+        options+=(--libexecdir="$destination/libexec" --with-pam
+            --with-privsep-path="$destination/empty")
+        targets+=(sshd sshd-session sshd-auth ssh-keygen)
+    fi
     CFLAGS='-O2 -D_FORTIFY_SOURCE=3 -fstack-protector-strong' LDFLAGS='-Wl,-z,relro,-z,now' \
-        ./configure --with-ssl-dir="$work/crypto"
-    make -j"$jobs" ssh
+        ./configure "${options[@]}"
+    make -j"$jobs" "${targets[@]}"
     install -D -m 0755 ssh "$destination/ssh"
+    if [ "$mode" = rehearsal ]; then
+        install -D -m 0755 ssh-keygen "$destination/ssh-keygen"
+        install -D -m 0755 sshd "$destination/sshd"
+        install -D -m 0755 sshd-session "$destination/libexec/sshd-session"
+        install -D -m 0755 sshd-auth "$destination/libexec/sshd-auth"
+    fi
 } > "$RUNNER_TEMP/relay-pq-build.log" 2>&1
 trap - ERR
 linkage=$(ldd "$destination/ssh")
