@@ -16,6 +16,11 @@ on:
       - 'deploy/**'
       - '.github/workflows/relay-deploy.yml'
   workflow_dispatch:
+    inputs:
+      relay_auth_probe:
+        description: Verify composite SSH authentication without deploying
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -32,6 +37,7 @@ env:
 
 jobs:
   test:
+    if: ${{ !inputs.relay_auth_probe }}
     name: Server test suite
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -49,6 +55,7 @@ jobs:
       - run: uv run pytest
 
   deploy:
+    if: ${{ !inputs.relay_auth_probe }}
     name: Deploy pre-production, then production
     needs: test
     runs-on: ubuntu-latest
@@ -154,3 +161,41 @@ jobs:
               raise SystemExit(f"invalid server protocol: {protocol!r}")
           print(f"relay serving {deployed}, protocol {protocol}")
           PY
+
+
+  relay-auth-probe:
+    if: github.event_name == 'workflow_dispatch' && inputs.relay_auth_probe
+    name: Verify composite relay SSH authentication
+    runs-on: ubuntu-24.04
+    timeout-minutes: 16
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Build the pinned composite SSH client
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends build-essential perl pkg-config zlib1g-dev
+          bash .github/scripts/build-relay-pq-client.sh "$RUNNER_TEMP/relay-pq-client"
+      - name: Authenticate with temporary canary credentials
+        env:
+          RELAY_DEPLOY_HOST: ${{ secrets.RELAY_DEPLOY_HOST }}
+          RELAY_DEPLOY_USER: ${{ secrets.RELAY_DEPLOY_USER }}
+          RELAY_DEPLOY_KNOWN_HOSTS: ${{ secrets.RELAY_DEPLOY_KNOWN_HOSTS }}
+          RELAY_PQ_HOST_PIN: ${{ secrets.RELAY_PQ_PROBE_HOST_PIN }}
+          RELAY_PQ_TRANSPORT_KEY: ${{ secrets.RELAY_PQ_PROBE_TRANSPORT_KEY }}
+          RELAY_PQ_DEPLOY_KEY: ${{ secrets.RELAY_PQ_PROBE_DEPLOY_KEY }}
+        run: |
+          set -euo pipefail
+          wrapper=$(bash .github/scripts/relay-pq-ci-config.sh "$RUNNER_TEMP/relay-pq-client/ssh")
+          trap 'rm -rf -- "$(dirname "$wrapper")"' EXIT
+          proof="$RUNNER_TEMP/relay-auth-probe.log"
+          if ! result=$("$wrapper" -vvv oracle-relay pqc-ci-authentication-canary 2>"$proof"); then
+            echo "::error::could not authenticate through the pinned relay listeners"
+            exit 1
+          fi
+          test "$result" = relay-pq-authenticated
+          grep -Fq 'kex: algorithm: mlkem768x25519-sha256' "$proof"
+          grep -Fq 'kex: host key algorithm: ssh-mldsa44-ed25519' "$proof"
+          grep -Fq 'signing using ssh-mldsa44-ed25519' "$proof"
+          echo "Verified the pinned composite host and user signatures and ML-KEM key exchange."

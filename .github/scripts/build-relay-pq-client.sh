@@ -1,0 +1,48 @@
+#!/usr/bin/env bash
+# Build a client for the relay canary without changing the runner's system SSH.
+set -euo pipefail
+destination=${1:?provide the client directory}
+work=$(mktemp -d "${RUNNER_TEMP:?}/relay-ssh-build.XXXXXX")
+trap 'rm -rf -- "$work"' EXIT
+cd "$work"
+
+ssh_archive=openssh-10.6p2.tar.gz
+ssl_archive=openssl-3.5.10.tar.gz
+curl -fsSL --retry 3 --max-time 300 -o "$ssh_archive" \
+    "https://ftp.openbsd.org/pub/OpenBSD/OpenSSH/portable/$ssh_archive"
+curl -fsSL --retry 3 --max-time 300 -o "$ssl_archive" \
+    "https://github.com/openssl/openssl/releases/download/openssl-3.5.10/$ssl_archive"
+printf '%s\n' \
+    "9ae44872090cf2f06b3cf9ff147e7f16f309671340763ed2f99248398ae29d5b  $ssh_archive" \
+    "809c73022dfbda5dc7c6c6908cb838d59cbbace61c02f4e6b5cbf0b3c456ca03  $ssl_archive" \
+    | sha256sum -c -
+tar -xzf "$ssh_archive"
+tar -xzf "$ssl_archive"
+
+jobs=$(getconf _NPROCESSORS_ONLN)
+if [ "$jobs" -gt 4 ]; then
+    jobs=4
+fi
+exec 3>&2
+trap 'rc=$?; tail -80 "$RUNNER_TEMP/relay-pq-build.log" >&3; exit "$rc"' ERR
+{
+    cd "$work/openssl-3.5.10"
+    ./Configure linux-x86_64 --prefix="$work/crypto" --libdir=lib no-shared no-tests no-docs
+    make -j"$jobs" build_sw
+    make install_sw
+
+    cd "$work/openssh-10.6p2"
+    CFLAGS='-O2 -D_FORTIFY_SOURCE=3 -fstack-protector-strong' LDFLAGS='-Wl,-z,relro,-z,now' \
+        ./configure --with-ssl-dir="$work/crypto"
+    make -j"$jobs" ssh
+    install -D -m 0755 ssh "$destination/ssh"
+} > "$RUNNER_TEMP/relay-pq-build.log" 2>&1
+trap - ERR
+linkage=$(ldd "$destination/ssh")
+if grep -E 'lib(ssl|crypto)\.so|not found' <<<"$linkage"; then
+    echo "Unexpected dynamic crypto dependency in relay SSH client" >&2
+    exit 1
+fi
+"$destination/ssh" -V
+"$destination/ssh" -Q key | grep -Fx ssh-mldsa44-ed25519
+"$destination/ssh" -Q kex | grep -Fx mlkem768x25519-sha256
