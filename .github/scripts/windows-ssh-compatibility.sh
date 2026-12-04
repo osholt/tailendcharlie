@@ -10,7 +10,11 @@ ssh -Q key | grep -Fx ssh-mldsa44-ed25519
 ssh -Q kex | grep -Fx mlkem768x25519-sha256
 test -d /var/empty || install -d -m 0755 /var/empty
 
-work=$(mktemp -d /tmp/windows-pq-ssh.XXXXXX)
+user=$(id -un)
+login_home=$(getent passwd "$user" | cut -d: -f6)
+[[ "$login_home" == /home/* && -d "$login_home" ]]
+chmod go-w "$login_home"
+work=$(mktemp -d "$login_home/windows-pq-ssh.XXXXXX")
 listener=
 cleanup() {
     local result=$?
@@ -52,7 +56,7 @@ for attempt in {1..10}; do
     if grep -Fq 'Server listening on 127.0.0.1 port 22222' "$work/server.log"; then break; fi
     sleep 1
 done
-client=(ssh -F /dev/null -l "$(id -un)" -p 22222 -i "$work/client"
+client=(ssh -F /dev/null -l "$user" -p 22222 -i "$work/client"
     -o "UserKnownHostsFile=$work/known_hosts" -o GlobalKnownHostsFile=/dev/null
     -o StrictHostKeyChecking=yes -o BatchMode=yes -o IdentitiesOnly=yes -o IdentityAgent=none
     -o HostKeyAlgorithms=ssh-mldsa44-ed25519 -o PubkeyAcceptedAlgorithms=ssh-mldsa44-ed25519
