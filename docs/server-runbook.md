@@ -202,16 +202,17 @@ on loopback. The inner authorization uses a separate ML-DSA-44/Ed25519 key and
 the same root-owned deploy command and restrictions as the established path.
 
 Configure `RELAY_PQ_TRANSPORT_KEY`, `RELAY_PQ_DEPLOY_KEY` and `RELAY_PQ_HOST_PIN`
-as GitHub Actions secrets. Use the existing outer hostname and host pin. Verify
-authentication and the staging smoke test before setting the repository
-variable `RELAY_PQ_DEPLOY_ENABLED` to `true`. Both staging and production
-then use the pinned composite client. An unavailable composite key or client
-stops that deployment.
+as GitHub Actions secrets for production. Use the existing outer hostname and
+host pin. Provision an independent staging host with its own `RELAY_PQ_STAGING_*`
+secrets and an inner authorization scoped to `staging`. Verify authentication
+and the manual staging smoke test before setting the repository variable
+`RELAY_PQ_DEPLOY_ENABLED` to `true`.
 
-The manual staging rehearsal uses a separate relay and separate
-`RELAY_PQ_STAGING_*` secrets. It rejects a staging endpoint that resolves
-to a production address. The authentication-only probe continues to test
-the production listener with probe-only keys.
+The manual rehearsal and each opt-in release run staging on the separate
+host. Both refuse a staging address that overlaps production. The release
+loads the production composite key only after the staging smoke test passes.
+A composite-path failure stops the release. The authentication-only probe
+continues to use its own probe-only keys.
 
 After verifying the production commit from outside the relay, retire the
 old deploy authorization and secret with the independent administrator

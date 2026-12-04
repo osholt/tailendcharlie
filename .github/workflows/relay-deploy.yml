@@ -78,21 +78,23 @@ jobs:
           sudo apt-get install -y --no-install-recommends build-essential perl pkg-config zlib1g-dev
           bash .github/scripts/build-relay-pq-client.sh "$RUNNER_TEMP/relay-pq-client"
 
-      - name: Configure the composite deploy key
+      - name: Smoke test pre-production on the separate relay
         if: vars.RELAY_PQ_DEPLOY_ENABLED == 'true'
-        id: composite-ssh
         env:
-          RELAY_DEPLOY_HOST: ${{ secrets.RELAY_DEPLOY_HOST }}
-          RELAY_DEPLOY_USER: ${{ secrets.RELAY_DEPLOY_USER }}
-          RELAY_DEPLOY_KNOWN_HOSTS: ${{ secrets.RELAY_DEPLOY_KNOWN_HOSTS }}
-          RELAY_PQ_HOST_PIN: ${{ secrets.RELAY_PQ_HOST_PIN }}
-          RELAY_PQ_TRANSPORT_KEY: ${{ secrets.RELAY_PQ_TRANSPORT_KEY }}
-          RELAY_PQ_DEPLOY_KEY: ${{ secrets.RELAY_PQ_DEPLOY_KEY }}
+          PRODUCTION_HOST: ${{ secrets.RELAY_DEPLOY_HOST }}
+          RELAY_DEPLOY_HOST: ${{ secrets.RELAY_PQ_STAGING_HOST }}
+          RELAY_DEPLOY_USER: ${{ secrets.RELAY_PQ_STAGING_USER }}
+          RELAY_DEPLOY_KNOWN_HOSTS: ${{ secrets.RELAY_PQ_STAGING_KNOWN_HOSTS }}
+          RELAY_PQ_HOST_PIN: ${{ secrets.RELAY_PQ_STAGING_HOST_PIN }}
+          RELAY_PQ_TRANSPORT_KEY: ${{ secrets.RELAY_PQ_STAGING_TRANSPORT_KEY }}
+          RELAY_PQ_DEPLOY_KEY: ${{ secrets.RELAY_PQ_STAGING_DEPLOY_KEY }}
+          DEPLOY_COMMIT: ${{ github.sha }}
         run: |
           set -euo pipefail
+          bash .github/scripts/require-separate-relay.sh "$PRODUCTION_HOST" "$RELAY_DEPLOY_HOST"
           wrapper=$(bash .github/scripts/relay-pq-ci-config.sh "$RUNNER_TEMP/relay-pq-client/ssh")
-          test -x "$wrapper"
-          printf 'wrapper=%s\n' "$wrapper" >> "$GITHUB_OUTPUT"
+          trap 'rm -rf -- "$(dirname "$wrapper")"' EXIT
+          "$wrapper" oracle-relay "staging $DEPLOY_COMMIT"
 
       - name: Configure the deploy key
         if: vars.RELAY_PQ_DEPLOY_ENABLED != 'true'
@@ -140,18 +142,36 @@ jobs:
       # port, and relay-deploy.sh refuses any commit that is not already on
       # main. See deploy/relay-deploy-command.
       - name: Deploy pre-production and smoke test it
+        if: vars.RELAY_PQ_DEPLOY_ENABLED != 'true'
         env:
-          RELAY_SSH: ${{ vars.RELAY_PQ_DEPLOY_ENABLED != 'true' && 'ssh' || steps.composite-ssh.outputs.wrapper }}
           DEPLOY_COMMIT: ${{ github.sha }}
         run: |
-          "${RELAY_SSH:?missing SSH client}" oracle-relay "staging $DEPLOY_COMMIT"
+          # shellcheck disable=SC2029
+          ssh oracle-relay "staging $DEPLOY_COMMIT"
 
       - name: Promote to production
+        if: vars.RELAY_PQ_DEPLOY_ENABLED != 'true'
         env:
-          RELAY_SSH: ${{ vars.RELAY_PQ_DEPLOY_ENABLED != 'true' && 'ssh' || steps.composite-ssh.outputs.wrapper }}
           DEPLOY_COMMIT: ${{ github.sha }}
         run: |
-          "${RELAY_SSH:?missing SSH client}" oracle-relay "production $DEPLOY_COMMIT"
+          # shellcheck disable=SC2029
+          ssh oracle-relay "production $DEPLOY_COMMIT"
+
+      - name: Promote to production over composite SSH
+        if: vars.RELAY_PQ_DEPLOY_ENABLED == 'true'
+        env:
+          RELAY_DEPLOY_HOST: ${{ secrets.RELAY_DEPLOY_HOST }}
+          RELAY_DEPLOY_USER: ${{ secrets.RELAY_DEPLOY_USER }}
+          RELAY_DEPLOY_KNOWN_HOSTS: ${{ secrets.RELAY_DEPLOY_KNOWN_HOSTS }}
+          RELAY_PQ_HOST_PIN: ${{ secrets.RELAY_PQ_HOST_PIN }}
+          RELAY_PQ_TRANSPORT_KEY: ${{ secrets.RELAY_PQ_TRANSPORT_KEY }}
+          RELAY_PQ_DEPLOY_KEY: ${{ secrets.RELAY_PQ_DEPLOY_KEY }}
+          DEPLOY_COMMIT: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          wrapper=$(bash .github/scripts/relay-pq-ci-config.sh "$RUNNER_TEMP/relay-pq-client/ssh")
+          trap 'rm -rf -- "$(dirname "$wrapper")"' EXIT
+          "$wrapper" oracle-relay "production $DEPLOY_COMMIT"
 
       # From outside the box, over the public name a rider's phone uses. The
       # box reporting its own success is what silently served a stale Caddy
@@ -203,17 +223,6 @@ jobs:
           print(f"relay serving {deployed}, protocol {protocol}")
           PY
 
-
-      - name: Remove temporary composite deploy credentials
-        if: always() && steps.composite-ssh.outputs.wrapper != ''
-        env:
-          RELAY_SSH: ${{ steps.composite-ssh.outputs.wrapper }}
-        run: |
-          case "$RELAY_SSH" in
-            "$RUNNER_TEMP"/relay-pq.*/ssh) rm -rf -- "$(dirname "$RELAY_SSH")" ;;
-            *) echo "Unexpected temporary credential directory" >&2; exit 1 ;;
-          esac
-
   relay-auth-probe:
     if: github.event_name == 'workflow_dispatch' && (inputs.relay_auth_probe || inputs.relay_staging_revision)
     name: Verify composite relay SSH authentication
@@ -246,19 +255,7 @@ jobs:
         run: |
           set -euo pipefail
           if [ -n "$STAGING_REVISION" ]; then
-            [[ "$RELAY_DEPLOY_HOST" =~ ^[a-zA-Z0-9:.][-a-zA-Z0-9:.]*$ ]] \
-              && [[ "$RELAY_PQ_STAGING_HOST" =~ ^[a-zA-Z0-9:.][-a-zA-Z0-9:.]*$ ]] || {
-                echo "::error::configure a separate staging relay"
-                exit 1
-              }
-            production_ips=$(getent ahosts "$RELAY_DEPLOY_HOST" | awk '{print $1}' | sort -u)
-            staging_ips=$(getent ahosts "$RELAY_PQ_STAGING_HOST" | awk '{print $1}' | sort -u)
-            test -n "$production_ips" && test -n "$staging_ips" || exit 1
-            shared_ips=$(comm -12 <(printf '%s\n' "$production_ips") <(printf '%s\n' "$staging_ips"))
-            if [ -n "$shared_ips" ]; then
-              echo "::error::the staging and production relays resolve to a shared address"
-              exit 1
-            fi
+            bash .github/scripts/require-separate-relay.sh "$RELAY_DEPLOY_HOST" "$RELAY_PQ_STAGING_HOST"
             export RELAY_DEPLOY_HOST="$RELAY_PQ_STAGING_HOST"
             export RELAY_DEPLOY_USER="$RELAY_PQ_STAGING_USER"
             export RELAY_DEPLOY_KNOWN_HOSTS="$RELAY_PQ_STAGING_KNOWN_HOSTS"
