@@ -203,16 +203,20 @@ the same root-owned deploy command and restrictions as the established path.
 
 Configure `RELAY_PQ_TRANSPORT_KEY`, `RELAY_PQ_DEPLOY_KEY` and `RELAY_PQ_HOST_PIN`
 as GitHub Actions secrets for production. Use the existing outer hostname and
-host pin. Provision an independent staging host with its own `RELAY_PQ_STAGING_*`
-secrets and an inner authorization scoped to `staging`. Verify authentication
-and the manual staging smoke test before setting the repository variable
-`RELAY_PQ_DEPLOY_ENABLED` to `true`.
+host pin. During the release window, give the verified composite key its
+restricted deployment command and set the repository variable
+`RELAY_PQ_DEPLOY_ENABLED` to `true` after its authentication and staging checks.
 
-The manual rehearsal and each opt-in release run staging on the separate
-host. Both refuse a staging address that overlaps production. The release
-loads the production composite key only after the staging smoke test passes.
-A composite-path failure stops the release. The authentication-only probe
-continues to use its own probe-only keys.
+The manual rehearsal and every release use a fresh GitHub-hosted VM.
+It generates its own loopback SSH keys and database values, deploys the
+requested main commit through the composite listener, runs the usual smoke
+test and tears down the staging services. A separate production job can load
+the production keys only after the staging job and server tests succeed. The
+authentication-only probe uses its own restricted credentials.
+
+Workflow-only changes can merge without triggering a deployment. Use the
+manual staging input to validate a full commit SHA from main. The production
+workflow can be started manually from main after the rehearsal passes.
 
 After verifying the production commit from outside the relay, retire the
 old deploy authorization and secret with the independent administrator

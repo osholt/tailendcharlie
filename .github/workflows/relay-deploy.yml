@@ -14,7 +14,6 @@ on:
     paths:
       - 'apps/server/**'
       - 'deploy/**'
-      - '.github/workflows/relay-deploy.yml'
   workflow_dispatch:
     inputs:
       relay_auth_probe:
@@ -22,7 +21,7 @@ on:
         type: boolean
         default: false
       relay_staging_revision:
-        description: Rehearse this full commit SHA on the separate staging relay
+        description: Rehearse this full main commit SHA on a disposable staging runner
         type: string
         default: ''
 
@@ -32,7 +31,7 @@ permissions:
 # Never cancel a deploy in flight. A half-applied deploy is worse than a slow
 # one, and merges to main are sequential anyway.
 concurrency:
-  group: relay-deploy
+  group: ${{ (inputs.relay_auth_probe || inputs.relay_staging_revision) && format('relay-rehearsal-{0}', github.run_id) || 'relay-deploy' }}
   cancel-in-progress: false
 
 env:
@@ -41,7 +40,7 @@ env:
 
 jobs:
   test:
-    if: ${{ !inputs.relay_auth_probe && !inputs.relay_staging_revision }}
+    if: github.ref == 'refs/heads/main' && !inputs.relay_auth_probe && !inputs.relay_staging_revision
     name: Server test suite
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -58,10 +57,39 @@ jobs:
       - run: uv sync --frozen --extra dev
       - run: uv run pytest
 
+  stage:
+    name: Rehearse composite SSH on a disposable relay
+    if: >-
+      inputs.relay_staging_revision ||
+      (github.ref == 'refs/heads/main' && !inputs.relay_auth_probe)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      REHEARSAL_REVISION: ${{ inputs.relay_staging_revision || github.sha }}
+    steps:
+      - name: Validate the requested commit
+        run: |
+          [[ "$REHEARSAL_REVISION" =~ ^[0-9a-f]{40}$ ]] || {
+            echo "::error::staging requires a full main commit SHA"
+            exit 1
+          }
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Build the pinned composite SSH client
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends build-essential perl pkg-config zlib1g-dev netcat-openbsd
+          bash .github/scripts/build-relay-pq-client.sh "$RUNNER_TEMP/relay-pq-client"
+      - name: Run the staging deployment and smoke test
+        run: bash .github/scripts/relay-disposable-staging.sh
+
   deploy:
-    if: ${{ !inputs.relay_auth_probe && !inputs.relay_staging_revision }}
-    name: Deploy pre-production, then production
-    needs: test
+    name: Promote the verified relay build
+    needs: [test, stage]
+    if: >-
+      github.ref == 'refs/heads/main' && !inputs.relay_auth_probe &&
+      !inputs.relay_staging_revision
     runs-on: ubuntu-latest
     # A cold `docker build` on the relay's two shared cores is the slow part.
     timeout-minutes: 45
@@ -77,24 +105,6 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends build-essential perl pkg-config zlib1g-dev
           bash .github/scripts/build-relay-pq-client.sh "$RUNNER_TEMP/relay-pq-client"
-
-      - name: Smoke test pre-production on the separate relay
-        if: vars.RELAY_PQ_DEPLOY_ENABLED == 'true'
-        env:
-          PRODUCTION_HOST: ${{ secrets.RELAY_DEPLOY_HOST }}
-          RELAY_DEPLOY_HOST: ${{ secrets.RELAY_PQ_STAGING_HOST }}
-          RELAY_DEPLOY_USER: ${{ secrets.RELAY_PQ_STAGING_USER }}
-          RELAY_DEPLOY_KNOWN_HOSTS: ${{ secrets.RELAY_PQ_STAGING_KNOWN_HOSTS }}
-          RELAY_PQ_HOST_PIN: ${{ secrets.RELAY_PQ_STAGING_HOST_PIN }}
-          RELAY_PQ_TRANSPORT_KEY: ${{ secrets.RELAY_PQ_STAGING_TRANSPORT_KEY }}
-          RELAY_PQ_DEPLOY_KEY: ${{ secrets.RELAY_PQ_STAGING_DEPLOY_KEY }}
-          DEPLOY_COMMIT: ${{ github.sha }}
-        run: |
-          set -euo pipefail
-          bash .github/scripts/require-separate-relay.sh "$PRODUCTION_HOST" "$RELAY_DEPLOY_HOST"
-          wrapper=$(bash .github/scripts/relay-pq-ci-config.sh "$RUNNER_TEMP/relay-pq-client/ssh")
-          trap 'rm -rf -- "$(dirname "$wrapper")"' EXIT
-          "$wrapper" oracle-relay "staging $DEPLOY_COMMIT"
 
       - name: Configure the deploy key
         if: vars.RELAY_PQ_DEPLOY_ENABLED != 'true'
@@ -137,18 +147,8 @@ jobs:
           } > ~/.ssh/config
           chmod 600 ~/.ssh/config
 
-      # The key is restricted with command=, so these two words are the entire
-      # vocabulary it has. It cannot open a shell, read a file or forward a
-      # port, and relay-deploy.sh refuses any commit that is not already on
-      # main. See deploy/relay-deploy-command.
-      - name: Deploy pre-production and smoke test it
-        if: vars.RELAY_PQ_DEPLOY_ENABLED != 'true'
-        env:
-          DEPLOY_COMMIT: ${{ github.sha }}
-        run: |
-          # shellcheck disable=SC2029
-          ssh oracle-relay "staging $DEPLOY_COMMIT"
-
+      # Both key paths are restricted by the relay's installed command.
+      # The candidate commit has already passed the stage job on another VM.
       - name: Promote to production
         if: vars.RELAY_PQ_DEPLOY_ENABLED != 'true'
         env:
@@ -224,10 +224,10 @@ jobs:
           PY
 
   relay-auth-probe:
-    if: github.event_name == 'workflow_dispatch' && (inputs.relay_auth_probe || inputs.relay_staging_revision)
+    if: github.event_name == 'workflow_dispatch' && inputs.relay_auth_probe && !inputs.relay_staging_revision
     name: Verify composite relay SSH authentication
     runs-on: ubuntu-24.04
-    timeout-minutes: ${{ inputs.relay_staging_revision && 45 || 16 }}
+    timeout-minutes: 16
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -239,52 +239,22 @@ jobs:
           bash .github/scripts/build-relay-pq-client.sh "$RUNNER_TEMP/relay-pq-client"
       - name: Authenticate with temporary rehearsal credentials
         env:
-          STAGING_REVISION: ${{ inputs.relay_staging_revision }}
           RELAY_DEPLOY_HOST: ${{ secrets.RELAY_DEPLOY_HOST }}
           RELAY_DEPLOY_USER: ${{ secrets.RELAY_DEPLOY_USER }}
           RELAY_DEPLOY_KNOWN_HOSTS: ${{ secrets.RELAY_DEPLOY_KNOWN_HOSTS }}
           RELAY_PQ_HOST_PIN: ${{ secrets.RELAY_PQ_PROBE_HOST_PIN }}
           RELAY_PQ_TRANSPORT_KEY: ${{ secrets.RELAY_PQ_PROBE_TRANSPORT_KEY }}
           RELAY_PQ_DEPLOY_KEY: ${{ secrets.RELAY_PQ_PROBE_DEPLOY_KEY }}
-          RELAY_PQ_STAGING_HOST: ${{ secrets.RELAY_PQ_STAGING_HOST }}
-          RELAY_PQ_STAGING_USER: ${{ secrets.RELAY_PQ_STAGING_USER }}
-          RELAY_PQ_STAGING_KNOWN_HOSTS: ${{ secrets.RELAY_PQ_STAGING_KNOWN_HOSTS }}
-          RELAY_PQ_STAGING_HOST_PIN: ${{ secrets.RELAY_PQ_STAGING_HOST_PIN }}
-          RELAY_PQ_STAGING_TRANSPORT_KEY: ${{ secrets.RELAY_PQ_STAGING_TRANSPORT_KEY }}
-          RELAY_PQ_STAGING_DEPLOY_KEY: ${{ secrets.RELAY_PQ_STAGING_DEPLOY_KEY }}
         run: |
           set -euo pipefail
-          if [ -n "$STAGING_REVISION" ]; then
-            bash .github/scripts/require-separate-relay.sh "$RELAY_DEPLOY_HOST" "$RELAY_PQ_STAGING_HOST"
-            export RELAY_DEPLOY_HOST="$RELAY_PQ_STAGING_HOST"
-            export RELAY_DEPLOY_USER="$RELAY_PQ_STAGING_USER"
-            export RELAY_DEPLOY_KNOWN_HOSTS="$RELAY_PQ_STAGING_KNOWN_HOSTS"
-            export RELAY_PQ_HOST_PIN="$RELAY_PQ_STAGING_HOST_PIN"
-            export RELAY_PQ_TRANSPORT_KEY="$RELAY_PQ_STAGING_TRANSPORT_KEY"
-            export RELAY_PQ_DEPLOY_KEY="$RELAY_PQ_STAGING_DEPLOY_KEY"
-          fi
           wrapper=$(bash .github/scripts/relay-pq-ci-config.sh "$RUNNER_TEMP/relay-pq-client/ssh")
           trap 'rm -rf -- "$(dirname "$wrapper")"' EXIT
           proof="$RUNNER_TEMP/relay-auth-probe.log"
-          if [ -n "$STAGING_REVISION" ]; then
-            [[ "$STAGING_REVISION" =~ ^[0-9a-f]{40}$ ]] || {
-              echo "::error::pre-production rehearsal requires a full commit SHA"
-              exit 1
-            }
-            staging_log="$RUNNER_TEMP/relay-pq-staging.log"
-            if ! "$wrapper" -vvv oracle-relay "staging $STAGING_REVISION" >"$staging_log" 2>"$proof"; then
-              echo "::error::pre-production rehearsal failed"
-              exit 1
-            fi
-            grep -Fqx "==> Deployed staging at $STAGING_REVISION" "$staging_log"
-            echo "Verified pre-production deployment and smoke test for $STAGING_REVISION."
-          else
-            if ! result=$("$wrapper" -vvv oracle-relay pqc-ci-authentication-canary 2>"$proof"); then
-              echo "::error::could not authenticate through the pinned relay listeners"
-              exit 1
-            fi
-            test "$result" = relay-pq-authenticated
+          if ! result=$("$wrapper" -vvv oracle-relay pqc-ci-authentication-canary 2>"$proof"); then
+            echo "::error::could not authenticate through the pinned relay listeners"
+            exit 1
           fi
+          test "$result" = relay-pq-authenticated
           grep -Fq 'kex: algorithm: mlkem768x25519-sha256' "$proof"
           grep -Fq 'kex: host key algorithm: ssh-mldsa44-ed25519' "$proof"
           grep -Fq 'signing using ssh-mldsa44-ed25519' "$proof"
