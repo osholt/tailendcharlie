@@ -47,9 +47,15 @@ cleanup() {
 }
 trap cleanup EXIT
 
-git clone --quiet --no-tags --single-branch --branch main "https://github.com/${GITHUB_REPOSITORY}.git" "$repo"
-git -C "$repo" merge-base --is-ancestor "$revision" origin/main
-git -C "$repo" checkout --quiet --detach "$revision"
+# Docker preserves COPY modes. Source files must be readable by the image's
+# unprivileged user. The parent directory and generated credentials stay private.
+(
+    umask 022
+    git clone --quiet --no-tags --single-branch --branch main "https://github.com/${GITHUB_REPOSITORY}.git" "$repo"
+    git -C "$repo" merge-base --is-ancestor "$revision" origin/main
+    git -C "$repo" checkout --quiet --detach "$revision"
+)
+test "$(stat -c %a "$repo/apps/server/pyproject.toml")" = 644
 sudo install -m 0755 "$repo/deploy/relay-deploy-command" "$guard"
 mkdir "$root/state"
 
@@ -78,6 +84,7 @@ caddy = (root / 'Caddyfile').read_text()
 caddy = caddy.replace('{$RIDE_RELAY_DOMAIN} {', 'http://{$RIDE_RELAY_DOMAIN} {')
 caddy = caddy.replace('relay.balloon-crumbs.tailendcharlie.app {', 'http://auxiliary.invalid {')
 (root / 'Caddyfile.rehearsal').write_text(caddy)
+(root / 'Caddyfile.rehearsal').chmod(0o644)
 PY
 cat > "$repo/deploy/compose.rehearsal.yaml" <<'YAML'
 services:
