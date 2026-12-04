@@ -208,6 +208,11 @@ variable `RELAY_PQ_DEPLOY_ENABLED` to `true`. Both staging and production
 then use the pinned composite client. An unavailable composite key or client
 stops that deployment.
 
+The manual staging rehearsal uses a separate relay and separate
+`RELAY_PQ_STAGING_*` secrets. It rejects a staging endpoint that resolves
+to a production address. The authentication-only probe continues to test
+the production listener with probe-only keys.
+
 After verifying the production commit from outside the relay, retire the
 old deploy authorization and secret with the independent administrator
 access still available. Until retirement, clearing the variable selects the
