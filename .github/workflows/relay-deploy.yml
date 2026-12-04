@@ -22,7 +22,7 @@ on:
         type: boolean
         default: false
       relay_staging_revision:
-        description: Rehearse only pre-production for this full commit SHA
+        description: Rehearse this full commit SHA on the separate staging relay
         type: string
         default: ''
 
@@ -190,8 +190,35 @@ jobs:
           RELAY_PQ_HOST_PIN: ${{ secrets.RELAY_PQ_PROBE_HOST_PIN }}
           RELAY_PQ_TRANSPORT_KEY: ${{ secrets.RELAY_PQ_PROBE_TRANSPORT_KEY }}
           RELAY_PQ_DEPLOY_KEY: ${{ secrets.RELAY_PQ_PROBE_DEPLOY_KEY }}
+          RELAY_PQ_STAGING_HOST: ${{ secrets.RELAY_PQ_STAGING_HOST }}
+          RELAY_PQ_STAGING_USER: ${{ secrets.RELAY_PQ_STAGING_USER }}
+          RELAY_PQ_STAGING_KNOWN_HOSTS: ${{ secrets.RELAY_PQ_STAGING_KNOWN_HOSTS }}
+          RELAY_PQ_STAGING_HOST_PIN: ${{ secrets.RELAY_PQ_STAGING_HOST_PIN }}
+          RELAY_PQ_STAGING_TRANSPORT_KEY: ${{ secrets.RELAY_PQ_STAGING_TRANSPORT_KEY }}
+          RELAY_PQ_STAGING_DEPLOY_KEY: ${{ secrets.RELAY_PQ_STAGING_DEPLOY_KEY }}
         run: |
           set -euo pipefail
+          if [ -n "$STAGING_REVISION" ]; then
+            [[ "$RELAY_DEPLOY_HOST" =~ ^[a-zA-Z0-9:.][-a-zA-Z0-9:.]*$ ]] \
+              && [[ "$RELAY_PQ_STAGING_HOST" =~ ^[a-zA-Z0-9:.][-a-zA-Z0-9:.]*$ ]] || {
+                echo "::error::configure a separate staging relay"
+                exit 1
+              }
+            production_ips=$(getent ahosts "$RELAY_DEPLOY_HOST" | awk '{print $1}' | sort -u)
+            staging_ips=$(getent ahosts "$RELAY_PQ_STAGING_HOST" | awk '{print $1}' | sort -u)
+            test -n "$production_ips" && test -n "$staging_ips" || exit 1
+            shared_ips=$(comm -12 <(printf '%s\n' "$production_ips") <(printf '%s\n' "$staging_ips"))
+            if [ -n "$shared_ips" ]; then
+              echo "::error::the staging and production relays resolve to a shared address"
+              exit 1
+            fi
+            export RELAY_DEPLOY_HOST="$RELAY_PQ_STAGING_HOST"
+            export RELAY_DEPLOY_USER="$RELAY_PQ_STAGING_USER"
+            export RELAY_DEPLOY_KNOWN_HOSTS="$RELAY_PQ_STAGING_KNOWN_HOSTS"
+            export RELAY_PQ_HOST_PIN="$RELAY_PQ_STAGING_HOST_PIN"
+            export RELAY_PQ_TRANSPORT_KEY="$RELAY_PQ_STAGING_TRANSPORT_KEY"
+            export RELAY_PQ_DEPLOY_KEY="$RELAY_PQ_STAGING_DEPLOY_KEY"
+          fi
           wrapper=$(bash .github/scripts/relay-pq-ci-config.sh "$RUNNER_TEMP/relay-pq-client/ssh")
           trap 'rm -rf -- "$(dirname "$wrapper")"' EXIT
           proof="$RUNNER_TEMP/relay-auth-probe.log"
