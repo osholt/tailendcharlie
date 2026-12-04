@@ -66,7 +66,36 @@ jobs:
     # A cold `docker build` on the relay's two shared cores is the slow part.
     timeout-minutes: 45
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        if: vars.RELAY_PQ_DEPLOY_ENABLED == 'true'
+        with:
+          persist-credentials: false
+
+      - name: Build the pinned composite SSH client
+        if: vars.RELAY_PQ_DEPLOY_ENABLED == 'true'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends build-essential perl pkg-config zlib1g-dev
+          bash .github/scripts/build-relay-pq-client.sh "$RUNNER_TEMP/relay-pq-client"
+
+      - name: Configure the composite deploy key
+        if: vars.RELAY_PQ_DEPLOY_ENABLED == 'true'
+        id: composite-ssh
+        env:
+          RELAY_DEPLOY_HOST: ${{ secrets.RELAY_DEPLOY_HOST }}
+          RELAY_DEPLOY_USER: ${{ secrets.RELAY_DEPLOY_USER }}
+          RELAY_DEPLOY_KNOWN_HOSTS: ${{ secrets.RELAY_DEPLOY_KNOWN_HOSTS }}
+          RELAY_PQ_HOST_PIN: ${{ secrets.RELAY_PQ_HOST_PIN }}
+          RELAY_PQ_TRANSPORT_KEY: ${{ secrets.RELAY_PQ_TRANSPORT_KEY }}
+          RELAY_PQ_DEPLOY_KEY: ${{ secrets.RELAY_PQ_DEPLOY_KEY }}
+        run: |
+          set -euo pipefail
+          wrapper=$(bash .github/scripts/relay-pq-ci-config.sh "$RUNNER_TEMP/relay-pq-client/ssh")
+          test -x "$wrapper"
+          printf 'wrapper=%s\n' "$wrapper" >> "$GITHUB_OUTPUT"
+
       - name: Configure the deploy key
+        if: vars.RELAY_PQ_DEPLOY_ENABLED != 'true'
         env:
           DEPLOY_KEY: ${{ secrets.RELAY_DEPLOY_SSH_KEY }}
           KNOWN_HOSTS: ${{ secrets.RELAY_DEPLOY_KNOWN_HOSTS }}
@@ -111,10 +140,18 @@ jobs:
       # port, and relay-deploy.sh refuses any commit that is not already on
       # main. See deploy/relay-deploy-command.
       - name: Deploy pre-production and smoke test it
-        run: ssh oracle-relay "staging ${{ github.sha }}"
+        env:
+          RELAY_SSH: ${{ vars.RELAY_PQ_DEPLOY_ENABLED != 'true' && 'ssh' || steps.composite-ssh.outputs.wrapper }}
+          DEPLOY_COMMIT: ${{ github.sha }}
+        run: |
+          "${RELAY_SSH:?missing SSH client}" oracle-relay "staging $DEPLOY_COMMIT"
 
       - name: Promote to production
-        run: ssh oracle-relay "production ${{ github.sha }}"
+        env:
+          RELAY_SSH: ${{ vars.RELAY_PQ_DEPLOY_ENABLED != 'true' && 'ssh' || steps.composite-ssh.outputs.wrapper }}
+          DEPLOY_COMMIT: ${{ github.sha }}
+        run: |
+          "${RELAY_SSH:?missing SSH client}" oracle-relay "production $DEPLOY_COMMIT"
 
       # From outside the box, over the public name a rider's phone uses. The
       # box reporting its own success is what silently served a stale Caddy
@@ -166,6 +203,16 @@ jobs:
           print(f"relay serving {deployed}, protocol {protocol}")
           PY
 
+
+      - name: Remove temporary composite deploy credentials
+        if: always() && steps.composite-ssh.outputs.wrapper != ''
+        env:
+          RELAY_SSH: ${{ steps.composite-ssh.outputs.wrapper }}
+        run: |
+          case "$RELAY_SSH" in
+            "$RUNNER_TEMP"/relay-pq.*/ssh) rm -rf -- "$(dirname "$RELAY_SSH")" ;;
+            *) echo "Unexpected temporary credential directory" >&2; exit 1 ;;
+          esac
 
   relay-auth-probe:
     if: github.event_name == 'workflow_dispatch' && (inputs.relay_auth_probe || inputs.relay_staging_revision)

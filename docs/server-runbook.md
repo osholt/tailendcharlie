@@ -193,6 +193,26 @@ repository: `RELAY_DEPLOY_SSH_KEY`, `RELAY_DEPLOY_HOST`, `RELAY_DEPLOY_USER`
 and `RELAY_DEPLOY_KNOWN_HOSTS`. The workflow writes them into an `~/.ssh/config`
 alias so no command line ever carries an address.
 
+### Opt-in composite SSH deployment
+
+The existing path remains available while the replacement is qualified. The
+composite path uses the existing public SSH endpoint with a separate restricted
+P-384 transport key. Its fixed command connects only to the composite listener
+on loopback. The inner authorization uses a separate ML-DSA-44/Ed25519 key and
+the same root-owned deploy command and restrictions as the established path.
+
+Configure `RELAY_PQ_TRANSPORT_KEY`, `RELAY_PQ_DEPLOY_KEY` and `RELAY_PQ_HOST_PIN`
+as GitHub Actions secrets. Use the existing outer hostname and host pin. Verify
+authentication and the staging smoke test before setting the repository
+variable `RELAY_PQ_DEPLOY_ENABLED` to `true`. Both staging and production
+then use the pinned composite client. An unavailable composite key or client
+stops that deployment.
+
+After verifying the production commit from outside the relay, retire the
+old deploy authorization and secret with the independent administrator
+access still available. Until retirement, clearing the variable selects the
+established credential for the next run.
+
 Three things live on the host and are not deployed by git, because a deploy must
 not be able to rewrite the thing that authorises it:
 
