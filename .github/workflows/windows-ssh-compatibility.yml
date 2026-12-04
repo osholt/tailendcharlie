@@ -1,0 +1,63 @@
+name: Windows SSH compatibility bench
+on:
+  push:
+    branches: [codex/windows-pq-compatibility]
+permissions:
+  contents: read
+jobs:
+  windows-ssh:
+    name: Test published Windows SSH packages in isolation
+    runs-on: windows-2025
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Inventory native build and verify preview archive
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $native = Join-Path $env:WINDIR 'System32\OpenSSH\ssh.exe'
+          if (Test-Path $native) {
+            & $native -V
+            & $native -Q kex | Where-Object { $_ -match '^(mlkem|sntrup)' }
+            & $native -Q key | Where-Object { $_ -match 'mldsa' }
+          }
+          $package = Join-Path $env:RUNNER_TEMP 'win64-preview.zip'
+          Invoke-WebRequest -Uri 'https://github.com/PowerShell/Win32-OpenSSH/releases/download/10.4.0.0p1-Preview/OpenSSH-Win64.zip' -OutFile $package
+          $expected = 'b67ff8becd203502190ec42ac7787c24c2cd3325ed7700485fe7a1c83d2a7957'
+          if ((Get-FileHash -Algorithm SHA256 $package).Hash -ine $expected) { throw 'Preview digest mismatch' }
+          $preview = Join-Path $env:RUNNER_TEMP 'win64-preview'
+          Expand-Archive $package $preview
+          $client = Join-Path $preview 'OpenSSH-Win64\ssh.exe'
+          Write-Output "Preview Authenticode: $((Get-AuthenticodeSignature $client).Status)"
+          & $client -V
+          Write-Output 'Preview key exchange:'
+          & $client -Q kex | Where-Object { $_ -match '^(mlkem|sntrup)' }
+          Write-Output 'Preview composite signature algorithms:'
+          & $client -Q key | Where-Object { $_ -match 'mldsa' }
+      - name: Install authenticated Cygwin packages on the disposable VM
+        id: cygwin
+        uses: cygwin/cygwin-install-action@5a1b0cd107181fa6bb6bf3f90d500f4fb3132f18 # v7
+        with:
+          packages: openssh openssl
+          add-to-path: 'false'
+          check-installer-sig: 'true'
+          check-sig: 'true'
+          check-hash: 'true'
+      - name: Verify a loopback composite login
+        shell: pwsh
+        env:
+          CYGWIN_ROOT: ${{ steps.cygwin.outputs.root }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $serviceBefore = (Get-Service sshd -ErrorAction SilentlyContinue).Status
+          $listenersBefore = @(Get-NetTCPConnection -LocalPort 22 -State Listen -ErrorAction SilentlyContinue).Count
+          $bash = Join-Path $env:CYGWIN_ROOT 'bin\bash.exe'
+          $cygpath = Join-Path $env:CYGWIN_ROOT 'bin\cygpath.exe'
+          $path = & $cygpath -u (Join-Path $env:GITHUB_WORKSPACE '.github\scripts\windows-ssh-compatibility.sh')
+          & $bash --noprofile --norc $path
+          if ($LASTEXITCODE -ne 0) { throw "The isolated SSH check exited $LASTEXITCODE" }
+          if ((Get-Service sshd -ErrorAction SilentlyContinue).Status -ne $serviceBefore) { throw 'Native service status changed' }
+          if (@(Get-NetTCPConnection -LocalPort 22 -State Listen -ErrorAction SilentlyContinue).Count -ne $listenersBefore) { throw 'Port 22 listeners changed' }
+          Write-Output 'Native sshd service and port 22 state match the baseline.'
