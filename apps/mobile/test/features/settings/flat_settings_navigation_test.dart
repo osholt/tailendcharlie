@@ -42,8 +42,6 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byType(BottomSheet), findsNothing);
     expect(find.text('Settings'), findsOneWidget);
-    await tester.tap(find.text('Profile'));
-    await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('open-rider-profile')));
     await tester.pumpAndSettle();
     expect(find.text('Rider profile'), findsOneWidget);

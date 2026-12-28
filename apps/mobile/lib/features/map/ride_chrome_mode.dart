@@ -46,6 +46,10 @@ class RideChromeStateMachine {
   /// while it agrees with [_moving].
   DateTime? _crossedAt;
 
+  /// Whether the bike is moving, ride or no ride: Free Roam is one mode, and a
+  /// rider following a route through it is still a rider on the move.
+  bool get isMoving => _moving;
+
   RideChromeMode get mode => !_hasRide
       ? RideChromeMode.freeRoam
       : !_rideStarted

@@ -35,7 +35,10 @@ import '../../services/solo_navigation_reroute.dart';
 import '../../services/spoken_audio_mode.dart';
 import '../../services/spoken_guidance.dart';
 import '../../services/spoken_guidance_schedule.dart';
+import '../../app/tec_theme.dart';
+import '../map/host_map_bar.dart';
 import '../map/maneuver_diagnostics.dart';
+import '../map/map_menu_sheet.dart';
 import '../map/ride_map_feature.dart';
 
 /// The live map the app opens on (#405).
@@ -848,74 +851,91 @@ class _HomeMapBackdropState extends State<HomeMapBackdrop>
           // Widget tests and plugin-less builds. Named so a test can assert the
           // home screen is map-first without standing up a platform map.
           //
-          // The chrome is drawn here too. It reaches riders through the map's
-          // AppBar now, and a build with no platform map must not therefore
-          // lose its search field and its way into Settings.
+          // The bar is drawn here too: a build with no platform map must not
+          // therefore lose its search field and its way into Settings.
           Scaffold(
-            appBar: chrome == null
-                ? null
-                : AppBar(
-                    toolbarHeight: rideMapToolbarHeight(
-                      landscape:
-                          MediaQuery.orientationOf(context) ==
-                          Orientation.landscape,
-                    ),
-                    titleSpacing: 12,
-                    title: chrome.title,
-                    actions: [
-                      ...chrome.actions,
-                      if (chrome.menuActions.isNotEmpty)
-                        PopupMenuButton<HostMapMenuAction>(
-                          key: const Key('home-more-actions'),
-                          tooltip: 'Ride and map',
-                          onSelected: (action) => action.onSelected?.call(),
-                          itemBuilder: (_) => [
-                            if (chrome.onOpenRideLibrary != null)
-                              PopupMenuItem(
-                                value: HostMapMenuAction(
-                                  id: 'home-ride-library',
-                                  label: 'Ride library',
-                                  icon: Icons.route,
-                                  onSelected: chrome.onOpenRideLibrary,
-                                ),
-                                child: const Text('Ride library'),
+            body: Stack(
+              fit: StackFit.expand,
+              children: [
+                const ColoredBox(
+                  key: Key('home-map-unavailable'),
+                  color: TecColors.background,
+                ),
+                if (chrome != null)
+                  Positioned(
+                    left: hostMapBarMargin,
+                    right: hostMapBarMargin,
+                    bottom: hostMapBarMargin,
+                    child: SafeArea(
+                      top: false,
+                      child: HostMapBar(
+                        menuKey: const Key('home-more-actions'),
+                        search: chrome.title,
+                        actions: chrome.actions,
+                        onMenu: () => unawaited(
+                          showMapMenuSheet(
+                            context,
+                            sections: [
+                              (
+                                null,
+                                [
+                                  for (final action in chrome.menuActions)
+                                    MapMenuEntry(
+                                      key: Key(action.id),
+                                      icon: action.icon,
+                                      label: action.label,
+                                      onSelected: action.onSelected,
+                                    ),
+                                  if (chrome.onOpenRideLibrary case final open?)
+                                    MapMenuEntry(
+                                      key: const Key('home-ride-library'),
+                                      icon: Icons.collections_bookmark_outlined,
+                                      label: 'Ride library',
+                                      onSelected: open,
+                                    ),
+                                ],
                               ),
-                            for (final action in chrome.menuActions)
-                              PopupMenuItem(
-                                key: Key(action.id),
-                                value: action,
-                                enabled: action.onSelected != null,
-                                child: Text(action.label),
-                              ),
-                          ],
-                        )
-                      else if (chrome.onMore != null)
-                        IconButton(
-                          key: const Key('home-more-actions'),
-                          tooltip: 'More',
-                          onPressed: chrome.onMore,
-                          icon: const Icon(Icons.more_horiz),
+                            ],
+                          ),
                         ),
-                    ],
+                      ),
+                    ),
                   ),
-            body: const ColoredBox(
-              key: Key('home-map-unavailable'),
-              color: Color(0xFF141A22),
+              ],
             ),
           ),
         if (_offerLocation)
-          Positioned(
-            right: 12,
-            bottom: 12 + widget.bottomInset,
+          Positioned.fill(
             child: SafeArea(
-              child: FilledButton.tonalIcon(
-                key: const Key('home-show-my-location'),
-                onPressed: _location == null || _requesting
-                    ? null
-                    : _requestLocation,
-                icon: const Icon(Icons.my_location),
-                // Words, not a bare icon (#306).
-                label: const Text('Show my location'),
+              child: Padding(
+                padding: EdgeInsets.fromLTRB(
+                  hostMapBarMargin,
+                  hostMapBarMargin,
+                  hostMapBarMargin,
+                  widget.bottomInset +
+                      hostMapBarMargin +
+                      (chrome == null || widget.navigating
+                          ? 0
+                          : hostMapBarHeight + TecSize.gap),
+                ),
+                child: Align(
+                  // Above the bar while the map is being browsed. Following a
+                  // route there is a dock of unknown height down there instead,
+                  // and a turn card at the top, so it takes the middle.
+                  alignment: widget.navigating
+                      ? Alignment.centerRight
+                      : Alignment.bottomRight,
+                  child: FloatingActionButton.extended(
+                    key: const Key('home-show-my-location'),
+                    heroTag: 'home-show-my-location',
+                    onPressed: _location == null || _requesting
+                        ? null
+                        : _requestLocation,
+                    icon: const Icon(Icons.my_location),
+                    // Words, not a bare icon (#306).
+                    label: const Text('Show my location'),
+                  ),
+                ),
               ),
             ),
           ),

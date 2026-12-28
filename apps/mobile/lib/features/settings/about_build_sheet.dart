@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../../app/tec_theme.dart';
 import '../../services/build_identity.dart';
 
 /// The build a tester is actually running, in one readable place.
@@ -62,7 +63,7 @@ class AboutBuildSheet extends StatelessWidget {
           const Text(
             'Quote these details in every bug report so the fix lands against '
             'the right code.',
-            style: TextStyle(color: Color(0xFF98A3B1)),
+            style: TextStyle(color: TecColors.textMuted),
           ),
           const SizedBox(height: 18),
           _BuildDetail(
@@ -111,19 +112,13 @@ class AboutBuildSheet extends StatelessWidget {
             label: const Text('Copy build details for a bug report'),
           ),
           const SizedBox(height: 22),
-          Text(
-            'BETA SUPPORT',
-            style: Theme.of(context).textTheme.labelLarge?.copyWith(
-              color: const Color(0xFF8D98A7),
-              letterSpacing: 1.1,
-            ),
-          ),
+          Text('Beta support', style: Theme.of(context).textTheme.titleMedium),
           const SizedBox(height: 8),
           const Text(
             'Questions, bugs or feedback: ${BuildIdentity.betaSupportEmail}. '
             'This is a beta, not an emergency service.',
             key: Key('about-beta-support'),
-            style: TextStyle(color: Color(0xFF98A3B1)),
+            style: TextStyle(color: TecColors.textMuted),
           ),
           const SizedBox(height: 10),
           OutlinedButton.icon(
@@ -134,11 +129,8 @@ class AboutBuildSheet extends StatelessWidget {
           ),
           const SizedBox(height: 22),
           Text(
-            'TESTER UPDATES',
-            style: Theme.of(context).textTheme.labelLarge?.copyWith(
-              color: const Color(0xFF8D98A7),
-              letterSpacing: 1.1,
-            ),
+            'Tester updates',
+            style: Theme.of(context).textTheme.titleMedium,
           ),
           const SizedBox(height: 8),
           TesterUpdateNotice(
@@ -232,7 +224,7 @@ class TesterUpdateNotice extends StatelessWidget {
       ),
       TesterUpdateState.unknown => (
         Icons.help_outline,
-        const Color(0xFF8D98A7),
+        TecColors.textMuted,
         'Build age unknown',
       ),
     };
@@ -256,7 +248,7 @@ class TesterUpdateNotice extends StatelessWidget {
                 const SizedBox(height: 4),
                 Text(
                   _detail(),
-                  style: const TextStyle(color: Color(0xFF98A3B1)),
+                  style: const TextStyle(color: TecColors.textMuted),
                 ),
               ],
             ),
@@ -374,10 +366,13 @@ class _BuildDetail extends StatelessWidget {
     padding: const EdgeInsets.symmetric(vertical: 6),
     child: Row(
       children: [
-        Icon(icon, size: 18, color: const Color(0xFF8D98A7)),
+        Icon(icon, size: 18, color: TecColors.textMuted),
         const SizedBox(width: 12),
         Expanded(
-          child: Text(label, style: const TextStyle(color: Color(0xFF98A3B1))),
+          child: Text(
+            label,
+            style: const TextStyle(color: TecColors.textMuted),
+          ),
         ),
         Flexible(
           child: Text(

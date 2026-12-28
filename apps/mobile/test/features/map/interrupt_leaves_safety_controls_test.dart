@@ -171,9 +171,13 @@ void main() {
       find.byKey(const Key('quick-message-interrupt')),
     );
     // It has to remain unmissable: reserving the action band must not turn it
-    // into a strip. The top offset is the status bar inset the overlay's own
-    // SafeArea leaves.
-    expect(overlay.top, lessThan(80));
+    // into a strip. It starts under the turn card and the speed beside it, which
+    // are one row, and covers neither.
+    final speed = tester.getRect(
+      find.byKey(const Key('speed-compass-cluster')),
+    );
+    expect(overlay.top, lessThanOrEqualTo(8 + 102 + 8));
+    expect(overlay.top, greaterThan(speed.top + 102));
     // 0.5 before the ETA strip joined the bottom band (#848): the band is what
     // the overlay stops short of, and it is a strip taller.
     expect(
@@ -202,6 +206,14 @@ void main() {
       size: const Size(844, 390),
     );
 
+    // Leave is across the screen from the dock here, so clearing the dock's
+    // column is not enough.
+    expect(
+      tester
+          .getRect(find.byKey(const Key('quick-message-interrupt')))
+          .overlaps(tester.getRect(find.byKey(const Key('leave-ride-button')))),
+      isFalse,
+    );
     await tester.tap(find.byKey(const Key('leave-ride-button')));
     await tester.pumpAndSettle();
 

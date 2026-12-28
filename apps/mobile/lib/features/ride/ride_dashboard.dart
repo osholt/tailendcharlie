@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:share_plus/share_plus.dart';
 
+import '../../app/tec_theme.dart';
 import '../../controllers/distance_unit_controller.dart';
 import '../../controllers/internet_relay_controller.dart';
 import '../../controllers/ride_controller.dart';
@@ -16,6 +17,7 @@ import '../../services/ride_connectivity_summary.dart';
 import '../../services/transport_evidence_ledger.dart';
 import '../internet/internet_relay_status_card.dart';
 import '../nearby/relay_status_card.dart';
+import '../settings/settings_group.dart';
 import 'ride_invitation_qr_sheet.dart';
 import 'marker_assistance_widgets.dart';
 
@@ -25,7 +27,6 @@ class RideDashboard extends StatelessWidget {
     required this.controller,
     required this.distanceUnits,
     required this.rideActions,
-    required this.onOpenRoster,
     this.relayController,
     this.transportEvidence,
     this.markerAssistanceController,
@@ -40,7 +41,6 @@ class RideDashboard extends StatelessWidget {
   final RideController controller;
   final DistanceUnitController distanceUnits;
   final Widget rideActions;
-  final VoidCallback onOpenRoster;
   final NearbyRelayController? relayController;
 
   /// Which route delivered each update from the other riders (#855), for the
@@ -69,7 +69,7 @@ class RideDashboard extends StatelessWidget {
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Tail End Charlie'),
+        title: const Text('Ride'),
         backgroundColor: Colors.transparent,
       ),
       body: AnimatedBuilder(
@@ -77,95 +77,110 @@ class RideDashboard extends StatelessWidget {
         builder: (context, _) => Center(
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 760),
-            child: ListView(
-              padding: const EdgeInsets.fromLTRB(18, 8, 18, 40),
-              children: [
-                _RideHeader(
-                  rideCode: session.rideCode,
-                  displayName: session.displayName,
-                  role: controller.session!.role,
-                  coordinationMode: mode,
-                  onRoleChanged: controller.setRole,
-                ),
-                rideActions,
-                if (!isSolo) ...[
-                  const SizedBox(height: 14),
-                  _ConnectionCard(
-                    controller: controller,
-                    onOpenRoster: onOpenRoster,
+            child: CardTheme(
+              // The same card as the groups between them.
+              data: Theme.of(
+                context,
+              ).cardTheme.copyWith(color: TecColors.surface1),
+              child: ListView(
+                padding: const EdgeInsets.fromLTRB(16, 8, 16, 28),
+                children: [
+                  _RideHeader(
+                    rideCode: session.rideCode,
+                    displayName: session.displayName,
+                    role: controller.session!.role,
+                    coordinationMode: mode,
+                    onRoleChanged: controller.setRole,
                   ),
-                ],
-                // One answer above the per-channel cards (#174). Three accurate
-                // cards that disagreed left a rider unable to tell whether the
-                // app was working; the channels keep their own detail below.
-                if (!isSolo) ...[
-                  if (sharingStatus case final sharingStatus?) ...[
-                    const SizedBox(height: 14),
-                    sharingStatus,
-                  ],
-                  if (connectivity case final connectivity?) ...[
-                    const SizedBox(height: 14),
-                    _ConnectivitySummaryCard(summary: connectivity),
-                  ],
-                  if (relayController case final relayController?) ...[
-                    const SizedBox(height: 14),
-                    RelayStatusCard(
-                      controller: relayController,
-                      evidence: transportEvidence,
+                  rideActions,
+                  // One answer above the per-channel cards (#174). Three accurate
+                  // cards that disagreed left a rider unable to tell whether the
+                  // app was working; the channels keep their own detail below.
+                  if (!isSolo)
+                    _CardSection(
+                      title: 'Connection',
+                      children: [
+                        ?sharingStatus,
+                        if (connectivity case final connectivity?)
+                          _ConnectivitySummaryCard(summary: connectivity),
+                        if (internetRelayController case final internet?)
+                          InternetRelayStatusCard(controller: internet),
+                        if (relayController case final relay?)
+                          RelayStatusCard(
+                            controller: relay,
+                            evidence: transportEvidence,
+                          ),
+                        _EventQueueCard(controller: controller),
+                      ],
                     ),
-                  ],
-                  if (internetRelayController
-                      case final internetRelayController?) ...[
-                    const SizedBox(height: 14),
-                    InternetRelayStatusCard(
-                      controller: internetRelayController,
+                  if (serviceWarning case final warning?)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 24),
+                      child: _ServiceWarning(message: warning),
                     ),
-                  ],
-                ],
-                if (serviceWarning case final warning?) ...[
-                  const SizedBox(height: 14),
-                  _ServiceWarning(message: warning),
-                ],
-                if (usesMarkers) ...[
-                  const SizedBox(height: 14),
-                  if (markerAssistanceController case final assistance?) ...[
-                    MarkerAssistancePrompt(
-                      controller: assistance,
-                      distanceUnit: distanceUnits.value,
+                  if (usesMarkers)
+                    _CardSection(
+                      title: 'Marking',
+                      children: [
+                        if (markerAssistanceController case final assistance?
+                            when assistance.hasSuggestion)
+                          MarkerAssistancePrompt(
+                            controller: assistance,
+                            distanceUnit: distanceUnits.value,
+                          ),
+                        _MarkerCard(controller: controller),
+                        MarkerStatisticsCard(
+                          summary: controller.markingSummary,
+                        ),
+                      ],
                     ),
-                    if (assistance.hasSuggestion) const SizedBox(height: 14),
-                  ],
-                  _MarkerCard(controller: controller),
-                  const SizedBox(height: 14),
-                  MarkerStatisticsCard(summary: controller.markingSummary),
-                ],
-                if (!isSolo) ...[
-                  const SizedBox(height: 22),
-                  Text(
-                    'QUICK MESSAGES',
-                    style: Theme.of(context).textTheme.labelLarge?.copyWith(
-                      color: const Color(0xFF8D98A7),
-                      letterSpacing: 1.1,
+                  if (!isSolo) ...[
+                    SettingsGroup(
+                      title: 'Quick messages',
+                      children: [
+                        QuickMessageGrid(
+                          busy: controller.busy,
+                          onSend:
+                              onSendQuickMessage ?? controller.sendQuickMessage,
+                          showResolved: localObserverAssistanceActive,
+                        ),
+                      ],
                     ),
-                  ),
-                  const SizedBox(height: 10),
-                  QuickMessageGrid(
-                    busy: controller.busy,
-                    onSend: onSendQuickMessage ?? controller.sendQuickMessage,
-                    showResolved: localObserverAssistanceActive,
-                  ),
-                  const SizedBox(height: 22),
-                  _RideCodeCard(controller: controller),
+                    if (session.role == RideRole.lead)
+                      _RideCodeCard(controller: controller),
+                  ],
+                  _EventTimeline(controller: controller),
                 ],
-                const SizedBox(height: 22),
-                _EventTimeline(controller: controller),
-              ],
+              ),
             ),
           ),
         ),
       ),
     );
   }
+}
+
+/// A heading over cards that each stand on their own, spaced like the buttons.
+class _CardSection extends StatelessWidget {
+  const _CardSection({required this.title, required this.children});
+
+  final String title;
+  final List<Widget> children;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.only(bottom: 24),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        SettingsGroupTitle(title),
+        for (final (index, child) in children.indexed) ...[
+          if (index > 0) const SizedBox(height: TecSize.gap),
+          child,
+        ],
+      ],
+    ),
+  );
 }
 
 class _RideHeader extends StatelessWidget {
@@ -186,15 +201,10 @@ class _RideHeader extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Container(
-      padding: const EdgeInsets.all(20),
+      padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
-        gradient: const LinearGradient(
-          colors: [Color(0xFF252E39), Color(0xFF171D25)],
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-        ),
-        borderRadius: BorderRadius.circular(20),
-        border: Border.all(color: const Color(0xFF343F4C)),
+        color: TecColors.surface1,
+        borderRadius: BorderRadius.circular(TecRadius.card),
       ),
       child: Row(
         children: [
@@ -203,19 +213,15 @@ class _RideHeader extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  coordinationMode == RideCoordinationMode.solo
-                      ? 'SOLO RIDE'
-                      : 'RIDE $rideCode',
-                  style: TextStyle(
-                    color: Theme.of(context).colorScheme.primary,
-                    fontWeight: FontWeight.w800,
-                    letterSpacing: 1.2,
-                  ),
-                ),
-                const SizedBox(height: 7),
-                Text(
                   displayName,
-                  style: Theme.of(context).textTheme.headlineMedium,
+                  style: Theme.of(context).textTheme.headlineSmall,
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  coordinationMode == RideCoordinationMode.solo
+                      ? 'Solo ride'
+                      : 'Ride $rideCode',
+                  style: const TextStyle(color: TecColors.textMuted),
                 ),
               ],
             ),
@@ -225,7 +231,7 @@ class _RideHeader extends StatelessWidget {
             DropdownButtonHideUnderline(
               child: DropdownButton<RideRole>(
                 value: role,
-                borderRadius: BorderRadius.circular(14),
+                borderRadius: BorderRadius.circular(TecRadius.control),
                 items: RideRole.values
                     .where((item) => item != RideRole.marker || role == item)
                     .map(
@@ -250,44 +256,24 @@ class _RideHeader extends StatelessWidget {
   }
 }
 
-class _ConnectionCard extends StatelessWidget {
-  const _ConnectionCard({required this.controller, required this.onOpenRoster});
+/// What this phone has stored and not yet handed on. The roster is a row in
+/// **Ride actions**, so it is not repeated under this.
+class _EventQueueCard extends StatelessWidget {
+  const _EventQueueCard({required this.controller});
 
   final RideController controller;
-  final VoidCallback onOpenRoster;
 
   @override
-  Widget build(BuildContext context) {
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(18),
-        child: Column(
-          children: [
-            _StatusRow(
-              icon: Icons.cloud_queue,
-              title: 'Durable event queue',
-              detail: '${controller.pendingEventCount} events stored locally',
-              state: 'OFFLINE SAFE',
-              stateColor: const Color(0xFFFFC857),
-            ),
-            const Divider(height: 24),
-            ListTile(
-              key: const Key('dashboard-open-roster'),
-              contentPadding: EdgeInsets.zero,
-              leading: const Icon(Icons.groups_2_outlined),
-              title: const Text('Ride roster'),
-              subtitle: Text(
-                '${controller.liveParticipants.length} current riders · '
-                'presence and transport status',
-              ),
-              trailing: const Icon(Icons.chevron_right),
-              onTap: onOpenRoster,
-            ),
-          ],
-        ),
+  Widget build(BuildContext context) => Card(
+    child: ListTile(
+      leading: const Icon(Icons.cloud_queue),
+      title: const Text('Event queue'),
+      subtitle: Text(
+        '${controller.pendingEventCount} events stored on this phone until '
+        'they can be sent',
       ),
-    );
-  }
+    ),
+  );
 }
 
 /// The one connectivity answer, above the channels that produced it (#174).
@@ -301,29 +287,23 @@ class _ConnectivitySummaryCard extends StatelessWidget {
     final (icon, colour) = switch (summary.state) {
       RideConnectivityState.reaching => (
         Icons.check_circle_outline,
-        const Color(0xFF6ED89A),
+        TecColors.ok,
       ),
-      RideConnectivityState.degraded => (
-        Icons.access_time,
-        const Color(0xFFFFC857),
-      ),
+      RideConnectivityState.degraded => (Icons.access_time, TecColors.caution),
       RideConnectivityState.notReaching => (
         Icons.error_outline,
-        const Color(0xFFFF5D73),
+        TecColors.dangerText,
       ),
       RideConnectivityState.inactive => (
         Icons.cloud_off_outlined,
-        const Color(0xFF8D98A7),
+        TecColors.textMuted,
       ),
     };
     return Card(
       key: const Key('ride-connectivity-summary'),
       child: ListTile(
         leading: Icon(icon, color: colour),
-        title: Text(
-          summary.headline,
-          style: const TextStyle(fontWeight: FontWeight.w700),
-        ),
+        title: Text(summary.headline),
         subtitle: Text(summary.detail),
       ),
     );
@@ -339,65 +319,11 @@ class _ServiceWarning extends StatelessWidget {
   Widget build(BuildContext context) => Card(
     color: const Color(0xFF2B2115),
     child: ListTile(
-      leading: const Icon(Icons.info_outline, color: Color(0xFFFFC857)),
+      leading: const Icon(Icons.info_outline, color: TecColors.caution),
       title: const Text('Service limitation'),
       subtitle: Text(message),
     ),
   );
-}
-
-class _StatusRow extends StatelessWidget {
-  const _StatusRow({
-    required this.icon,
-    required this.title,
-    required this.detail,
-    required this.state,
-    required this.stateColor,
-  });
-
-  final IconData icon;
-  final String title;
-  final String detail;
-  final String state;
-  final Color stateColor;
-
-  @override
-  Widget build(BuildContext context) {
-    return Row(
-      children: [
-        Icon(icon, color: stateColor),
-        const SizedBox(width: 13),
-        Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(title, style: const TextStyle(fontWeight: FontWeight.w700)),
-              const SizedBox(height: 2),
-              Text(
-                detail,
-                style: const TextStyle(color: Color(0xFF98A3B1), fontSize: 12),
-              ),
-            ],
-          ),
-        ),
-        Container(
-          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
-          decoration: BoxDecoration(
-            color: stateColor.withValues(alpha: 0.12),
-            borderRadius: BorderRadius.circular(8),
-          ),
-          child: Text(
-            state,
-            style: TextStyle(
-              color: stateColor,
-              fontWeight: FontWeight.w800,
-              fontSize: 11,
-            ),
-          ),
-        ),
-      ],
-    );
-  }
 }
 
 class _MarkerCard extends StatelessWidget {
@@ -411,31 +337,23 @@ class _MarkerCard extends StatelessWidget {
     final rideStarted = controller.rideStarted;
     final primary = Theme.of(context).colorScheme.primary;
     return Container(
-      padding: const EdgeInsets.all(18),
+      padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
         color: active
-            ? primary.withValues(alpha: 0.1)
-            : const Color(0xFF171D25),
-        borderRadius: BorderRadius.circular(18),
-        border: Border.all(color: active ? primary : const Color(0xFF2B3542)),
+            ? Color.alphaBlend(
+                primary.withValues(alpha: 0.16),
+                TecColors.surface1,
+              )
+            : TecColors.surface1,
+        borderRadius: BorderRadius.circular(TecRadius.card),
       ),
       child: Row(
         children: [
-          Container(
-            width: 48,
-            height: 48,
-            decoration: BoxDecoration(
-              color: active
-                  ? primary.withValues(alpha: 0.18)
-                  : const Color(0xFF222B35),
-              borderRadius: BorderRadius.circular(14),
-            ),
-            child: Icon(
-              Icons.signpost_outlined,
-              color: active ? primary : null,
-            ),
+          Icon(
+            Icons.signpost_outlined,
+            color: active ? primary : TecColors.textMuted,
           ),
-          const SizedBox(width: 14),
+          const SizedBox(width: 16),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -456,7 +374,7 @@ class _MarkerCard extends StatelessWidget {
                       ? 'Assistance only suggests; you always confirm marker mode'
                       : 'Marker assistance begins after the leader starts the ride',
                   style: const TextStyle(
-                    color: Color(0xFF9CA7B5),
+                    color: TecColors.textMuted,
                     fontSize: 12,
                   ),
                 ),
@@ -501,19 +419,28 @@ class QuickMessageGrid extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // Two to a row on a phone, so the longest label ("Emergency stop") needs
+    // the room the usual button inset would take.
+    final style = OutlinedButton.styleFrom(
+      padding: const EdgeInsets.symmetric(horizontal: 8),
+    );
     return LayoutBuilder(
       builder: (context, constraints) {
         final columns = constraints.maxWidth >= 540 ? 3 : 2;
-        return GridView.count(
-          crossAxisCount: columns,
+        return GridView(
           shrinkWrap: true,
+          padding: EdgeInsets.zero,
           physics: const NeverScrollableScrollPhysics(),
-          crossAxisSpacing: 10,
-          mainAxisSpacing: 10,
-          childAspectRatio: 2.35,
+          gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+            crossAxisCount: columns,
+            crossAxisSpacing: TecSize.gap,
+            mainAxisSpacing: TecSize.gap,
+            mainAxisExtent: TecSize.control,
+          ),
           children: [
             for (final (message, icon) in _messages)
               OutlinedButton.icon(
+                style: style,
                 onPressed: busy ? null : () => onSend(message),
                 icon: Icon(
                   icon,
@@ -530,6 +457,7 @@ class QuickMessageGrid extends StatelessWidget {
             if (showResolved)
               OutlinedButton.icon(
                 key: const Key('observer-assistance-resolved'),
+                style: style,
                 onPressed: busy ? null : () => onSend(QuickMessage.resolved),
                 icon: const Icon(Icons.check_circle_outline),
                 label: const Text('Resolved / I’m OK'),
@@ -549,71 +477,55 @@ class _RideCodeCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final session = controller.session!;
-    if (session.role != RideRole.lead) {
-      return const SizedBox.shrink();
-    }
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(18),
-        child: Row(
+    return SettingsGroup(
+      title: 'Share this ride code',
+      children: [
+        Text(
+          session.rideCode,
+          style: const TextStyle(
+            color: TecColors.text,
+            fontWeight: FontWeight.w800,
+            fontSize: 28,
+            letterSpacing: 3,
+          ),
+        ),
+        const SizedBox(height: 12),
+        // The only way in that needs no signal. Sharing a code or an invite
+        // both end in a relay lookup, so in a car park with no bars they do
+        // nothing at all (#279).
+        OutlinedButton.icon(
+          key: const Key('show-invitation-qr'),
+          onPressed: () => RideInvitationQrSheet.show(context, session),
+          icon: const Icon(Icons.qr_code_2),
+          label: const Text('Show QR'),
+        ),
+        const SizedBox(height: TecSize.gap),
+        Row(
           children: [
             Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    'Share this ride code',
-                    style: Theme.of(context).textTheme.titleLarge,
+              child: OutlinedButton.icon(
+                onPressed: () =>
+                    Clipboard.setData(ClipboardData(text: session.rideCode)),
+                icon: const Icon(Icons.copy_outlined),
+                label: const Text('Copy'),
+              ),
+            ),
+            const SizedBox(width: TecSize.gap),
+            Expanded(
+              child: OutlinedButton.icon(
+                onPressed: () => SharePlus.instance.share(
+                  ShareParams(
+                    text: controller.rideCodeShareText,
+                    subject: 'Join my Tail End Charlie group',
                   ),
-                  const SizedBox(height: 5),
-                  Text(
-                    session.rideCode,
-                    style: TextStyle(
-                      color: Theme.of(context).colorScheme.primary,
-                      fontWeight: FontWeight.w900,
-                      fontSize: 24,
-                      letterSpacing: 3,
-                    ),
-                  ),
-                  const SizedBox(height: 8),
-                  Wrap(
-                    spacing: 8,
-                    children: [
-                      TextButton.icon(
-                        onPressed: () => Clipboard.setData(
-                          ClipboardData(text: session.rideCode),
-                        ),
-                        icon: const Icon(Icons.copy_outlined),
-                        label: const Text('Copy code'),
-                      ),
-                      TextButton.icon(
-                        onPressed: () => SharePlus.instance.share(
-                          ShareParams(
-                            text: controller.rideCodeShareText,
-                            subject: 'Join my Tail End Charlie group',
-                          ),
-                        ),
-                        icon: const Icon(Icons.ios_share),
-                        label: const Text('Share code'),
-                      ),
-                      // The only way in that needs no signal. Sharing a code or
-                      // an invite both end in a relay lookup, so in a car park
-                      // with no bars they do nothing at all (#279).
-                      TextButton.icon(
-                        key: const Key('show-invitation-qr'),
-                        onPressed: () =>
-                            RideInvitationQrSheet.show(context, session),
-                        icon: const Icon(Icons.qr_code_2),
-                        label: const Text('Show QR'),
-                      ),
-                    ],
-                  ),
-                ],
+                ),
+                icon: const Icon(Icons.ios_share),
+                label: const Text('Share'),
               ),
             ),
           ],
         ),
-      ),
+      ],
     );
   }
 }
@@ -629,24 +541,7 @@ class _EventTimeline extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Row(
-          children: [
-            Expanded(
-              child: Text(
-                'LOCAL EVENT JOURNAL',
-                style: Theme.of(context).textTheme.labelLarge?.copyWith(
-                  color: const Color(0xFF8D98A7),
-                  letterSpacing: 1.1,
-                ),
-              ),
-            ),
-            Text(
-              '${events.length} shown',
-              style: const TextStyle(color: Color(0xFF75808D), fontSize: 12),
-            ),
-          ],
-        ),
-        const SizedBox(height: 10),
+        SettingsGroupTitle('Latest ${events.length} events'),
         Card(
           child: events.isEmpty
               ? const Padding(
@@ -658,7 +553,7 @@ class _EventTimeline extends StatelessWidget {
                     for (var index = 0; index < events.length; index++) ...[
                       _EventRow(event: events[index]),
                       if (index != events.length - 1)
-                        const Divider(height: 1, indent: 50),
+                        const Divider(height: 1, indent: 56),
                     ],
                   ],
                 ),
@@ -668,7 +563,7 @@ class _EventTimeline extends StatelessWidget {
           const Text(
             'Debug build: transport acknowledgements are not yet connected, so '
             'events correctly remain queued.',
-            style: TextStyle(color: Color(0xFF6F7A87), fontSize: 11),
+            style: TextStyle(color: TecColors.textMuted, fontSize: 12),
           ),
         ],
       ],
@@ -751,13 +646,11 @@ class _EventRow extends StatelessWidget {
       leading: Icon(
         event.acknowledged ? Icons.cloud_done_outlined : Icons.schedule_send,
         size: 20,
-        color: event.acknowledged
-            ? const Color(0xFF6ED89A)
-            : const Color(0xFFFFC857),
+        color: event.acknowledged ? TecColors.ok : TecColors.caution,
       ),
       title: Text(title, style: const TextStyle(fontWeight: FontWeight.w600)),
       subtitle: Text(event.acknowledged ? 'Delivered' : 'Stored locally'),
-      trailing: Text(time, style: const TextStyle(color: Color(0xFF7F8995))),
+      trailing: Text(time, style: const TextStyle(color: TecColors.textMuted)),
     );
   }
 }

@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../app/tec_theme.dart';
 import '../../controllers/ride_controller.dart';
 import 'marker_assistance_widgets.dart';
 
@@ -62,8 +63,12 @@ Future<bool> confirmEndRide(
               isSolo: !controller.coordinationMode.isGroup,
             ),
           ),
-          const SizedBox(height: 14),
-          EndRideMarkingSummary(summary: summary),
+          // Nobody marked anything on most rides, and a row of noughts between
+          // the consequence and the button is a row to read for nothing.
+          if (summary.sessions.isNotEmpty) ...[
+            const SizedBox(height: 14),
+            EndRideMarkingSummary(summary: summary),
+          ],
         ],
       ),
       actions: [
@@ -81,6 +86,10 @@ Future<bool> confirmEndRide(
         ),
         FilledButton(
           key: const Key('confirm-end-ride'),
+          style: FilledButton.styleFrom(
+            backgroundColor: TecColors.danger,
+            foregroundColor: TecColors.onDanger,
+          ),
           onPressed: () => Navigator.pop(dialogContext, true),
           child: const Text('End ride'),
         ),
@@ -104,14 +113,15 @@ String endRideConsequence({
   // A solo ride has no group to end it for and no other phones to fail to
   // resume it on. Saying so anyway told a rider alone on a road that they were
   // about to affect people who were not there (#362).
-  if (isSolo) {
-    return 'This ends your ride. Location sharing stops on this phone, and '
-        'relay recovery stays available for final queued events until you '
-        'file the ended ride.\n\n'
-        '${relayCanCarryReopen ? 'You can resume it within 24 hours without changing the ride code.' : 'This relay cannot resume an ended ride. This action cannot be undone.'}';
-  }
-  return 'This ends the group ride for everyone. Location sharing stops on '
-      'this phone, and relay recovery stays available for final queued events '
-      'until you file the ended ride.\n\n'
-      '${relayCanCarryReopen ? 'You can resume it within 24 hours without changing the ride code.' : 'This relay cannot resume an ended ride on the other phones. This action cannot be undone for the group.'}';
+  final ending = isSolo
+      ? 'This ends your ride. Location sharing stops on this phone.'
+      : 'This ends the group ride for everyone. Location sharing stops on this '
+            'phone.';
+  final after = relayCanCarryReopen
+      ? 'You can resume it within 24 hours with the same ride code.'
+      : isSolo
+      ? 'This relay cannot resume an ended ride, so it cannot be undone.'
+      : 'This relay cannot resume an ended ride, so it cannot be undone for the '
+            'group.';
+  return '$ending\n\n$after';
 }

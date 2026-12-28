@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:share_plus/share_plus.dart';
 
+import '../../app/tec_theme.dart';
 import '../../controllers/ride_controller.dart';
 
 /// The code a new group ride is joined with, shown the moment it exists.
@@ -38,15 +39,14 @@ class RideInviteStep extends StatelessWidget {
           const SizedBox(height: 8),
           const Text(
             'Share this code so the group can join.',
-            style: TextStyle(color: Color(0xFFABB5C1)),
+            style: TextStyle(color: TecColors.textMuted),
           ),
           const SizedBox(height: 20),
           Container(
             padding: const EdgeInsets.symmetric(vertical: 18),
             decoration: BoxDecoration(
-              color: const Color(0xFF111720),
-              borderRadius: BorderRadius.circular(14),
-              border: Border.all(color: const Color(0xFF2A3441)),
+              color: TecColors.surface2,
+              borderRadius: BorderRadius.circular(TecRadius.card),
             ),
             child: Center(
               child: Text(

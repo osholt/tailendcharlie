@@ -25,6 +25,7 @@ import '../controllers/test_control_controller.dart';
 import '../domain/recorded_route_store.dart';
 import '../features/home/home_screen.dart';
 import 'ride_invitation_link_gate.dart';
+import 'tec_theme.dart';
 import '../features/onboarding/onboarding_screen.dart';
 import '../features/ride/active_ride_shell.dart';
 import '../internet/plan_directory.dart';
@@ -147,10 +148,6 @@ class RideRelayApp extends StatelessWidget {
     required VoidCallback setRecoveredRideAside,
     required Future<void> Function() endRecoveredRide,
   }) {
-    const background = Color(0xFF0D1117);
-    const surface = Color(0xFF171D25);
-    const orange = Color(0xFFFF7A1A);
-
     final rideSurface = AnimatedBuilder(
       animation: Listenable.merge([
         controller,
@@ -274,70 +271,7 @@ class RideRelayApp extends StatelessWidget {
     return MaterialApp(
       title: 'Tail End Charlie',
       debugShowCheckedModeBanner: false,
-      theme: ThemeData(
-        useMaterial3: true,
-        brightness: Brightness.dark,
-        scaffoldBackgroundColor: background,
-        colorScheme: ColorScheme.fromSeed(
-          seedColor: orange,
-          brightness: Brightness.dark,
-          surface: surface,
-        ),
-        textTheme: const TextTheme(
-          displaySmall: TextStyle(
-            fontWeight: FontWeight.w800,
-            letterSpacing: -1.2,
-          ),
-          headlineMedium: TextStyle(
-            fontWeight: FontWeight.w800,
-            letterSpacing: -0.6,
-          ),
-          titleLarge: TextStyle(fontWeight: FontWeight.w700),
-          titleMedium: TextStyle(fontWeight: FontWeight.w700),
-        ),
-        cardTheme: const CardThemeData(
-          color: surface,
-          elevation: 0,
-          margin: EdgeInsets.zero,
-        ),
-        inputDecorationTheme: InputDecorationTheme(
-          filled: true,
-          fillColor: const Color(0xFF111720),
-          border: OutlineInputBorder(
-            borderRadius: BorderRadius.circular(14),
-            borderSide: BorderSide.none,
-          ),
-          enabledBorder: OutlineInputBorder(
-            borderRadius: BorderRadius.circular(14),
-            borderSide: const BorderSide(color: Color(0xFF2A3441)),
-          ),
-        ),
-        filledButtonTheme: FilledButtonThemeData(
-          style: FilledButton.styleFrom(
-            minimumSize: const Size(0, 54),
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(14),
-            ),
-            textStyle: const TextStyle(
-              fontSize: 16,
-              fontWeight: FontWeight.w700,
-            ),
-          ),
-        ),
-        outlinedButtonTheme: OutlinedButtonThemeData(
-          style: OutlinedButton.styleFrom(
-            minimumSize: const Size(0, 54),
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(14),
-            ),
-            side: const BorderSide(color: Color(0xFF3B4654)),
-            textStyle: const TextStyle(
-              fontSize: 16,
-              fontWeight: FontWeight.w700,
-            ),
-          ),
-        ),
-      ),
+      theme: tecTheme(),
       home: links == null
           ? rideSurface
           : RideInvitationLinkGate(
@@ -560,7 +494,7 @@ class _RecoveredRideChoiceScreenState
                       'Rejoin it, or end it and keep the recorded ride in your Ride Library.',
                       textAlign: TextAlign.center,
                       style: const TextStyle(
-                        color: Color(0xFFABB5C1),
+                        color: TecColors.textMuted,
                         height: 1.45,
                       ),
                     ),

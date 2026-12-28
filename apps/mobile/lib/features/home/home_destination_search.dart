@@ -77,21 +77,15 @@ class DestinationChoice {
 /// surface rather than raising a keyboard under the map. The map is the thing
 /// behind it and pushing it around with a keyboard would undo #426.
 class HomeSearchBar extends StatelessWidget {
-  const HomeSearchBar({super.key, required this.onTap, this.expanded = false});
+  const HomeSearchBar({super.key, required this.onTap});
 
   final VoidCallback onTap;
-
-  /// True while the search is open, so the field grows into it (#595).
-  final bool expanded;
 
   /// Shares [DestinationSearchField] with the ride map rather than matching it
   /// by eye, so the two surfaces cannot drift apart (#579).
   @override
-  Widget build(BuildContext context) => DestinationSearchField(
-    key: const Key('home-search-bar'),
-    onTap: onTap,
-    expanded: expanded,
-  );
+  Widget build(BuildContext context) =>
+      DestinationSearchField(key: const Key('home-search-bar'), onTap: onTap);
 }
 
 /// What the search surface returned.
@@ -180,7 +174,6 @@ class HomeDestinationSearchSheet extends StatefulWidget {
     context: context,
     isScrollControlled: true,
     useSafeArea: true,
-    backgroundColor: const Color(0xFF171D25),
     builder: (_) => HomeDestinationSearchSheet(
       searchService: searchService,
       hasPosition: hasPosition,
@@ -346,6 +339,7 @@ class _HomeDestinationSearchSheetState
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 14, 16, 8),
             child: TextField(
+              textAlignVertical: TextAlignVertical.center,
               key: const Key('home-search-field'),
               controller: _controller,
               autofocus: true,
@@ -354,7 +348,6 @@ class _HomeDestinationSearchSheetState
               decoration: InputDecoration(
                 hintText: 'Town, postcode, or a place',
                 prefixIcon: const Icon(Icons.search),
-                border: const OutlineInputBorder(),
                 suffixIcon: IconButton(
                   key: const Key('home-search-submit'),
                   tooltip: 'Search',

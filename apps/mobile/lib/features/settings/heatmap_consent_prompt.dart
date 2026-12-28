@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../app/tec_theme.dart';
 import '../../controllers/global_ride_heatmap_controller.dart';
 import '../../services/global_ride_heatmap.dart';
 
@@ -105,7 +106,7 @@ class HeatmapSharingSummary extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    const body = TextStyle(color: Color(0xFFABB5C1), height: 1.4);
+    const body = TextStyle(color: TecColors.textMuted, height: 1.4);
     return Column(
       key: const Key('heatmap-sharing-summary'),
       crossAxisAlignment: CrossAxisAlignment.start,

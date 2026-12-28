@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../../controllers/eta_calibration_controller.dart';
+import 'settings_group.dart';
 
 class EtaSettingsSection extends StatelessWidget {
   const EtaSettingsSection({super.key});
@@ -7,14 +8,10 @@ class EtaSettingsSection extends StatelessWidget {
   Widget build(BuildContext context) {
     final controller = EtaCalibrationScope.of(context);
     if (controller == null) return const SizedBox.shrink();
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
+    return SettingsGroup(
+      title: 'Arrival estimates',
       children: [
-        Text(
-          'Arrival estimates',
-          style: Theme.of(context).textTheme.titleMedium,
-        ),
-        SwitchListTile.adaptive(
+        SwitchListTile(
           contentPadding: EdgeInsets.zero,
           title: const Text('Learn from my rides'),
           subtitle: Text(
@@ -23,7 +20,7 @@ class EtaSettingsSection extends StatelessWidget {
           value: controller.enabled,
           onChanged: controller.setEnabled,
         ),
-        SwitchListTile.adaptive(
+        SwitchListTile(
           contentPadding: EdgeInsets.zero,
           title: const Text('Contribute to motorcycle estimates'),
           subtitle: const Text(
@@ -32,7 +29,7 @@ class EtaSettingsSection extends StatelessWidget {
           value: controller.contributing,
           onChanged: controller.setContributing,
         ),
-        Text(
+        SettingsNote(
           controller.hasPopulation
               ? 'Anonymous motorcycle trends are available.'
               : 'Not enough shared evidence yet; provider estimates are the starting point.',

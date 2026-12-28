@@ -2,10 +2,11 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../../app/tec_theme.dart';
 import 'map_place_sheet.dart';
 import 'sheet_close_button.dart';
 
-const _mutedText = Color(0xFF98A3B1);
+const _mutedText = TecColors.textMuted;
 
 /// What sort of place a rider has kept.
 enum PersonalPlaceCategory {
@@ -237,6 +238,7 @@ class _PlaceEditorSheetState extends State<PlaceEditorSheet> {
                     const SizedBox(height: 12),
                     Wrap(
                       spacing: 8,
+                      runSpacing: 8,
                       children: [
                         for (final category in PersonalPlaceCategory.values)
                           PlaceChoiceChip(
@@ -312,9 +314,6 @@ class _PlaceEditorSheetState extends State<PlaceEditorSheet> {
                   Expanded(
                     child: OutlinedButton.icon(
                       key: const Key('place-editor-delete'),
-                      style: OutlinedButton.styleFrom(
-                        minimumSize: const Size(0, 56),
-                      ),
                       onPressed: _busy ? null : _delete,
                       icon: const Icon(Icons.delete_outline),
                       label: const Text('Delete'),
@@ -325,9 +324,6 @@ class _PlaceEditorSheetState extends State<PlaceEditorSheet> {
                 Expanded(
                   child: FilledButton.icon(
                     key: const Key('place-editor-save'),
-                    style: FilledButton.styleFrom(
-                      minimumSize: const Size(0, 56),
-                    ),
                     onPressed: _busy ? null : _save,
                     icon: const Icon(Icons.check),
                     label: const Text('Save'),
@@ -469,6 +465,7 @@ class _MyPlacesSheetState extends State<MyPlacesSheet> {
             if (widget.places.isNotEmpty) ...[
               const SizedBox(height: 8),
               TextField(
+                textAlignVertical: TextAlignVertical.center,
                 key: const Key('my-places-search'),
                 controller: _search,
                 onChanged: (_) => setState(() {}),

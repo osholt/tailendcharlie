@@ -143,8 +143,9 @@ phone, for a rider who is parked.
 
 ### How a rider can always tell
 
-- A small dot on the ride menu button and on the Ride tab: green while sharing,
-  amber while a question is up, grey when sharing is off. It has a spoken label.
+- A small dot on the Menu tile of the ride dock and on the Ride tab: green while
+  sharing, amber while a question is up, grey when sharing is off. It has a
+  spoken label.
 - The ride menu says in words whether the group can see the rider, and is the way
   to stop or resume.
 - The Ride tab has a card that says the same, with the same action.

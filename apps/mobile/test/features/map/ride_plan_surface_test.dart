@@ -313,6 +313,7 @@ void main() {
     final harness = _Harness(location: _here, offerCoordinationChoice: true);
     await harness.open(tester, RidePlan.toDestination(_townPlace));
 
+    await _scrollTo(tester, find.byKey(const Key('ride-plan-party')));
     expect(find.byKey(const Key('ride-plan-party')), findsOneWidget);
     expect(_confirmLabel(tester), 'Start');
 
@@ -620,8 +621,9 @@ List<String> _stopLabels(WidgetTester tester) {
   }
 }
 
-TextButton _confirmButton(WidgetTester tester) =>
-    tester.widget<TextButton>(find.byKey(const Key('confirm-reviewed-route')));
+FilledButton _confirmButton(WidgetTester tester) => tester.widget<FilledButton>(
+  find.byKey(const Key('confirm-reviewed-route')),
+);
 
 String _confirmLabel(WidgetTester tester) => tester
     .widget<Text>(

@@ -95,7 +95,7 @@ void main() {
     expect(find.text('Waze reports'), findsNothing);
     expect(find.text('EXTERNAL SOURCES'), findsNothing);
     expect(find.text('RIDER STATUS'), findsNothing);
-    expect(find.text('RIDERS NEEDING ATTENTION'), findsOneWidget);
+    expect(find.text('Riders needing attention'), findsOneWidget);
 
     await tester.tap(find.text('Acknowledge'));
     await tester.pump();

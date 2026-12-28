@@ -280,20 +280,6 @@ class _ResolvedRouteMapPreviewState extends State<ResolvedRouteMapPreview> {
                 ),
               ),
             ),
-            const Positioned(
-              right: 5,
-              bottom: 4,
-              child: DecoratedBox(
-                decoration: BoxDecoration(color: Color(0xB3000000)),
-                child: Padding(
-                  padding: EdgeInsets.symmetric(horizontal: 4, vertical: 2),
-                  child: Text(
-                    'OpenFreeMap · © OSM',
-                    style: TextStyle(color: Colors.white, fontSize: 7),
-                  ),
-                ),
-              ),
-            ),
             if (widget.reshapeEnabled)
               Positioned.fill(
                 child: GestureDetector(

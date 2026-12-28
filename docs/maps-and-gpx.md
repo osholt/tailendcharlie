@@ -312,53 +312,94 @@ of each pin at several map bearings and reads the MapLibre layer's properties.
 
 ### Overlay placement
 
-The upper-middle of the map is where a rider on a mounted phone reads the road
-ahead, so persistent status stays against an edge and never grows into that
-space. The compact ride-actions hamburger is the only target in the upper band.
-The small glance surfaces have fixed homes:
+The middle of the map is where a rider on a mounted phone reads the road ahead,
+so nothing stands in it. In portrait there are two surfaces and road between them:
 
-| corner | portrait | landscape |
+| where | what | when |
 | --- | --- | --- |
-| top leading | ride menu | ride menu |
-| top centre | current time | current time |
-| top trailing | compass and speed sign | compass and speed sign |
-| bottom | the band: everything else | route progress, recovery, junction card, group overview (left and right rails) |
+| top | the turn card, with the speed limit and the rider's speed beside it | following a route |
+| under the speed | the compass | only at a standstill |
+| bottom | the ride dock (`RideDock`) | always |
+| standing on the dock | alerts, *Follow me*, the group mini-map | when each has something to say |
 
-**Portrait keeps every navigational surface in the bottom band (#848).** The route
-progress card and the group overview used to float 154 pixels below the top row,
-which on a mounted phone is the middle of the road ahead; a tester on Android
-reported that together they covered the map and the rider's own bike. They are
-now part of the band the camera frames the marker above, and the only things
-above the marker are the three corner glances in the table. The route progress is
-a one-row strip across the top of the band (`RouteProgressPanel.strip`): time and
-distance left and the arrival time, with the next stop on a row of its own only
-when it is a stop before the destination, and the way out of free-roam navigation
-where there is one. The group overview shares the row of targets, hard against the
-trailing edge, so it costs the band almost no height; on a narrow phone it scales
-down rather than overflow. Landscape is unchanged: its rails already kept both
-clear of the rider.
+The dock's rows are in a fixed order from the bottom up, and extra rows only ever
+arrive at the top, so stopping never moves a target (#142):
 
-A leader has one more target, TELL GROUP (#854). Beside REPORT it made the targets
-288 points wide and left the overview 81 points on a 393 point phone - the phone
-and the rider it is on for by default - so in portrait the two stack as one 96
-wide column exactly as tall as the SOS-over-LEAVE pair (56 + 8 + 56), REPORT level
-with SOS and TELL GROUP level with LEAVE. A leader's row is then two columns of
-targets and the overview, as everyone else's is: 150 wide on a 393 or 430 point
-phone, 135 on an SE and 120 on a 360 point one, which is the floor the layout test
-asserts. Nobody else has TELL GROUP, so nobody else's REPORT changes - it stays the
-96 point square - and landscape keeps the two side by side.
+1. **Targets**, 72 points tall: *Report* leading, *SOS* last. A leader has *Tell
+   group* between them (#854). SOS is 96 wide in every layout, so it is large enough to
+   hit and never the easiest thing in the row to hit by mistake.
+2. **The trip line**: arrival, time and distance left, the leader's gap to the TEC,
+   and the word *Menu*. The whole line opens the ride menu, so the way there is
+   never an unlabelled icon (#306).
+3. **At a standstill only**: *Leave* and *Riders*, or *Stop navigating* in Free
+   Roam. Nobody leaves a ride at speed, and LEAVE used to sit where a hand
+   reaching for SOS landed on it. While moving, Leave is in the ride menu.
+
+Landscape is a 336 point column on the left (`rideHudColumnWidth`): the turn card
+at its top, the dock at its bottom, alerts between. The speed and the compass are
+top right, the clock top centre, and the mini-map and the standstill actions
+bottom right. The rider's marker is right of the column.
+
+**Everything is built from the same few sizes** (`TecSize`, `TecRadius` in
+`tec_theme.dart`): 8 between any two things and inside a panel's edge, 12 to the
+edge of the screen, 56 for a button used at a standstill, 72 for one used at speed,
+and corners of 16 on a control and 24 on the panel around it, so the two run
+parallel. There is one button in two fills: orange for the one thing a screen is
+for, grey for everything else, never an outline. A form field is the same grey box
+with its name inside, and a chip is a small grey button that turns white when it is
+on. Labels are in sentence case. The Ride tab and Settings are both a column of
+`SettingsGroup` cards, with *Leave* and *Start ride* under the Ride tab until the
+ride starts and nothing under Settings.
+
+Whatever has something to say is a `HudNotice`: as wide as the dock, icon, words,
+and at most two actions. Paused, no leader, off course, a rider's message, the
+offline map and a map fault were each a pill, card or badge with its own shape, and
+two or three at once looked like a pile. Only an emergency is red all over.
+
+The turn card is never shorter than the speed beside it, so the top of the screen
+is one row. The mini-map's rider count is on the foot of its own card.
+
+The trip line is only there once a ride has started. Before that the lobby has the
+bottom of the screen (`_PreStartRidePanel`): the code and the route in two equal
+halves, then *Leave*, *Join group* for a rider on their own, and *Start ride*. Held
+sideways it is one row. Anything filled can be pressed; anything plain is only
+there to be read.
+
+`RideHudLayout` does the arithmetic. The dock is laid out first at its full
+height, the turn card next, keeping back room for one alert, and the alerts scroll
+in what is left with the most urgent nearest the dock. So no number of alerts can
+push a target off the screen, or two surfaces onto each other.
+
+**The turn card has been in both places.** It floated at the top until #848, which
+moved it, the ETA and the group overview into one bottom band because the last two
+hung 154 points below the top row, over the road. That cleared the road and made
+the band a third of the screen: on an iPhone 15 the richest banner took 326 points
+at the bottom, 366 for a leader, and left 175 to 215 points of road ahead. The turn
+is now at the very top, where the eye already is when it looks up the road, and
+nothing hangs below it. What is left at the bottom is the dock, 144 points while
+moving, with or without a leader's third target. The band as it was is in
+[iPhone 15](images/portrait-band-iphone15.png),
+[iPhone SE](images/portrait-band-iphone-se.png) and
+[Android](images/portrait-band-android.png) renders.
 
 **The group mini-map can be turned off in Settings (#850), per device.** With no
 choice made it is on for the leader and the Tail End Charlie and off for everyone
 else, and that default follows the rider's role as it changes - hand someone the
 lead mid-ride and the overview appears. Choosing either way is the rider's own and
 outranks the role from then on, until they ask for the role default back. The
-setting stores the choice, never the default it overrode. Hidden, the overview is
-not built at all: the corner it sat in is open map again; where portrait draws it
-full size the band comes down by what it stood above the targets and the camera
-frames the marker lower (on a narrower phone it is scaled to sit inside the row of
-targets and cost the band nothing); and landscape's targets move in to take its
-place.
+setting stores the choice, never the default it overrode. A mini-map that is only
+there by default goes away while the bike is moving; one the rider asked for
+stays. Hidden, it is not built at all, and nothing else moves.
+
+**SOS can be taken back.** Pressing it again opens a sheet with *I'm OK, cancel the
+SOS* first and *Send the SOS again* second. Cancelling sends the `resolved` quick
+message, which every version of the app already understands as "that is over". If
+it cannot be sent the button goes on saying *SOS sent*.
+
+**Free Roam has one bar, at the bottom**: *Where to?*, *Group* and *Menu*
+(`HostMapBar`), three controls in one panel. The app bar it replaced put all of that at the top of the phone,
+out of a thumb's reach, and its layer and route actions are now a sheet
+(`map_menu_sheet.dart`) with words on every row.
 
 Route progress is optional in Settings. Distance is projected along the same
 primary route geometry used by navigation. Time remaining and ETA use an
@@ -368,47 +409,20 @@ dash for time instead of inventing a speed. The next stop is the first deliberat
 GPX waypoint ahead along the route; shaping points are not presented as stops,
 and an unnamed final point is labelled Destination.
 
-Everything else is bottom-anchored. Portrait is one band: urgent alerts, the TEC
-gap, the route progress strip, then the turn banner, then the targets with the
-group overview beside them. Landscape splits into a left rail
-(urgent alerts, TEC gap, turn banner, actions) and a right rail (recovery,
-junction marker card, group overview), leaving the centre column clear. Each rail
-is a single column, so placement stays deterministic and no surface can cover
-another at any simultaneous overlay count. Urgent alerts still interrupt, but
-they grow the band upwards rather than claiming the top band. Safe-area insets
-are respected in both orientations, with or without the app bar.
+Urgent alerts stand on the dock rather than claiming the top of the screen.
+Safe-area insets are respected in both orientations.
 
-**The turn banner is the last surface above the targets.** The TEC gap used to
-sit between them; now everything above the banner is map, so a rider's eye leaves
-the road for the banner and comes straight back. The test asserts that nothing
-else occupies the space between the banner and the first target.
-
-**The arrival question is offered in the band, never over the map.** It used to
+**The arrival question stands on the dock, never over the map.** It used to
 arrive as a `showDialog` on reaching the destination — a barrier across the whole
 surface at the one moment a rider still needed the navigation, which a tester
-reported as a fault (#380). It is now a compact, dismissible control in the band
-alongside the other surfaces.
-
-Two things make that affordable. It cannot share the band with the paused banner
-or the junction marker card: `_maybeAutomaticallyEndRide` returns early on a
-paused ride and on an active marker, and the map repeats the paused guard because
-that is the layer whose height is measured. And it is dense by design, because the
-band is already close to its cap. Measured, not assumed: the worst band the
-suggestion can appear in is **0.438** of the viewport against the 0.60 cap, where
-the modal it replaces covered all of it.
+reported as a fault (#380). It is now a compact, dismissible control among the
+alerts. It never shares that space with the paused banner or the junction marker
+card: `_maybeAutomaticallyEndRide` returns early on a paused ride and on an active
+marker, and the map repeats the paused guard.
 
 Ending the ride for everyone still goes through the confirmation carrying
 `endRideConsequence`. #380 was about the suggestion not blocking, not about
 removing an irreversible action's consequence.
-
-**SOS sits above LEAVE, with REPORT alongside the pair and the speed sign
-opposite.** Stacking them costs no height — the two-high column and the 62-pixel
-REPORT square both fit inside the height the speed sign already needed, so a run
-of actions *plus* a run for the sign became one run of the taller of the two —
-and it separates two targets that used to sit shoulder to shoulder, where a
-mis-hit reaching for SOS landed on LEAVE and dropped the rider out of the ride.
-Landscape keeps all three on one row and tightens only the label padding, never
-the target height.
 
 **Re-centre ("Follow me") is a recovery affordance, not chrome — and it is
 *measured*, not inferred.** It appears whenever the map is not framed on the
@@ -430,73 +444,24 @@ Handing the camera over now also stops any camera animation in flight.
 starts, and each tick of that animation sets the camera outright, so a pan begun
 during a follow transition was silently dragged back onto the rider.
 
-The band the camera measures is the band a test measures: the portrait rail
-carries `portraitBottomChromeKey`, so the `bottomChromeFraction` below is
-asserted against the real layout rather than a sum of assumed overlay heights.
-Two rounds of decluttering have taken a 390x844 portrait band in ordinary riding
-— a turn banner, the targets and the speed sign — from **431 to 342 to 296
-logical pixels**, and the camera's forward bias with it:
+The camera measures what is drawn, not a sum of assumed heights: the dock and
+everything standing on it carry `portraitBottomChromeKey`, and the camera frames
+the rider's marker between that and the turn card.
 
-| band | rider viewport fraction | forward bias | look-ahead at 13 m/s |
-| --- | --- | --- | --- |
-| 431 px (before #125) | 0.429 (clamped) | 60 px *behind* | 247 m behind |
-| 342 px (after #125) | 0.535 (clamped) | 29 px ahead | 110 m ahead |
-| 296 px (after #133) | 0.589 (clamped) | 75 px ahead | 270 m ahead |
+`portrait_chrome_layout_test.dart` measures the same rectangles, for four phones,
+three display sizes, three text scales, rider and leader. It asserts that the
+marker is under nothing, that no navigational surface is in the forward cone ahead
+of it, and that at the default sizes the open map between the turn card and the
+dock is at least half the screen - 44% on an iPhone SE, which has 185 fewer points
+to share between the same surfaces. Measured moving, with the tallest turn card
+there is, a roundabout with lanes and a second turn close behind:
 
-At rest the band no longer clamps the bias at all: the rider sits at the full
-`navigationCameraRestRiderFractionPortrait` of 0.56, where 431 and 342 pixel
-bands both held them above centre. At road speed it still clamps, because the
-preferred fraction keeps rising with speed. At the absolute maximum overlay count
-the band is 484 pixels (0.573 of the viewport, from 0.809 before #125 and 0.704
-after it) and still clamps to the 0.35 floor, because a paused-ride banner, an
-off-course alert, a turn banner with lane guidance and the TEC gap all live at
-once; shortening those belongs to the issues that own them.
-
-#### What bringing the ETA and the overview into the band cost (#848)
-
-The earlier rounds bought the camera look-ahead by moving surfaces *out of* the
-band, and some of that was bought by putting them over the road instead. The
-band is now taller again - by a one-row strip, and by the few pixels the
-overview's rider-count caption stands above the targets - and the road ahead is
-clear. The camera is the same: it measures the band, and the marker sits above it.
-`NavigationCameraPlanner` itself did not change; what changed is that nothing is
-left above the marker for it to miss.
-
-Measured with the Material fonts and the safe areas a phone has (iPhone 15:
-393x852 with 59/34 insets; SE: 375x667 with 20/0), without the development
-basemap's badge. "Rider" has no TEC card, "leader" has one. *Plain* is an
-ordinary turn banner; *rich* is a roundabout with lane guidance and a second turn
-close behind it, which is the tallest the banner gets. "Road ahead" is the space
-between the bottom of the top row and the top of the marker.
-
-| phone, size | banner | rider: band / road ahead | leader: band / road ahead |
-| --- | --- | --- | --- |
-| iPhone 15, Small | plain | 257 / 284 px (33%) | 297 / 244 px (29%) |
-| iPhone 15, Small | rich | 326 / 215 px (25%) | 366 / 175 px (21%) |
-| iPhone 15, Large | plain | 282 / 259 px (30%) | 322 / 219 px (26%) |
-| iPhone 15, Large | rich | 351 / 190 px (22%) | 391 / 150 px (18%) |
-| iPhone SE, Small | plain | 257 / 183 px (27%) | 297 / 143 px (21%) |
-| iPhone SE, Small | rich | 326 / 114 px (17%) | 366 / 87 px (13%) |
-| iPhone SE, Large | rich | 351 / 94 px (14%) | 391 / 62 px (9%) |
-
-The marker is above the band by at least a marker's height and a margin in every
-row, and `portrait_chrome_layout_test.dart` asserts that - for four phones, all
-three sizes, three text scales, rider and leader - along with the stronger
-statement that every navigational surface is below the marker. The worst row,
-a leader on an SE at Large with the richest banner, leaves 62 pixels of road
-ahead; the marker is still uncovered, and the camera gives up look-ahead before
-it gives up the marker.
-
-Before and after, rendered by the widget tests with the Material fonts and each
-phone's safe areas, over the route-only fallback map (so they say nothing about
-the basemap): the marker is pushed to the top of an SE by the floating cards in
-the leader case, and sits clear in the same place after.
-
-![iPhone 15, before and after](images/portrait-band-iphone15.png)
-
-![iPhone SE, before and after](images/portrait-band-iphone-se.png)
-
-![Android 360x800, before and after](images/portrait-band-android.png)
+| phone | dock | open map |
+| --- | --- | --- |
+| iPhone 15 (393x852) | 144 px | 50.6% |
+| iPhone SE (375x667) | 144 px | 44.8% |
+| Android (360x800) | 144 px | 53.5% |
+| iPhone 15 Pro Max (430x932) | 144 px | 54.8% |
 
 **The chrome stops following the system text size.** The Riding display size
 multiplies the system text scale rather than replacing it, and uncapped, Large at
@@ -1617,12 +1582,12 @@ this is written down:
   cleanly afterwards, so the canvas starts as a plain black view and installs
   the map once Dart has named a style.
 
-CarPlay keeps the same glance hierarchy as phone landscape: the ride menu at the
+CarPlay keeps the glance hierarchy phone landscape had before the ride dock,
+because its targets are the platform's and not the app's: the ride menu at the
 leading edge, current time at the top centre, speed and TEC status at the
 trailing edge, and route progress grouped with the rider overview at the bottom
-trailing edge. The phone has enough height to stack that last pair; the shorter
-CarPlay canvas reflows it into one row, with progress immediately beside the
-overview. MapLibre attribution remains visible at bottom leading: it is a
+trailing edge. The CarPlay canvas is too short to stack that last pair, so they
+are one row, with progress immediately beside the overview. MapLibre attribution remains visible at bottom leading: it is a
 licence condition, not decoration. CarPlay's recenter, pan, report and SOS
 targets remain platform-managed `CPMapButton`s, so their trailing-edge placement
 is intentionally not replaced with app-drawn phone controls.

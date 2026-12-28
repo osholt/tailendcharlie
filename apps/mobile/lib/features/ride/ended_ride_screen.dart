@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../../app/tec_theme.dart';
 import '../../controllers/distance_unit_controller.dart';
 import '../../controllers/global_ride_heatmap_controller.dart';
 import '../../controllers/internet_relay_controller.dart';
@@ -477,20 +478,20 @@ class _EndedRideScreenState extends State<EndedRideScreen> {
         if (_isSimulation)
           const Text(
             'Nothing was shared, and this run is not kept with your rides.',
-            style: TextStyle(color: Color(0xFFABB5C1), height: 1.45),
+            style: TextStyle(color: TecColors.textMuted, height: 1.45),
           )
         else ...[
           const Text(
             'Location sharing is stopped. Relay recovery stays available so '
             'the final marker and ride-ended events can still be delivered '
             'after a temporary loss of signal.',
-            style: TextStyle(color: Color(0xFFABB5C1), height: 1.45),
+            style: TextStyle(color: TecColors.textMuted, height: 1.45),
           ),
           const SizedBox(height: 8),
           const Text(
             'This ride is already saved in Previous rides. You can leave this '
             'screen any time — nothing here has to be done now.',
-            style: TextStyle(color: Color(0xFF7F8A98), height: 1.45),
+            style: TextStyle(color: TecColors.textMuted, height: 1.45),
           ),
         ],
         const SizedBox(height: 16),
@@ -697,7 +698,7 @@ class _BluetoothVerdictCard extends StatelessWidget {
                   child: Text(
                     detail,
                     style: const TextStyle(
-                      color: Color(0xFFABB5C1),
+                      color: TecColors.textMuted,
                       height: 1.4,
                     ),
                   ),

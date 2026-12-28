@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../app/tec_theme.dart';
 import '../../controllers/rider_profile_controller.dart';
 import '../../services/rider_contact_share.dart';
 
@@ -82,16 +83,10 @@ class _EmergencyInfoSheetState extends State<EmergencyInfoSheet> {
           'you explicitly share it or trigger an emergency alert with '
           'sharing switched on below. Visible to anyone with this phone '
           'unlocked.',
-          style: TextStyle(color: Color(0xFF98A3B1)),
+          style: TextStyle(color: TecColors.textMuted),
         ),
         const SizedBox(height: 20),
-        Text(
-          'YOUR OWN NUMBER',
-          style: Theme.of(context).textTheme.labelLarge?.copyWith(
-            color: const Color(0xFF8D98A7),
-            letterSpacing: 1.1,
-          ),
-        ),
+        Text('Your own number', style: Theme.of(context).textTheme.titleMedium),
         const SizedBox(height: 8),
         TextField(
           key: const Key('rider-own-phone'),
@@ -109,20 +104,17 @@ class _EmergencyInfoSheetState extends State<EmergencyInfoSheet> {
           'to the ride leader and Tail End Charlie from the Ride page, so they '
           'can ring you if you stop. Nobody gets it until you send it, and it '
           'is cleared from their phone when the ride ends.',
-          style: TextStyle(color: Color(0xFF98A3B1)),
+          style: TextStyle(color: TecColors.textMuted),
         ),
         const Divider(height: 32),
         Text(
-          'EMERGENCY CONTACT',
-          style: Theme.of(context).textTheme.labelLarge?.copyWith(
-            color: const Color(0xFF8D98A7),
-            letterSpacing: 1.1,
-          ),
+          'Emergency contact',
+          style: Theme.of(context).textTheme.titleMedium,
         ),
         const SizedBox(height: 4),
         const Text(
           'Someone to ring about you - not your own number.',
-          style: TextStyle(color: Color(0xFF98A3B1)),
+          style: TextStyle(color: TecColors.textMuted),
         ),
         const SizedBox(height: 12),
         TextField(

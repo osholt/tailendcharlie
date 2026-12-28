@@ -15,6 +15,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
+import '../../app/tec_theme.dart';
 import '../../domain/imported_route.dart' show GeoPoint;
 import '../../domain/ride_plan.dart';
 import '../../services/biker_place_catalogue.dart';
@@ -230,6 +231,7 @@ class _PlaceSearchSheetState extends State<PlaceSearchSheet> {
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
             child: TextField(
+              textAlignVertical: TextAlignVertical.center,
               key: const Key('place-search-field'),
               controller: _controller,
               autofocus: true,
@@ -238,7 +240,6 @@ class _PlaceSearchSheetState extends State<PlaceSearchSheet> {
               decoration: InputDecoration(
                 hintText: 'Town, postcode, or a place',
                 prefixIcon: const Icon(Icons.search),
-                border: const OutlineInputBorder(),
                 suffixIcon: IconButton(
                   key: const Key('place-search-submit'),
                   tooltip: 'Search',
@@ -417,7 +418,9 @@ List<MotorcycleDiscoveryFeature> searchDiscoveryCatalogue(
       feature: feature,
       reviewedRank: feature.researchStatus.isVerified ? 0 : 1,
       matchTier: matchTier,
-      distance: near == null ? 0.0 : _localPoiDistanceMeters(near, feature.anchor),
+      distance: near == null
+          ? 0.0
+          : _localPoiDistanceMeters(near, feature.anchor),
     ));
   }
 
@@ -555,16 +558,15 @@ class _LocalPoiSearchPanelState extends State<LocalPoiSearchPanel> {
           );
     if (cafes.isEmpty && roads.isEmpty) return const SizedBox.shrink();
 
-    const muted = TextStyle(color: Color(0xFF98A3B1));
+    const muted = TextStyle(color: TecColors.textMuted);
     Widget heading(String text) => Padding(
       padding: const EdgeInsets.fromLTRB(16, 10, 16, 0),
       child: Text(
         text,
         style: const TextStyle(
-          color: Color(0xFF98A3B1),
-          fontSize: 12,
-          fontWeight: FontWeight.w700,
-          letterSpacing: 0.6,
+          color: TecColors.textMuted,
+          fontSize: 14,
+          fontWeight: FontWeight.w600,
         ),
       ),
     );
@@ -590,7 +592,7 @@ class _LocalPoiSearchPanelState extends State<LocalPoiSearchPanel> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         if (cafes.isNotEmpty) ...[
-          heading('BIKER CAFÉS'),
+          heading('Biker cafés'),
           for (final cafe in cafes)
             ListTile(
               key: Key('${widget.keyPrefix}-local-cafe-${cafe.id}'),
@@ -620,7 +622,7 @@ class _LocalPoiSearchPanelState extends State<LocalPoiSearchPanel> {
             ),
         ],
         if (roads.isNotEmpty) ...[
-          heading('PASSES & BIKING ROADS'),
+          heading('Passes and biking roads'),
           for (final feature in roads)
             ListTile(
               key: Key('${widget.keyPrefix}-local-discovery-${feature.id}'),

@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../app/tec_theme.dart';
 import '../../controllers/road_rating_controller.dart';
 import '../../services/road_rating.dart';
 
@@ -34,9 +35,8 @@ class RoadRatingCard extends StatelessWidget {
         child: Container(
           padding: const EdgeInsets.all(16),
           decoration: BoxDecoration(
-            color: const Color(0xFF1B2431),
-            borderRadius: BorderRadius.circular(14),
-            border: Border.all(color: const Color(0xFF3B4654)),
+            color: TecColors.surface2,
+            borderRadius: BorderRadius.circular(TecRadius.card),
           ),
           child: controller.finished ? _thanks(context) : _question(context),
         ),
@@ -70,7 +70,7 @@ class RoadRatingCard extends StatelessWidget {
         const Text(
           key: Key('road-rating-disclosure'),
           disclosure,
-          style: TextStyle(color: Color(0xFFABB5C1), height: 1.45),
+          style: TextStyle(color: TecColors.textMuted, height: 1.45),
         ),
         const SizedBox(height: 14),
         Text(
@@ -145,7 +145,7 @@ class RoadRatingCard extends StatelessWidget {
       const SizedBox(height: 8),
       Text(
         _deliveryNote(),
-        style: const TextStyle(color: Color(0xFFABB5C1), height: 1.45),
+        style: const TextStyle(color: TecColors.textMuted, height: 1.45),
       ),
       const SizedBox(height: 4),
       Align(

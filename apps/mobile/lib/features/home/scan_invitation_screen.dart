@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
 
+import '../../app/tec_theme.dart';
 import '../../domain/ride_join_payload.dart';
 
 /// Scans a ride invitation and hands back the payload.
@@ -159,7 +160,7 @@ class _CameraUnavailable extends StatelessWidget {
               'the invitation the leader shared. Scanning is the only way that '
               'works with no signal at all.',
               textAlign: TextAlign.center,
-              style: TextStyle(color: Color(0xFFABB5C1), height: 1.45),
+              style: TextStyle(color: TecColors.textMuted, height: 1.45),
             ),
             const SizedBox(height: 20),
             OutlinedButton(

@@ -1,3 +1,4 @@
+import '../../app/tec_theme.dart';
 import '../../controllers/eta_calibration_controller.dart';
 import 'dart:async';
 import 'dart:math' as math;
@@ -1054,7 +1055,7 @@ class _RouteReviewScreenState extends State<RouteReviewScreen> {
                         Text(
                           place.source,
                           style: const TextStyle(
-                            color: Color(0xFF98A3B1),
+                            color: TecColors.textMuted,
                             fontSize: 12,
                           ),
                         ),
@@ -1141,7 +1142,7 @@ class _RouteReviewScreenState extends State<RouteReviewScreen> {
                         Text(
                           feature.warning,
                           style: const TextStyle(
-                            color: Color(0xFF98A3B1),
+                            color: TecColors.textMuted,
                             fontSize: 12,
                           ),
                         ),
@@ -1287,7 +1288,7 @@ class _RouteReviewScreenState extends State<RouteReviewScreen> {
             const Text(
               'Junctions on this route the detector did not suggest. Adding one '
               'does not start marker mode; it only offers the position.',
-              style: TextStyle(color: Color(0xFF98A3B1)),
+              style: TextStyle(color: TecColors.textMuted),
             ),
             const SizedBox(height: 6),
             for (final candidate in candidates)
@@ -1397,7 +1398,102 @@ class _RouteReviewScreenState extends State<RouteReviewScreen> {
         .instructions(route)
         .length;
 
+    // The answer to "is this the ride I want", and then the button that says yes.
+    // Together, at the bottom, where a thumb is: the button used to be a small
+    // word at the end of a row of small words at the top.
+    final summary = plan != null && !_planRouted
+        ? null
+        : Wrap(
+            key: const Key('route-review-summary-strip'),
+            spacing: 16,
+            runSpacing: 4,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              _SummaryItem(
+                icon: Icons.route,
+                label: formatter.distance(effectiveDistance),
+              ),
+              if (duration case final value?)
+                _SummaryItem(
+                  icon: Icons.schedule,
+                  label: _durationLabel(
+                    Duration(
+                      milliseconds:
+                          (value.inMilliseconds *
+                                  (EtaCalibrationScope.of(
+                                        context,
+                                      )?.factorFor(_route) ??
+                                      1))
+                              .round(),
+                    ),
+                  ),
+                ),
+              // The same score, thresholds and wording the web
+              // planner shows for the same geometry (#46, #182).
+              _SummaryItem(
+                icon: Icons.moving,
+                label: RouteTwistiness.describe(
+                  twistinessScore ??
+                      RouteTwistiness.score(
+                        previewPaths
+                            .expand((points) => points)
+                            .toList(growable: false),
+                        distanceMeters: effectiveDistance,
+                      ),
+                ),
+              ),
+            ],
+          );
+    final confirm = FilledButton.icon(
+      key: const Key('confirm-reviewed-route'),
+      onPressed:
+          _reshapeQueued ||
+              _reshaping ||
+              _generatingAlternative ||
+              (plan != null && !_planRouted)
+          ? null
+          : () => Navigator.of(context).pop(RouteReviewAction.confirm),
+      icon: const Icon(Icons.check),
+      label: Text(
+        plan == null ? 'Confirm' : widget.planning!.confirmLabel(plan),
+      ),
+    );
+    final landscape =
+        MediaQuery.orientationOf(context) == Orientation.landscape;
+    final hasSecondaryActions =
+        widget.canGenerateAlternative ||
+        (canEditStops && plan == null) ||
+        (plan != null && widget.planning!.exportCoordinator != null);
+
     return Scaffold(
+      bottomNavigationBar: Material(
+        color: TecColors.surface1,
+        child: SafeArea(
+          top: false,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
+            child: landscape
+                ? Row(
+                    children: [
+                      Expanded(child: summary ?? const SizedBox.shrink()),
+                      const SizedBox(width: 16),
+                      confirm,
+                    ],
+                  )
+                : Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      if (summary != null) ...[
+                        summary,
+                        const SizedBox(height: 12),
+                      ],
+                      confirm,
+                    ],
+                  ),
+          ),
+        ),
+      ),
       appBar: AppBar(
         title: Tooltip(
           message: route.name,
@@ -1414,91 +1510,81 @@ class _RouteReviewScreenState extends State<RouteReviewScreen> {
           onPressed: () => Navigator.of(context).pop(RouteReviewAction.cancel),
           icon: const Icon(Icons.close),
         ),
-        bottom: PreferredSize(
-          preferredSize: const Size.fromHeight(48),
-          child: SizedBox(
-            key: const Key('route-review-actions'),
-            height: 48,
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.end,
-              children: [
-                if (widget.canGenerateAlternative)
-                  TextButton.icon(
-                    key: const Key('generate-another-route'),
-                    onPressed:
-                        _reshapeQueued ||
-                            _reshaping ||
-                            _generatingAlternative ||
-                            widget.onGenerateAlternative == null
-                        ? null
-                        : _generateAlternative,
-                    icon: _generatingAlternative
-                        ? const SizedBox.square(
-                            dimension: 18,
-                            child: CircularProgressIndicator(strokeWidth: 2),
-                          )
-                        : const Icon(Icons.refresh),
-                    label: Text(
-                      _generatingAlternative ? 'Creating…' : 'Another',
-                    ),
-                  ),
-                // The plan surface edits its stops in place; returning to a
-                // form to do it lost everything drawn on the map (#847).
-                if (canEditStops && plan == null)
-                  IconButton(
-                    key: const Key('edit-reviewed-route'),
-                    tooltip: 'Edit stops',
-                    onPressed: _generatingAlternative
-                        ? null
-                        : () =>
-                              Navigator.of(context).pop(RouteReviewAction.edit),
-                    icon: const Icon(Icons.edit_location_alt_outlined),
-                  ),
-                // Another app or a GPX file, straight from the plan (#895).
-                // It hands over the route on screen and leaves the plan open,
-                // so the rider can still confirm it here, or not.
-                if (plan != null && widget.planning!.exportCoordinator != null)
-                  TextButton.icon(
-                    key: const Key('ride-plan-open-with'),
-                    onPressed:
-                        _reshapeQueued ||
-                            _reshaping ||
-                            _generatingAlternative ||
-                            _exporting ||
-                            !_planRouted
-                        ? null
-                        : () => unawaited(_openRouteWith()),
-                    icon: _exporting
-                        ? const SizedBox.square(
-                            dimension: 18,
-                            child: CircularProgressIndicator(strokeWidth: 2),
-                          )
-                        : const Icon(Icons.ios_share_outlined),
-                    label: const Text('Open with'),
-                  ),
-                TextButton.icon(
-                  key: const Key('confirm-reviewed-route'),
-                  onPressed:
-                      _reshapeQueued ||
-                          _reshaping ||
-                          _generatingAlternative ||
-                          (plan != null && !_planRouted)
-                      ? null
-                      : () => Navigator.of(
-                          context,
-                        ).pop(RouteReviewAction.confirm),
-                  icon: const Icon(Icons.check),
-                  label: Text(
-                    plan == null
-                        ? 'Confirm'
-                        : widget.planning!.confirmLabel(plan),
+        bottom: !hasSecondaryActions
+            ? null
+            : PreferredSize(
+                preferredSize: const Size.fromHeight(48),
+                child: SizedBox(
+                  key: const Key('route-review-actions'),
+                  height: 48,
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.end,
+                    children: [
+                      if (widget.canGenerateAlternative)
+                        TextButton.icon(
+                          key: const Key('generate-another-route'),
+                          onPressed:
+                              _reshapeQueued ||
+                                  _reshaping ||
+                                  _generatingAlternative ||
+                                  widget.onGenerateAlternative == null
+                              ? null
+                              : _generateAlternative,
+                          icon: _generatingAlternative
+                              ? const SizedBox.square(
+                                  dimension: 18,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                  ),
+                                )
+                              : const Icon(Icons.refresh),
+                          label: Text(
+                            _generatingAlternative ? 'Creating…' : 'Another',
+                          ),
+                        ),
+                      // The plan surface edits its stops in place; returning to a
+                      // form to do it lost everything drawn on the map (#847).
+                      if (canEditStops && plan == null)
+                        TextButton.icon(
+                          key: const Key('edit-reviewed-route'),
+                          onPressed: _generatingAlternative
+                              ? null
+                              : () => Navigator.of(
+                                  context,
+                                ).pop(RouteReviewAction.edit),
+                          icon: const Icon(Icons.edit_location_alt_outlined),
+                          label: const Text('Edit stops'),
+                        ),
+                      // Another app or a GPX file, straight from the plan (#895).
+                      // It hands over the route on screen and leaves the plan open,
+                      // so the rider can still confirm it here, or not.
+                      if (plan != null &&
+                          widget.planning!.exportCoordinator != null)
+                        TextButton.icon(
+                          key: const Key('ride-plan-open-with'),
+                          onPressed:
+                              _reshapeQueued ||
+                                  _reshaping ||
+                                  _generatingAlternative ||
+                                  _exporting ||
+                                  !_planRouted
+                              ? null
+                              : () => unawaited(_openRouteWith()),
+                          icon: _exporting
+                              ? const SizedBox.square(
+                                  dimension: 18,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                  ),
+                                )
+                              : const Icon(Icons.ios_share_outlined),
+                          label: const Text('Open with'),
+                        ),
+                      const SizedBox(width: 8),
+                    ],
                   ),
                 ),
-                const SizedBox(width: 8),
-              ],
-            ),
-          ),
-        ),
+              ),
       ),
       body: SafeArea(
         child: Column(
@@ -1510,7 +1596,7 @@ class _RouteReviewScreenState extends State<RouteReviewScreen> {
                 children: [
                   Positioned.fill(
                     child: ColoredBox(
-                      color: const Color(0xFF111720),
+                      color: TecColors.background,
                       child: allPoints.isEmpty
                           ? const Center(
                               child: Text('No route geometry to review.'),
@@ -1821,77 +1907,13 @@ class _RouteReviewScreenState extends State<RouteReviewScreen> {
                             ),
                     ),
                   ),
-                  if (plan == null || _planRouted)
-                    Positioned(
-                      left: 10,
-                      right: 64,
-                      bottom: 10,
-                      child: IgnorePointer(
-                        child: Align(
-                          alignment: Alignment.bottomLeft,
-                          child: Container(
-                            key: const Key('route-review-summary-strip'),
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 10,
-                              vertical: 5,
-                            ),
-                            decoration: BoxDecoration(
-                              color: const Color(0xEE171D25),
-                              borderRadius: BorderRadius.circular(10),
-                              border: Border.all(
-                                color: const Color(0xFF394655),
-                              ),
-                            ),
-                            child: Wrap(
-                              spacing: 12,
-                              runSpacing: 4,
-                              children: [
-                                _SummaryItem(
-                                  icon: Icons.route,
-                                  label: formatter.distance(effectiveDistance),
-                                ),
-                                if (duration case final value?)
-                                  _SummaryItem(
-                                    icon: Icons.schedule,
-                                    label: _durationLabel(
-                                      Duration(
-                                        milliseconds:
-                                            (value.inMilliseconds *
-                                                    (EtaCalibrationScope.of(
-                                                          context,
-                                                        )?.factorFor(_route) ??
-                                                        1))
-                                                .round(),
-                                      ),
-                                    ),
-                                  ),
-                                // The same score, thresholds and wording the web
-                                // planner shows for the same geometry (#46, #182).
-                                _SummaryItem(
-                                  icon: Icons.moving,
-                                  label: RouteTwistiness.describe(
-                                    twistinessScore ??
-                                        RouteTwistiness.score(
-                                          previewPaths
-                                              .expand((points) => points)
-                                              .toList(growable: false),
-                                          distanceMeters: effectiveDistance,
-                                        ),
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
                 ],
               ),
             ),
             Expanded(
               flex: 6,
               child: ListView(
-                padding: const EdgeInsets.fromLTRB(20, 12, 20, 20),
+                padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
                 children: [
                   if (plan != null) ...[
                     RidePlanItinerary(
@@ -2013,7 +2035,7 @@ class _RouteReviewScreenState extends State<RouteReviewScreen> {
                     const SizedBox(height: 10),
                     Text(
                       'Planned with: ${preferences.summary}',
-                      style: const TextStyle(color: Color(0xFF98A3B1)),
+                      style: const TextStyle(color: TecColors.textMuted),
                     ),
                   ],
                   if (!basemapConfiguration.usesMapLibre &&
@@ -2021,7 +2043,7 @@ class _RouteReviewScreenState extends State<RouteReviewScreen> {
                     const SizedBox(height: 10),
                     const Text(
                       'Route-only preview: geometry and pins remain available without map tiles.',
-                      style: TextStyle(color: Color(0xFF98A3B1)),
+                      style: TextStyle(color: TecColors.textMuted),
                     ),
                   ],
                   if (visibleWarnings.isNotEmpty) ...[
@@ -2048,7 +2070,7 @@ class _RouteReviewScreenState extends State<RouteReviewScreen> {
                     const SizedBox(height: 6),
                     const Text(
                       'Recalculating the road route…',
-                      style: TextStyle(color: Color(0xFF98A3B1)),
+                      style: TextStyle(color: TecColors.textMuted),
                     ),
                   ],
                   if (_reshapeCallback != null) ...[
@@ -2060,7 +2082,10 @@ class _RouteReviewScreenState extends State<RouteReviewScreen> {
                         FilterChip(
                           key: const Key('toggle-route-reshape'),
                           selected: _reshapeEnabled,
-                          avatar: const Icon(Icons.gesture, size: 18),
+                          avatar: Icon(
+                            Icons.gesture,
+                            color: _chipIconColor(_reshapeEnabled),
+                          ),
                           label: Text(
                             _reshapeEnabled
                                 ? 'Finish drawing'
@@ -2072,7 +2097,7 @@ class _RouteReviewScreenState extends State<RouteReviewScreen> {
                         if (_reshapeHistory.isNotEmpty)
                           ActionChip(
                             key: const Key('undo-route-reshape'),
-                            avatar: const Icon(Icons.undo, size: 18),
+                            avatar: const Icon(Icons.undo),
                             label: const Text('Undo adjustment'),
                             onPressed: _undoReshape,
                           ),
@@ -2080,7 +2105,10 @@ class _RouteReviewScreenState extends State<RouteReviewScreen> {
                           FilterChip(
                             key: const Key('toggle-route-discovery-layers'),
                             selected: _showDiscoveries,
-                            avatar: const Icon(Icons.route, size: 18),
+                            avatar: Icon(
+                              Icons.route,
+                              color: _chipIconColor(_showDiscoveries),
+                            ),
                             label: Text(
                               'Good roads (${visibleDiscoveries.length})',
                             ),
@@ -2091,9 +2119,12 @@ class _RouteReviewScreenState extends State<RouteReviewScreen> {
                           FilterChip(
                             key: const Key('toggle-route-points-of-interest'),
                             selected: _showPointsOfInterest,
-                            avatar: _loadingPointsOfInterest
-                                ? const Icon(Icons.hourglass_top, size: 18)
-                                : const Icon(Icons.local_cafe, size: 18),
+                            avatar: Icon(
+                              _loadingPointsOfInterest
+                                  ? Icons.hourglass_top
+                                  : Icons.local_cafe,
+                              color: _chipIconColor(_showPointsOfInterest),
+                            ),
                             label: Text(
                               _pointOfInterests.places.isEmpty
                                   ? 'Points of interest'
@@ -2114,7 +2145,7 @@ class _RouteReviewScreenState extends State<RouteReviewScreen> {
                         'biker place to add it as an ordered waypoint; the live '
                         'preview recalculates before you confirm.',
                         style: TextStyle(
-                          color: Color(0xFF98A3B1),
+                          color: TecColors.textMuted,
                           fontSize: 12,
                         ),
                       ),
@@ -2126,7 +2157,7 @@ class _RouteReviewScreenState extends State<RouteReviewScreen> {
                           'Route adjustments (not stops)',
                           key: Key('ride-plan-adjustments-heading'),
                           style: TextStyle(
-                            color: Color(0xFF98A3B1),
+                            color: TecColors.textMuted,
                             fontSize: 12,
                           ),
                         ),
@@ -2181,7 +2212,7 @@ class _RouteReviewScreenState extends State<RouteReviewScreen> {
                             'legal place away from live traffic lanes. Reject '
                             'any position the group does not need; the rejection '
                             'stays with this route.',
-                            style: TextStyle(color: Color(0xFF98A3B1)),
+                            style: TextStyle(color: TecColors.textMuted),
                           ),
                         ),
                         const SizedBox(height: 6),
@@ -2217,7 +2248,7 @@ class _RouteReviewScreenState extends State<RouteReviewScreen> {
                             alignment: Alignment.centerLeft,
                             child: Text(
                               'Rejected for this route',
-                              style: TextStyle(color: Color(0xFF98A3B1)),
+                              style: TextStyle(color: TecColors.textMuted),
                             ),
                           ),
                           for (final point in markerPlan.rejectedPoints)
@@ -2227,12 +2258,12 @@ class _RouteReviewScreenState extends State<RouteReviewScreen> {
                               contentPadding: EdgeInsets.zero,
                               leading: const Icon(
                                 Icons.block_outlined,
-                                color: Color(0xFF98A3B1),
+                                color: TecColors.textMuted,
                               ),
                               title: Text(
                                 point.label,
                                 style: const TextStyle(
-                                  color: Color(0xFF98A3B1),
+                                  color: TecColors.textMuted,
                                   decoration: TextDecoration.lineThrough,
                                 ),
                               ),
@@ -2277,7 +2308,7 @@ class _RouteReviewScreenState extends State<RouteReviewScreen> {
                             alignment: Alignment.centerLeft,
                             child: Text(
                               'This imported route has geometry but no named waypoints.',
-                              style: TextStyle(color: Color(0xFF98A3B1)),
+                              style: TextStyle(color: TecColors.textMuted),
                             ),
                           )
                         else
@@ -2344,7 +2375,7 @@ class _RouteReviewScreenState extends State<RouteReviewScreen> {
 
 /// Bounds padding for the route review map: leaves extra clearance on the right
 /// edge so the floating `-` zoom control does not cover the destination pin.
-const routeReviewMapFitPadding = EdgeInsets.fromLTRB(40, 40, 72, 40);
+const routeReviewMapFitPadding = EdgeInsets.fromLTRB(64, 40, 72, 40);
 
 /// Whether [destination] is already a fuel station or charger stop, in which
 /// case offering "Navigate to fuel" / "Navigate to charger" is redundant.
@@ -2536,9 +2567,29 @@ class _SummaryItem extends StatelessWidget {
   final String label;
 
   @override
-  Widget build(BuildContext context) =>
-      Chip(avatar: Icon(icon, size: 18), label: Text(label));
+  // Not a Chip: these are facts, and a chip looks like something to press.
+  Widget build(BuildContext context) => Row(
+    mainAxisSize: MainAxisSize.min,
+    children: [
+      Icon(icon, size: 20, color: TecColors.textMuted),
+      const SizedBox(width: 6),
+      Flexible(
+        child: Text(
+          label,
+          style: const TextStyle(
+            color: TecColors.text,
+            fontSize: 16,
+            fontWeight: FontWeight.w600,
+          ),
+        ),
+      ),
+    ],
+  );
 }
+
+/// A chip is white when it is on, so its picture has to turn dark with it.
+Color _chipIconColor(bool selected) =>
+    selected ? TecColors.background : TecColors.text;
 
 class _WarningCard extends StatelessWidget {
   const _WarningCard({required this.warning});

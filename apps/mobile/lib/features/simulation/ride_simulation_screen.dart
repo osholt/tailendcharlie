@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../../app/tec_theme.dart';
 import '../../controllers/ride_simulation_controller.dart';
 import '../../domain/distance_unit.dart';
 import '../../domain/ride_role.dart';
@@ -180,7 +181,7 @@ class _SimulationControls extends StatelessWidget {
             Text(
               'YOUR VIEW',
               style: Theme.of(context).textTheme.labelMedium?.copyWith(
-                color: const Color(0xFF8F9BAA),
+                color: TecColors.textMuted,
                 fontWeight: FontWeight.w800,
                 letterSpacing: 0.8,
               ),
@@ -220,7 +221,7 @@ class _SimulationControls extends StatelessWidget {
             Text(
               '${(controller.progress * 100).round()}% route · '
               '${_duration(controller.simulatedElapsed)} simulated',
-              style: const TextStyle(color: Color(0xFF8F9BAA)),
+              style: const TextStyle(color: TecColors.textMuted),
             ),
             const SizedBox(height: 16),
             Row(
@@ -255,7 +256,7 @@ class _SimulationControls extends StatelessWidget {
             ),
             const Text(
               'Changing the fleet starts a clean simulation.',
-              style: TextStyle(color: Color(0xFF8F9BAA), fontSize: 12),
+              style: TextStyle(color: TecColors.textMuted, fontSize: 12),
             ),
             if (onChooseDemoRoute case final choose?) ...[
               const SizedBox(height: 12),
@@ -270,7 +271,7 @@ class _SimulationControls extends StatelessWidget {
               ),
               const Text(
                 'Changing the route starts a clean simulation.',
-                style: TextStyle(color: Color(0xFF8F9BAA), fontSize: 12),
+                style: TextStyle(color: TecColors.textMuted, fontSize: 12),
               ),
             ],
             const SizedBox(height: 16),
@@ -320,7 +321,7 @@ class _SimulationControls extends StatelessWidget {
               ],
             ),
             const Divider(height: 28),
-            SwitchListTile.adaptive(
+            SwitchListTile(
               key: const Key('simulation-off-route'),
               contentPadding: EdgeInsets.zero,
               title: const Text('Send Alex off route'),
@@ -328,7 +329,7 @@ class _SimulationControls extends StatelessWidget {
               value: controller.alexOffRoute,
               onChanged: controller.setAlexOffRoute,
             ),
-            SwitchListTile.adaptive(
+            SwitchListTile(
               key: const Key('simulation-tec-delay'),
               contentPadding: EdgeInsets.zero,
               title: const Text('Delay Tail End Charlie'),
@@ -377,7 +378,7 @@ class _SimulationControls extends StatelessWidget {
             const Text(
               'Open the Map tab to watch the production UI respond.',
               textAlign: TextAlign.center,
-              style: TextStyle(color: Color(0xFF7F8A98), fontSize: 12),
+              style: TextStyle(color: TecColors.textMuted, fontSize: 12),
             ),
           ],
         ),
@@ -409,7 +410,7 @@ class _AutomaticMarkerViewport extends StatelessWidget {
       SimulationMarkerPhase.waitingForRiders => const Color(0xFFFFC857),
       SimulationMarkerPhase.tecApproaching => const Color(0xFFFFA24C),
       SimulationMarkerPhase.readyToRideOff => const Color(0xFF6ED89A),
-      SimulationMarkerPhase.riding => const Color(0xFF8F9BAA),
+      SimulationMarkerPhase.riding => TecColors.textMuted,
     };
     final tecDistance = controller.tecDistanceToMarkerMeters;
     return Container(
@@ -529,7 +530,7 @@ class _FleetCard extends StatelessWidget {
                         '${rider.role.label} · '
                         '${MeasurementFormatter(distanceUnit).speed(rider.speedMetersPerSecond)}',
                         style: const TextStyle(
-                          color: Color(0xFF8F9BAA),
+                          color: TecColors.textMuted,
                           fontSize: 12,
                         ),
                       ),

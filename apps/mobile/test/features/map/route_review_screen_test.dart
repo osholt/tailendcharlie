@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:ride_relay/app/tec_theme.dart';
 import 'package:ride_relay/domain/distance_unit.dart';
 import 'package:ride_relay/domain/imported_route.dart';
 import 'package:ride_relay/features/map/route_review_screen.dart';
@@ -86,7 +87,7 @@ void main() {
     expect(find.text('Creating…'), findsOneWidget);
     expect(
       tester
-          .widget<TextButton>(find.byKey(const Key('confirm-reviewed-route')))
+          .widget<FilledButton>(find.byKey(const Key('confirm-reviewed-route')))
           .onPressed,
       isNull,
     );
@@ -147,7 +148,13 @@ void main() {
 
     final confirm = find.byKey(const Key('confirm-reviewed-route'));
     expect(confirm, findsOneWidget);
-    expect(tester.getTopLeft(confirm).dy, lessThan(120));
+    // Pinned to the bottom of the screen, outside the list.
+    final screen = tester.view.physicalSize / tester.view.devicePixelRatio;
+    expect(tester.getRect(confirm).bottom, lessThanOrEqualTo(screen.height));
+    expect(
+      find.ancestor(of: confirm, matching: find.byType(Scrollable)),
+      findsNothing,
+    );
     expect(find.text('Route points (102)'), findsOneWidget);
     expect(
       find.byKey(const Key('route-review-waypoint-0')),
@@ -695,6 +702,7 @@ void main() {
         RouteReviewAction? action;
         await tester.pumpWidget(
           MaterialApp(
+            theme: tecTheme(),
             home: Builder(
               builder: (context) => Scaffold(
                 body: TextButton(
@@ -727,6 +735,13 @@ void main() {
           find.descendant(of: strip, matching: find.text('35 min')),
           findsOneWidget,
         );
+        // One big button at the bottom, under the figures it depends on.
+        final confirm = tester.getRect(
+          find.byKey(const Key('confirm-reviewed-route')),
+        );
+        final screen = tester.view.physicalSize / tester.view.devicePixelRatio;
+        expect(confirm.height, greaterThanOrEqualTo(56));
+        expect(confirm.top, greaterThan(screen.height * 0.75));
         // Right-edge bounds padding clears the floating - zoom button.
         expect(
           routeReviewMapFitPadding.right,

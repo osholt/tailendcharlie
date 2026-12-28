@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../../app/tec_theme.dart';
 import '../../controllers/nearby_relay_controller.dart';
 import '../../controllers/ride_controller.dart';
 import '../../domain/ride_role.dart';
@@ -155,7 +156,7 @@ class _RideRosterSheetState extends State<RideRosterSheet> {
                         ),
                         Text(
                           '$liveCount currently included · ${all.length} recorded',
-                          style: const TextStyle(color: Color(0xFF9DA8B6)),
+                          style: const TextStyle(color: TecColors.textMuted),
                         ),
                         if (widget.transportEvidence != null)
                           _BluetoothStatusLine(
@@ -235,7 +236,7 @@ class _RideRosterSheetState extends State<RideRosterSheet> {
                         _filter == _RosterFilter.left
                             ? 'Nobody has left this ride.'
                             : 'No riders match this filter.',
-                        style: const TextStyle(color: Color(0xFF9DA8B6)),
+                        style: const TextStyle(color: TecColors.textMuted),
                       ),
                     )
                   : ListView.separated(
@@ -490,7 +491,7 @@ class _DepartedRidersNotice extends StatelessWidget {
     child: Row(
       key: const Key('roster-departed-notice'),
       children: [
-        const Icon(Icons.logout_outlined, size: 18, color: Color(0xFF9DA8B6)),
+        const Icon(Icons.logout_outlined, size: 18, color: TecColors.textMuted),
         const SizedBox(width: 8),
         Expanded(
           child: Text(
@@ -498,7 +499,7 @@ class _DepartedRidersNotice extends StatelessWidget {
                 ? '1 rider has left. Their record is kept until this ride ends.'
                 : '$departed riders have left. Their records are kept until '
                       'this ride ends.',
-            style: const TextStyle(color: Color(0xFF9DA8B6), height: 1.3),
+            style: const TextStyle(color: TecColors.textMuted, height: 1.3),
           ),
         ),
         TextButton(
@@ -695,7 +696,7 @@ class _BluetoothStatusLine extends StatelessWidget {
     Widget line(String text) => Text(
       text,
       key: const Key('roster-bluetooth-status'),
-      style: const TextStyle(color: Color(0xFF9DA8B6)),
+      style: const TextStyle(color: TecColors.textMuted),
     );
     if (controller == null) return line(bluetoothLinkLine(null));
     return ListenableBuilder(
@@ -717,7 +718,7 @@ class _StateDot extends StatelessWidget {
       RideMembershipState.joined => const Color(0xFF66AFFF),
       RideMembershipState.inactive => const Color(0xFFFFC857),
       RideMembershipState.left ||
-      RideMembershipState.expired => const Color(0xFF7F8A98),
+      RideMembershipState.expired => TecColors.textMuted,
     };
     return Tooltip(
       message: state.name,

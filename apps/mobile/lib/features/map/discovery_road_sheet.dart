@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../app/tec_theme.dart';
 import '../../services/discovery_road_facts.dart';
 import '../../services/motorcycle_discovery.dart';
 import 'sheet_close_button.dart';
@@ -109,7 +110,7 @@ class DiscoveryRoadSheet extends StatelessWidget {
                           ? theme.textTheme.titleMedium
                           : theme.textTheme.titleMedium?.copyWith(
                               fontStyle: FontStyle.italic,
-                              color: const Color(0xFF98A3B1),
+                              color: TecColors.textMuted,
                             ),
                       detail: facts.speedLimitProvenance,
                     ),
@@ -210,7 +211,7 @@ class DiscoveryFactRow extends StatelessWidget {
     children: [
       Padding(
         padding: const EdgeInsets.only(top: 2, right: 10),
-        child: Icon(icon, size: 20, color: const Color(0xFF98A3B1)),
+        child: Icon(icon, size: 20, color: TecColors.textMuted),
       ),
       Expanded(
         child: Column(
@@ -223,7 +224,7 @@ class DiscoveryFactRow extends StatelessWidget {
             const SizedBox(height: 2),
             Text(
               detail,
-              style: const TextStyle(fontSize: 12, color: Color(0xFF98A3B1)),
+              style: const TextStyle(fontSize: 12, color: TecColors.textMuted),
             ),
           ],
         ),

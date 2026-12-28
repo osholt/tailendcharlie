@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import '../../app/tec_theme.dart';
+
 /// The way to a destination, in the one place a rider looks for it.
 ///
 /// Free roam and a created-but-unstarted ride are the same map with different
@@ -16,51 +18,41 @@ import 'package:flutter/material.dart';
 ///
 /// One widget rather than two matching ones, because two matching ones drift.
 class DestinationSearchField extends StatelessWidget {
-  const DestinationSearchField({
-    super.key,
-    required this.onTap,
-    this.expanded = false,
-  });
+  const DestinationSearchField({super.key, required this.onTap});
 
   final VoidCallback onTap;
 
-  /// Grows to the full width of the bar while a search is open.
-  ///
-  /// The field is the way in, so opening one should look like the field
-  /// growing into it rather than an unrelated sheet appearing over the top
-  /// (#595). The host collapses its other actions at the same time; this only
-  /// says how the field itself should read.
-  final bool expanded;
-
   @override
   Widget build(BuildContext context) => Material(
-    color: const Color(0xF21A2029),
-    borderRadius: BorderRadius.circular(expanded ? 10 : 14),
-    elevation: expanded ? 2 : 6,
+    color: TecColors.surface3,
+    borderRadius: BorderRadius.circular(TecRadius.control),
+    clipBehavior: Clip.antiAlias,
     child: InkWell(
-      borderRadius: BorderRadius.circular(14),
       onTap: onTap,
-      child: const Padding(
-        padding: EdgeInsets.symmetric(horizontal: 14, vertical: 13),
-        child: Row(
-          children: [
-            Icon(Icons.search, color: Color(0xFFB7C0CC)),
-            SizedBox(width: 10),
-            // Words as well as the glass. A bare magnifying glass is the
-            // failure #306 was raised over.
-            Flexible(
-              child: Text(
-                'Where to?',
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  color: Color(0xFFB7C0CC),
-                  fontSize: 16,
-                  fontWeight: FontWeight.w600,
+      child: const SizedBox(
+        height: TecSize.control,
+        child: Padding(
+          padding: EdgeInsets.symmetric(horizontal: 16),
+          child: Row(
+            children: [
+              Icon(Icons.search_rounded, size: 26, color: TecColors.text),
+              SizedBox(width: 12),
+              // Words as well as the glass. A bare magnifying glass is the
+              // failure #306 was raised over.
+              Flexible(
+                child: Text(
+                  'Where to?',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    color: TecColors.text,
+                    fontSize: 18,
+                    fontWeight: FontWeight.w700,
+                  ),
                 ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     ),

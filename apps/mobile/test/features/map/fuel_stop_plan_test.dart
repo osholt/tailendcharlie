@@ -219,15 +219,17 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      // Summary strip sits above the itinerary (above the fold).
-      expect(
-        tester
-            .getTopLeft(find.byKey(const Key('route-review-summary-strip')))
-            .dy,
-        lessThan(
-          tester.getTopLeft(find.byKey(const Key('ride-plan-start'))).dy,
-        ),
+      // The figures are on screen without scrolling, with the button they are
+      // the case for.
+      final strip = tester.getRect(
+        find.byKey(const Key('route-review-summary-strip')),
       );
+      final start = tester.getRect(
+        find.byKey(const Key('confirm-reviewed-route')),
+      );
+      final screen = tester.view.physicalSize / tester.view.devicePixelRatio;
+      expect((Offset.zero & screen).contains(strip.center), isTrue);
+      expect((Offset.zero & screen).contains(start.center), isTrue);
       // Destination is already a fuel stop, so Navigate to fuel is hidden.
       expect(find.byKey(const Key('fuel-stop-button')), findsNothing);
     },

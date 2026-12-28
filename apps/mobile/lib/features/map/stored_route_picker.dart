@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../app/tec_theme.dart';
 import 'ride_library_browser.dart';
 import 'route_correction_screen.dart';
 import 'cached_route_preview.dart';
@@ -953,7 +954,7 @@ class _StoredRouteOptionsSheetState extends State<StoredRouteOptionsSheet> {
                       '${storedRouteKindLabel(candidate.origin)} · '
                       '${_date(candidate.storedAt)} · '
                       '${MeasurementFormatter(widget.distanceUnit).distance(routeLengthMeters(candidate.geometry))}',
-                      style: const TextStyle(color: Color(0xFF98A3B1)),
+                      style: const TextStyle(color: TecColors.textMuted),
                     ),
                     const SizedBox(height: 14),
                     SizedBox(
@@ -993,7 +994,7 @@ class _StoredRouteOptionsSheetState extends State<StoredRouteOptionsSheet> {
                             : 'Raw track: every fix exactly as recorded, including '
                                   'stops, GPS wander and any wrong turns.',
                         style: const TextStyle(
-                          color: Color(0xFF98A3B1),
+                          color: TecColors.textMuted,
                           height: 1.4,
                         ),
                       ),
@@ -1001,7 +1002,10 @@ class _StoredRouteOptionsSheetState extends State<StoredRouteOptionsSheet> {
                       const Text(
                         'This is the route that ride was planned with, so it is used '
                         'exactly as it was planned.',
-                        style: TextStyle(color: Color(0xFF98A3B1), height: 1.4),
+                        style: TextStyle(
+                          color: TecColors.textMuted,
+                          height: 1.4,
+                        ),
                       ),
                     const SizedBox(height: 6),
                     SwitchListTile(
@@ -1072,7 +1076,7 @@ class _SectionHeading extends StatelessWidget {
     child: Text(
       label.toUpperCase(),
       style: const TextStyle(
-        color: Color(0xFF8994A2),
+        color: TecColors.textMuted,
         fontSize: 11,
         fontWeight: FontWeight.w800,
         letterSpacing: 0.9,
@@ -1105,7 +1109,7 @@ class _InlineEmpty extends StatelessWidget {
     padding: const EdgeInsets.symmetric(vertical: 44, horizontal: 14),
     child: Column(
       children: [
-        const Icon(Icons.route_outlined, size: 42, color: Color(0xFF7F8A98)),
+        const Icon(Icons.route_outlined, size: 42, color: TecColors.textMuted),
         const SizedBox(height: 14),
         Text(
           title,
@@ -1115,7 +1119,7 @@ class _InlineEmpty extends StatelessWidget {
         Text(
           body,
           textAlign: TextAlign.center,
-          style: const TextStyle(color: Color(0xFFABB5C1), height: 1.4),
+          style: const TextStyle(color: TecColors.textMuted, height: 1.4),
         ),
       ],
     ),
@@ -1135,7 +1139,11 @@ class _Message extends StatelessWidget {
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          const Icon(Icons.route_outlined, size: 52, color: Color(0xFF7F8A98)),
+          const Icon(
+            Icons.route_outlined,
+            size: 52,
+            color: TecColors.textMuted,
+          ),
           const SizedBox(height: 16),
           Text(
             title,
@@ -1145,7 +1153,7 @@ class _Message extends StatelessWidget {
           Text(
             body,
             textAlign: TextAlign.center,
-            style: const TextStyle(color: Color(0xFFABB5C1), height: 1.4),
+            style: const TextStyle(color: TecColors.textMuted, height: 1.4),
           ),
         ],
       ),
