@@ -6,6 +6,7 @@ from typing import Annotated, Any, Literal
 from pydantic import (
     AliasChoices,
     AnyHttpUrl,
+    AwareDatetime,
     BaseModel,
     ConfigDict,
     Field,
@@ -585,3 +586,34 @@ def _aware_utc(value: datetime) -> datetime:
     if value.tzinfo is None or value.utcoffset() is None:
         raise ValueError("Timestamp timezone is required")
     return value.astimezone(UTC)
+
+
+class PassStatusUpdate(BaseModel):
+    """A timestamped report supplied by an operator or external feed."""
+
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True, frozen=True)
+    id: str = Field(min_length=1)
+    status: Literal["open", "closed", "caution", "unknown"]
+    reason: str = Field(min_length=1, max_length=512)
+    source: str = Field(min_length=1, max_length=256)
+    updated_at: AwareDatetime
+
+
+class PassStatus(BaseModel):
+    model_config = ConfigDict(frozen=True)
+    id: str
+    name: str
+    country_code: str
+    latitude: float = Field(ge=-90, le=90)
+    longitude: float = Field(ge=-180, le=180)
+    elevation_m: int
+    typical_open_month: int = Field(ge=1, le=12)
+    typical_close_month: int = Field(ge=1, le=12)
+    status: Literal["open", "closed", "caution", "seasonal_likely_closed", "unknown"]
+    reason: str
+    source: str
+    updated_at: AwareDatetime
+
+
+class PassStatusListResponse(BaseModel):
+    passes: list[PassStatus]

@@ -67,6 +67,7 @@ from .observer import (
     publish_observer_snapshot,
     revoke_observer_grant,
 )
+from .passes import PassStatusRegistry
 from .push import PushDispatcher, register_push, registration_json, revoke_push
 from .rate_limit import SlidingWindowRateLimiter
 from .schemas import (
@@ -84,6 +85,7 @@ from .schemas import (
     JoinCodeResponse,
     ObserverGrantResponse,
     ObserverSnapshotResponse,
+    PassStatusListResponse,
     PresenceSyncRequest,
     PresenceSyncResponse,
     PublishObserverSnapshotRequest,
@@ -289,6 +291,7 @@ def create_app(
         allow_headers=["authorization", "content-type"],
     )
     app.state.settings = settings
+    app.state.pass_registry = PassStatusRegistry()
     app.state.engine = engine
     app.state.session_factory = session_factory
     app.state.service = service
@@ -578,6 +581,30 @@ def create_app(
         return JSONResponse(content=result)
 
     charging_slots = asyncio.Semaphore(3)
+
+    @app.get("/api/v1/passes/status")
+    async def pass_status(
+        min_lat: float | None = Query(None, ge=-90, le=90),
+        max_lat: float | None = Query(None, ge=-90, le=90),
+        min_lon: float | None = Query(None, ge=-180, le=180),
+        max_lon: float | None = Query(None, ge=-180, le=180),
+        country_code: str | None = Query(None, pattern="^[a-zA-Z]{2}$"),
+    ) -> PassStatusListResponse:
+        if (min_lat is not None and max_lat is not None and min_lat > max_lat) or (
+            min_lon is not None and max_lon is not None and min_lon > max_lon
+        ):
+            raise RelayServiceError(400, "Invalid pass bounds")
+        return PassStatusListResponse(
+            passes=[
+                item
+                for item in app.state.pass_registry.statuses()
+                if (country_code is None or item.country_code == country_code.upper())
+                and (min_lat is None or item.latitude >= min_lat)
+                and (max_lat is None or item.latitude <= max_lat)
+                and (min_lon is None or item.longitude >= min_lon)
+                and (max_lon is None or item.longitude <= max_lon)
+            ]
+        )
 
     @app.get("/api/v1/charging/locations", include_in_schema=False)
     async def charging_locations(
