@@ -426,9 +426,10 @@ class NeuralSpokenGuidanceEngine
   );
 }
 
-/// Uses the OS speech path while the neural model is unavailable or genuinely
-/// fails. Once model warm-up succeeds, generation time alone never changes the
-/// rider's selected voice.
+/// Uses the OS speech path while the neural model is unavailable, fails, or
+/// exceeds its live-riding latency budget. Even once warmed, renders are capped
+/// at [warmedStartDeadline] (default 2.5 s) so a slow turn announcement falls
+/// back cleanly to OS speech instead of arriving hundreds of metres late.
 class FailSafeNeuralSpokenGuidanceEngine
     implements
         SpokenGuidanceEngine,
@@ -493,18 +494,13 @@ class FailSafeNeuralSpokenGuidanceEngine
           )
         : starter.beginSpeak(phrase, audioClass: audioClass);
     try {
-      if (_warmed) {
-        // Kokoro generates a complete WAV before playback. Long road names and
-        // following instructions routinely take more than the old 2.5 second
-        // deadline on a phone, even though generation is healthy. Timing that
-        // full render turned the rider's choice into an intermittent system
-        // voice and left the still-running worker blocking the next prompt.
-        await attempt.started;
-      } else {
-        await attempt.started.timeout(
-          _warming != null ? warmedStartDeadline : startDeadline,
-        );
-      }
+      // Keep a strict upper latency bound even when warmed (default 2.5 s) so
+      // a slow Kokoro render during a live turn falls back cleanly to OS TTS
+      // rather than arriving hundreds of metres late or being dropped.
+      final deadline = _warmed || _warming != null
+          ? warmedStartDeadline
+          : startDeadline;
+      await attempt.started.timeout(deadline);
     } on Object catch (error) {
       await neural.cancelCurrentAttempt();
       // A superseded prompt is not a failure of the natural voice and is not

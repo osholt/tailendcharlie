@@ -6,6 +6,8 @@ import 'package:ride_relay/domain/ride_plan.dart';
 import 'package:ride_relay/features/map/circular_ride_sheet.dart';
 import 'package:ride_relay/features/map/place_search_sheet.dart';
 import 'package:ride_relay/features/map/ride_plan_panels.dart';
+import 'package:ride_relay/services/biker_place_catalogue.dart';
+import 'package:ride_relay/services/motorcycle_discovery.dart';
 import 'package:ride_relay/services/place_memory.dart';
 import 'package:ride_relay/services/road_routing.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -186,6 +188,97 @@ void main() {
       expect(find.byKey(const Key('place-search-place-memory')), findsNothing);
       expect(find.byKey(const Key('place-search-saved-home')), findsNothing);
     });
+
+    testWidgets(
+      'typing surfaces local biker cafés and reviewed passes without network search',
+      (tester) async {
+        final memory = PlaceMemory.inMemory();
+        addTearDown(memory.dispose);
+        final search = _Search({});
+        PlaceSearchChoice? choice;
+        const cafes = BikerPlaceCatalogue(
+          places: [
+            BikerPlace(
+              id: 'ponderosa',
+              name: 'Ponderosa Café',
+              address: 'Horseshoe Pass, Llangollen',
+              point: GeoPoint(latitude: 53.0252, longitude: -3.1951),
+              source: 'UK Biker Cafés',
+            ),
+          ],
+        );
+        const discoveries = MotorcycleDiscoveryCatalogue([
+          MotorcycleDiscoveryFeature(
+            id: 'unreviewed',
+            category: MotorcycleDiscoveryCategory.goodBikingRoad,
+            name: 'Snake Road Pending',
+            points: [GeoPoint(latitude: 53.4, longitude: -1.8)],
+            sourceName: 'OSM',
+            sourceUrl: 'https://example.test',
+            confidence: 'low',
+            lastVerified: '2026-07-24',
+            warning: 'Check road',
+            researchStatus: DiscoveryResearchStatus.pending,
+          ),
+          MotorcycleDiscoveryFeature(
+            id: 'reviewed',
+            category: MotorcycleDiscoveryCategory.mountainPass,
+            name: 'Snake Pass (A57)',
+            points: [GeoPoint(latitude: 53.43, longitude: -1.86)],
+            sourceName: 'OSM',
+            sourceUrl: 'https://example.test',
+            confidence: 'high',
+            lastVerified: '2026-07-24',
+            warning: 'Check road',
+            researchStatus: DiscoveryResearchStatus.researched,
+          ),
+        ]);
+
+        await _open(
+          tester,
+          search,
+          memory: memory,
+          bikerPlaces: cafes,
+          discoveries: discoveries,
+          onChoice: (c) => choice = c,
+        );
+
+        await tester.enterText(
+          find.byKey(const Key('place-search-field')),
+          'Snake',
+        );
+        await tester.pump();
+
+        expect(search.calls, isEmpty);
+        final reviewedTop = tester
+            .getTopLeft(
+              find.byKey(const Key('place-search-local-discovery-reviewed')),
+            )
+            .dy;
+        final pendingTop = tester
+            .getTopLeft(
+              find.byKey(const Key('place-search-local-discovery-unreviewed')),
+            )
+            .dy;
+        expect(reviewedTop, lessThan(pendingTop));
+
+        await tester.enterText(
+          find.byKey(const Key('place-search-field')),
+          'Ponderosa',
+        );
+        await tester.pump();
+        expect(search.calls, isEmpty);
+        await tester.tap(
+          find.byKey(const Key('place-search-local-cafe-ponderosa')),
+        );
+        await tester.pumpAndSettle();
+
+        final picked = (choice as PlaceSearchPlace).place;
+        expect(picked.label, 'Ponderosa Café');
+        expect(picked.point.latitude, closeTo(53.0252, 1e-4));
+        expect(search.calls, isEmpty);
+      },
+    );
   });
 
   group('the circular ride\'s start', () {
@@ -339,6 +432,8 @@ Future<void> _open(
   DestinationSearchService search, {
   PlaceMemory? memory,
   bool showPlaceMemory = true,
+  BikerPlaceCatalogue? bikerPlaces,
+  MotorcycleDiscoveryCatalogue? discoveries,
   ValueChanged<PlaceSearchChoice?>? onChoice,
 }) async {
   await tester.pumpWidget(
@@ -356,6 +451,9 @@ Future<void> _open(
                 currentPoint: const GeoPoint(latitude: 51, longitude: -2),
                 showPlaceMemory: showPlaceMemory,
                 memory: memory,
+                bikerPlaces: bikerPlaces ?? BikerPlaceCatalogue.empty,
+                discoveries:
+                    discoveries ?? const MotorcycleDiscoveryCatalogue([]),
               );
               onChoice?.call(choice);
             },

@@ -417,13 +417,21 @@ class _RideRestoreGateState extends State<_RideRestoreGate> {
       (_) {
         if (!mounted || attempt != _attempt) return;
         _fallbackTimer?.cancel();
+        final controller = widget.app.controller;
+        final isSimulation = controller.session?.isSimulation ?? false;
+        if (controller.hasActiveRide && isSimulation) {
+          // A Ride Lab simulation should never reappear as a "recovered ride"
+          // asking to save synthetic tracks into the rider's real library.
+          unawaited(controller.leaveRide());
+        }
         setState(() {
           _restorationComplete = true;
           _showRestorationFallback = false;
           _showRecoveredRideChoice =
-              widget.app.controller.hasActiveRide &&
-              widget.app.controller.rideStarted &&
-              !widget.app.controller.rideEnded;
+              !isSimulation &&
+              controller.hasActiveRide &&
+              controller.rideStarted &&
+              !controller.rideEnded;
         });
       },
       onError: (Object error, StackTrace _) {

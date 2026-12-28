@@ -136,7 +136,9 @@ const elements = {
   mapInstructions: document.querySelector("#map-instructions"),
   mapShell: document.querySelector("#map-shell"),
   emailPlan: document.querySelector("#email-plan"),
+  importGpx: document.querySelector("#import-gpx"),
   planCode: document.querySelector("#plan-code"),
+  planCodeQr: document.querySelector("#plan-code-qr"),
   planExpiry: document.querySelector("#plan-expiry"),
   planShareResult: document.querySelector("#plan-share-result"),
   discoveryLayerStatus: document.querySelector("#discovery-layer-status"),
@@ -283,6 +285,10 @@ map.addControl(
   new maplibregl.AttributionControl({ compact: true }),
   "bottom-left",
 );
+
+map.on("style.load", () => {
+  applyProviderLabelGuardToMap(map);
+});
 
 map.on("load", () => {
   map.addSource("global-rides", {
@@ -588,6 +594,7 @@ elements.markerRejectedList.addEventListener("click", handleMarkerReviewAction);
 elements.addMarkerCandidate.addEventListener("click", addSelectedMarkerCandidate);
 elements.clearSavedDraft.addEventListener("click", clearSavedPlannerData);
 elements.download.addEventListener("click", downloadGpx);
+elements.importGpx?.addEventListener("change", () => void importGpxFile());
 elements.createPlanCode.addEventListener("click", () => void createPlanCode());
 elements.emailPlan.addEventListener("click", () => void emailRoute());
 elements.copyPlanCode.addEventListener("click", copyPlanCode);
@@ -2058,6 +2065,7 @@ function showPlanShareResult({ code, expiresAt, name }) {
         dateStyle: "long",
       }).format(expiry)}.`;
   elements.editPlan.href = planUrl;
+  renderPlanCodeQr(planUrl, normalizePlanCode(code));
   elements.planShareResult.hidden = false;
   latestPlanShare = { code: normalizePlanCode(code), emailHref, planUrl };
   return latestPlanShare;
@@ -3222,15 +3230,9 @@ async function updateDiscoveryViewport() {
     };
     const local = filterDiscoveryFeatures(catalogue, bounds, categories);
     const publicFeatures = await fetchPublicDiscoveryFeatures(bounds, categories);
-    const knownIds = new Set(local.features.map((feature) => feature.properties.id));
     visibleDiscoveryCatalogue = {
       type: "FeatureCollection",
-      features: [
-        ...local.features,
-        ...publicFeatures.features.filter(
-          (feature) => !knownIds.has(feature?.properties?.id),
-        ),
-      ],
+      features: mergeDiscoveryFeatures(local.features, publicFeatures.features),
     };
     setDiscoverySourceData(visibleDiscoveryCatalogue);
     const count = visibleDiscoveryCatalogue.features.length;
@@ -3252,6 +3254,7 @@ async function fetchPublicDiscoveryFeatures(bounds, categories) {
     east: bounds.east,
     north: bounds.north,
     categories: categories.join(","),
+    include_removals: "true",
   });
   try {
     const response = await fetch(
@@ -3792,4 +3795,614 @@ function pointData(points) {
       geometry: { type: "Point", coordinates: point.coordinate },
     })),
   };
+}
+
+function isDiscoveryTombstone(feature) {
+  const status = String(feature?.properties?.status || "").toLowerCase();
+  return status === "removed" || status === "closed";
+}
+
+/// Approved remote records replace matching bundled IDs. Tombstones hide the
+/// bundled feature instead of leaving a closed road on the map.
+function mergeDiscoveryFeatures(localFeatures = [], remoteFeatures = []) {
+  const remoteById = new Map();
+  for (const feature of remoteFeatures) {
+    const id = feature?.properties?.id;
+    if (id) remoteById.set(id, feature);
+  }
+
+  const merged = [];
+  const seen = new Set();
+  for (const feature of localFeatures) {
+    const id = feature?.properties?.id;
+    const remote = id ? remoteById.get(id) : null;
+    if (remote && isDiscoveryTombstone(remote)) {
+      if (id) seen.add(id);
+      continue;
+    }
+    merged.push(remote && !isDiscoveryTombstone(remote) ? remote : feature);
+    if (id) seen.add(id);
+  }
+
+  for (const feature of remoteFeatures) {
+    const id = feature?.properties?.id;
+    if (isDiscoveryTombstone(feature)) continue;
+    if (id && seen.has(id)) continue;
+    merged.push(feature);
+    if (id) seen.add(id);
+  }
+  return merged;
+}
+
+const PROVIDER_LABEL_GENERIC_TYPES = Object.freeze({
+  charging_station: "EV charging",
+  parcel_locker: "Parcel locker",
+});
+const PROVIDER_LABEL_VARIABLE = "tecPoiLabel";
+const PROVIDER_LABEL_DIGITS = ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"];
+const PROVIDER_LABEL_GATE = [
+  "match",
+  ["get", "subclass"],
+  Object.keys(PROVIDER_LABEL_GENERIC_TYPES),
+  true,
+  false,
+];
+const PROVIDER_LABEL_GENERIC = [
+  "match",
+  ["get", "subclass"],
+  ...Object.entries(PROVIDER_LABEL_GENERIC_TYPES).flat(),
+  "",
+];
+
+function unwrapProviderLabel(textField) {
+  if (!Array.isArray(textField) || textField.length !== 4) return textField;
+  if (textField[0] === "let" && textField[1] === PROVIDER_LABEL_VARIABLE) {
+    return textField[2];
+  }
+  if (
+    textField[0] === "case" &&
+    JSON.stringify(textField[1]) === JSON.stringify(PROVIDER_LABEL_GATE)
+  ) {
+    return textField[3];
+  }
+  return textField;
+}
+
+function nativeProviderLabel(original) {
+  return [
+    "let",
+    PROVIDER_LABEL_VARIABLE,
+    original,
+    [
+      "case",
+      [
+        "all",
+        PROVIDER_LABEL_GATE,
+        [
+          "any",
+          ...PROVIDER_LABEL_DIGITS.map((digit) => [
+            "in",
+            digit,
+            ["to-string", ["var", PROVIDER_LABEL_VARIABLE]],
+          ]),
+        ],
+      ],
+      PROVIDER_LABEL_GENERIC,
+      ["var", PROVIDER_LABEL_VARIABLE],
+    ],
+  ];
+}
+
+/// Same rule as mobile ProviderLabelGuard: a charging-station or parcel-locker
+/// name that contains a digit is treated as carrying a reference.
+function applyProviderLabelGuard(style) {
+  const layers = style?.layers;
+  if (!Array.isArray(layers)) return style;
+  for (let i = 0; i < layers.length; i += 1) {
+    const layer = layers[i];
+    if (layer?.["source-layer"] !== "poi") continue;
+    const layout = layer.layout;
+    if (!layout || !Object.prototype.hasOwnProperty.call(layout, "text-field")) {
+      continue;
+    }
+    const original = unwrapProviderLabel(layout["text-field"]);
+    layers[i] = {
+      ...layer,
+      layout: {
+        ...layout,
+        "text-field": nativeProviderLabel(original),
+      },
+    };
+  }
+  return style;
+}
+
+function applyProviderLabelGuardToMap(targetMap) {
+  const style = targetMap?.getStyle?.();
+  if (!style) return;
+  applyProviderLabelGuard(style);
+  for (const layer of style.layers || []) {
+    if (layer?.["source-layer"] !== "poi") continue;
+    const textField = layer.layout?.["text-field"];
+    if (textField == null) continue;
+    try {
+      targetMap.setLayoutProperty(layer.id, "text-field", textField);
+    } catch {
+      // The style can still be swapping when style.load fires.
+    }
+  }
+}
+
+function decodeXmlEntities(value) {
+  return String(value || "")
+    .replaceAll("&lt;", "<")
+    .replaceAll("&gt;", ">")
+    .replaceAll("&quot;", '"')
+    .replaceAll("&apos;", "'")
+    .replaceAll("&amp;", "&");
+}
+
+function gpxAttribute(attrs, name) {
+  const match = String(attrs || "").match(
+    new RegExp(`\\b${name}\\s*=\\s*("([^"]*)"|'([^']*)')`, "i"),
+  );
+  return match ? match[2] ?? match[3] : "";
+}
+
+function parseGpxPoints(gpx, tagName) {
+  const points = [];
+  const pattern = new RegExp(
+    `<${tagName}\\b([^>]*)(?:/>|>([\\s\\S]*?)</${tagName}>)`,
+    "gi",
+  );
+  for (const match of String(gpx || "").matchAll(pattern)) {
+    const latitude = Number(gpxAttribute(match[1], "lat"));
+    const longitude = Number(gpxAttribute(match[1], "lon"));
+    if (!isCoordinate(longitude, latitude)) {
+      throw new Error("The GPX file contains an invalid map position.");
+    }
+    const inner = match[2] || "";
+    const nameMatch = inner.match(/<name\b[^>]*>([\s\S]*?)<\/name>/i);
+    points.push({
+      longitude,
+      latitude,
+      name: decodeXmlEntities(nameMatch?.[1] || "").trim(),
+    });
+  }
+  return points;
+}
+
+function parseImportedGpx(gpx, fallbackName = "Imported ride") {
+  const source = String(gpx || "");
+  if (!source.trim()) throw new Error("The GPX file is empty.");
+  if (/<!DOCTYPE/i.test(source)) {
+    throw new Error("GPX files containing a document type declaration are not accepted.");
+  }
+  if (!/<gpx\b/i.test(source)) {
+    throw new Error("The document root must be <gpx>.");
+  }
+
+  const waypoints = parseGpxPoints(source, "wpt");
+  const routePoints = parseGpxPoints(source, "rtept");
+  const trackPoints = parseGpxPoints(source, "trkpt");
+  const linePoints = trackPoints.length >= 2 ? trackPoints : routePoints;
+
+  let stops = waypoints.slice(0, MAX_STOPS).map((point, index) => ({
+    longitude: point.longitude,
+    latitude: point.latitude,
+    name: point.name || `Stop ${index + 1}`,
+  }));
+  if (stops.length < 2 && routePoints.length >= 2) {
+    stops = routePoints.slice(0, MAX_STOPS).map((point, index) => ({
+      longitude: point.longitude,
+      latitude: point.latitude,
+      name: point.name || `Stop ${index + 1}`,
+    }));
+  }
+  if (stops.length < 2 && linePoints.length >= 2) {
+    const first = linePoints[0];
+    const last = linePoints.at(-1);
+    stops = [
+      { longitude: first.longitude, latitude: first.latitude, name: "Start" },
+      { longitude: last.longitude, latitude: last.latitude, name: "Finish" },
+    ];
+  }
+  if (stops.length < 2) {
+    throw new Error("The GPX file does not contain enough points to plan a route.");
+  }
+
+  const metadataName = source.match(
+    /<metadata\b[^>]*>[\s\S]*?<name\b[^>]*>([\s\S]*?)<\/name>/i,
+  );
+  const trackName = source.match(/<trk\b[^>]*>[\s\S]*?<name\b[^>]*>([\s\S]*?)<\/name>/i);
+  const name =
+    decodeXmlEntities(metadataName?.[1] || trackName?.[1] || "").trim() ||
+    String(fallbackName || "").trim() ||
+    "Imported ride";
+
+  return {
+    name,
+    stops,
+    routeCoordinates: linePoints.map((point) => [point.longitude, point.latitude]),
+    markerReview: { rejected: [], added: [] },
+  };
+}
+
+async function importGpxFile() {
+  const file = elements.importGpx?.files?.[0];
+  if (!file) return;
+  try {
+    const plan = parseImportedGpx(await file.text(), file.name.replace(/\.gpx$/i, ""));
+    if (
+      stops.length &&
+      !window.confirm("Replace the current route with this GPX file?")
+    ) {
+      return;
+    }
+    replaceRouteWithPlan(plan);
+    if (plan.routeCoordinates.length >= 2) {
+      fitRoute();
+      setStatus(`Imported ${file.name}.`);
+    } else {
+      await routeStops();
+      setStatus(`Imported ${file.name}.`);
+    }
+  } catch (error) {
+    setStatus(error.message || "The GPX file could not be imported.", true);
+  } finally {
+    if (elements.importGpx) elements.importGpx.value = "";
+  }
+}
+
+function renderPlanCodeQr(planUrl, code) {
+  if (!elements.planCodeQr) return;
+  try {
+    elements.planCodeQr.innerHTML = encodeQrSvg(planUrl, {
+      label: `QR code for app code ${code}`,
+    });
+    elements.planCodeQr.hidden = false;
+  } catch {
+    elements.planCodeQr.replaceChildren();
+    elements.planCodeQr.hidden = true;
+  }
+}
+
+const QR_ECC_M = Object.freeze({
+  1: { data: 16, ec: 10, blocks: [16] },
+  2: { data: 28, ec: 16, blocks: [28] },
+  3: { data: 44, ec: 26, blocks: [44] },
+  4: { data: 64, ec: 18, blocks: [32, 32] },
+  5: { data: 86, ec: 24, blocks: [43, 43] },
+  6: { data: 108, ec: 16, blocks: [27, 27, 27, 27] },
+  7: { data: 124, ec: 18, blocks: [31, 31, 31, 31] },
+  8: { data: 154, ec: 22, blocks: [38, 38, 39, 39] },
+  9: { data: 182, ec: 22, blocks: [36, 36, 36, 37, 37] },
+  10: { data: 216, ec: 26, blocks: [43, 43, 43, 43, 44] },
+});
+const QR_ALIGNMENT = Object.freeze({
+  1: [],
+  2: [6, 18],
+  3: [6, 22],
+  4: [6, 26],
+  5: [6, 30],
+  6: [6, 34],
+  7: [6, 22, 38],
+  8: [6, 24, 42],
+  9: [6, 26, 46],
+  10: [6, 28, 50],
+});
+
+const QR_EXP = new Uint8Array(512);
+const QR_LOG = new Uint8Array(256);
+(() => {
+  let value = 1;
+  for (let i = 0; i < 255; i += 1) {
+    QR_EXP[i] = value;
+    QR_LOG[value] = i;
+    value <<= 1;
+    if (value & 0x100) value ^= 0x11d;
+  }
+  for (let i = 255; i < 512; i += 1) QR_EXP[i] = QR_EXP[i - 255];
+})();
+
+function qrMul(a, b) {
+  if (!a || !b) return 0;
+  return QR_EXP[QR_LOG[a] + QR_LOG[b]];
+}
+
+function qrGeneratorPoly(degree) {
+  // Coefficients are stored highest degree first, leading 1 omitted from the
+  // remainder step below, matching the QR Model 2 generator ∏(x + α^i).
+  let poly = [1];
+  for (let i = 0; i < degree; i += 1) {
+    const next = new Array(poly.length + 1).fill(0);
+    for (let j = 0; j < poly.length; j += 1) {
+      next[j] ^= poly[j];
+      next[j + 1] ^= qrMul(poly[j], QR_EXP[i]);
+    }
+    poly = next;
+  }
+  return poly;
+}
+
+function qrReedSolomon(data, ecCount) {
+  const generator = qrGeneratorPoly(ecCount);
+  const remainder = data.concat(new Array(ecCount).fill(0));
+  for (let i = 0; i < data.length; i += 1) {
+    const factor = remainder[i];
+    if (!factor) continue;
+    for (let j = 0; j < generator.length; j += 1) {
+      remainder[i + j] ^= qrMul(generator[j], factor);
+    }
+  }
+  return remainder.slice(data.length);
+}
+
+function qrChooseVersion(byteLength) {
+  for (let version = 1; version <= 10; version += 1) {
+    const countBits = version < 10 ? 8 : 16;
+    const needed = 4 + countBits + byteLength * 8;
+    if (needed <= QR_ECC_M[version].data * 8) return version;
+  }
+  throw new Error("The QR payload is too long.");
+}
+
+function qrDataCodewords(text, version) {
+  const bytes = Array.from(new TextEncoder().encode(text));
+  const bits = [];
+  const pushBits = (value, length) => {
+    for (let i = length - 1; i >= 0; i -= 1) bits.push((value >> i) & 1);
+  };
+  pushBits(0b0100, 4);
+  pushBits(bytes.length, version < 10 ? 8 : 16);
+  for (const byte of bytes) pushBits(byte, 8);
+  const capacity = QR_ECC_M[version].data * 8;
+  const terminator = Math.min(4, capacity - bits.length);
+  for (let i = 0; i < terminator; i += 1) bits.push(0);
+  while (bits.length % 8) bits.push(0);
+  const codewords = [];
+  for (let i = 0; i < bits.length; i += 8) {
+    codewords.push(bits.slice(i, i + 8).reduce((sum, bit) => (sum << 1) | bit, 0));
+  }
+  const pads = [0xec, 0x11];
+  let padIndex = 0;
+  while (codewords.length < QR_ECC_M[version].data) {
+    codewords.push(pads[padIndex % 2]);
+    padIndex += 1;
+  }
+  return codewords;
+}
+
+function qrInterleave(data, version) {
+  const spec = QR_ECC_M[version];
+  const blocks = [];
+  let offset = 0;
+  for (const size of spec.blocks) {
+    const block = data.slice(offset, offset + size);
+    offset += size;
+    blocks.push({ data: block, ecc: qrReedSolomon(block, spec.ec) });
+  }
+  const interleaved = [];
+  const maxData = Math.max(...spec.blocks);
+  for (let i = 0; i < maxData; i += 1) {
+    for (const block of blocks) {
+      if (i < block.data.length) interleaved.push(block.data[i]);
+    }
+  }
+  for (let i = 0; i < spec.ec; i += 1) {
+    for (const block of blocks) interleaved.push(block.ecc[i]);
+  }
+  return interleaved;
+}
+
+function qrSize(version) {
+  return 21 + (version - 1) * 4;
+}
+
+function qrPlaceFinder(modules, reserved, row, col) {
+  for (let r = -1; r <= 7; r += 1) {
+    for (let c = -1; c <= 7; c += 1) {
+      const rr = row + r;
+      const cc = col + c;
+      if (rr < 0 || cc < 0 || rr >= modules.length || cc >= modules.length) continue;
+      const inFinder = r >= 0 && r <= 6 && c >= 0 && c <= 6;
+      const dark =
+        inFinder &&
+        (r === 0 || r === 6 || c === 0 || c === 6 || (r >= 2 && r <= 4 && c >= 2 && c <= 4));
+      modules[rr][cc] = dark ? 1 : 0;
+      reserved[rr][cc] = true;
+    }
+  }
+}
+
+function qrPlaceAlignment(modules, reserved, version) {
+  const positions = QR_ALIGNMENT[version];
+  for (const row of positions) {
+    for (const col of positions) {
+      if (reserved[row][col]) continue;
+      for (let r = -2; r <= 2; r += 1) {
+        for (let c = -2; c <= 2; c += 1) {
+          const dark = Math.max(Math.abs(r), Math.abs(c)) !== 1;
+          modules[row + r][col + c] = dark ? 1 : 0;
+          reserved[row + r][col + c] = true;
+        }
+      }
+    }
+  }
+}
+
+function qrMaskBit(mask, row, col) {
+  switch (mask) {
+    case 0:
+      return (row + col) % 2 === 0;
+    case 1:
+      return row % 2 === 0;
+    case 2:
+      return col % 3 === 0;
+    case 3:
+      return (row + col) % 3 === 0;
+    case 4:
+      return (Math.floor(row / 2) + Math.floor(col / 3)) % 2 === 0;
+    case 5:
+      return ((row * col) % 2) + ((row * col) % 3) === 0;
+    case 6:
+      return (((row * col) % 2) + ((row * col) % 3)) % 2 === 0;
+    default:
+      return (((row + col) % 2) + ((row * col) % 3)) % 2 === 0;
+  }
+}
+
+function qrFormatBits(mask) {
+  let data = (0b00 << 3) | mask; // ECC M
+  let bits = data << 10;
+  for (let i = 14; i >= 10; i -= 1) {
+    if ((bits >> i) & 1) bits ^= 0b10100110111 << (i - 10);
+  }
+  return ((data << 10) | bits) ^ 0b101010000010010;
+}
+
+function qrApplyFormat(modules, reserved, mask) {
+  const bits = qrFormatBits(mask);
+  const size = modules.length;
+  const set = (row, col, dark) => {
+    modules[row][col] = dark;
+    reserved[row][col] = true;
+  };
+  for (let i = 0; i < 15; i += 1) {
+    const dark = (bits >> i) & 1;
+    if (i < 6) set(i, 8, dark);
+    else if (i < 8) set(i + 1, 8, dark);
+    else set(size - 15 + i, 8, dark);
+  }
+  for (let i = 0; i < 15; i += 1) {
+    const dark = (bits >> i) & 1;
+    if (i < 8) set(8, size - i - 1, dark);
+    else if (i < 9) set(8, 15 - i - 1 + 1, dark);
+    else set(8, 15 - i - 1, dark);
+  }
+  set(size - 8, 8, 1);
+}
+
+function qrPenalty(modules) {
+  const size = modules.length;
+  let score = 0;
+  const runScore = (line) => {
+    let run = 1;
+    for (let i = 1; i < line.length; i += 1) {
+      if (line[i] === line[i - 1]) run += 1;
+      else {
+        if (run >= 5) score += 3 + (run - 5);
+        run = 1;
+      }
+    }
+    if (run >= 5) score += 3 + (run - 5);
+  };
+  for (let i = 0; i < size; i += 1) {
+    runScore(modules[i]);
+    runScore(modules.map((row) => row[i]));
+  }
+  for (let r = 0; r < size - 1; r += 1) {
+    for (let c = 0; c < size - 1; c += 1) {
+      const value = modules[r][c];
+      if (
+        value === modules[r][c + 1] &&
+        value === modules[r + 1][c] &&
+        value === modules[r + 1][c + 1]
+      ) {
+        score += 3;
+      }
+    }
+  }
+  const pattern = [1, 0, 1, 1, 1, 0, 1, 0, 0, 0, 0];
+  const hasPattern = (line, index) =>
+    pattern.every((bit, offset) => line[index + offset] === bit);
+  for (let i = 0; i < size; i += 1) {
+    const row = modules[i];
+    const col = modules.map((entry) => entry[i]);
+    for (let j = 0; j <= size - 11; j += 1) {
+      if (hasPattern(row, j)) score += 40;
+      if (hasPattern(col, j)) score += 40;
+    }
+  }
+  let dark = 0;
+  for (const row of modules) for (const cell of row) dark += cell;
+  score += Math.floor(Math.abs(dark * 100 / (size * size) - 50) / 5) * 10;
+  return score;
+}
+
+function encodeQrModules(text) {
+  const payload = String(text || "");
+  const version = qrChooseVersion(new TextEncoder().encode(payload).length);
+  const data = qrInterleave(qrDataCodewords(payload, version), version);
+  const size = qrSize(version);
+  const reserved = Array.from({ length: size }, () => Array(size).fill(false));
+  const base = Array.from({ length: size }, () => Array(size).fill(0));
+
+  qrPlaceFinder(base, reserved, 0, 0);
+  qrPlaceFinder(base, reserved, 0, size - 7);
+  qrPlaceFinder(base, reserved, size - 7, 0);
+  for (let i = 8; i < size - 8; i += 1) {
+    base[6][i] = i % 2 === 0 ? 1 : 0;
+    base[i][6] = i % 2 === 0 ? 1 : 0;
+    reserved[6][i] = true;
+    reserved[i][6] = true;
+  }
+  qrPlaceAlignment(base, reserved, version);
+  qrApplyFormat(base, reserved, 0);
+
+  const bits = [];
+  for (const byte of data) {
+    for (let i = 7; i >= 0; i -= 1) bits.push((byte >> i) & 1);
+  }
+  let bitIndex = 0;
+  let upward = true;
+  for (let col = size - 1; col > 0; col -= 2) {
+    if (col === 6) col -= 1;
+    for (let i = 0; i < size; i += 1) {
+      const row = upward ? size - 1 - i : i;
+      for (const current of [col, col - 1]) {
+        if (reserved[row][current]) continue;
+        base[row][current] = bits[bitIndex] ?? 0;
+        bitIndex += 1;
+      }
+    }
+    upward = !upward;
+  }
+
+  let best = null;
+  let bestScore = Infinity;
+  for (let mask = 0; mask < 8; mask += 1) {
+    const modules = base.map((row) => row.slice());
+    const maskReserved = reserved.map((row) => row.slice());
+    for (let row = 0; row < size; row += 1) {
+      for (let col = 0; col < size; col += 1) {
+        if (!maskReserved[row][col] && qrMaskBit(mask, row, col)) {
+          modules[row][col] ^= 1;
+        }
+      }
+    }
+    qrApplyFormat(modules, maskReserved, mask);
+    const score = qrPenalty(modules);
+    if (score < bestScore) {
+      bestScore = score;
+      best = modules;
+    }
+  }
+  return best;
+}
+
+function encodeQrSvg(text, { moduleSize = 5, quiet = 4, label = "QR code" } = {}) {
+  const modules = encodeQrModules(text);
+  const size = modules.length;
+  const dim = (size + quiet * 2) * moduleSize;
+  const rects = [];
+  for (let row = 0; row < size; row += 1) {
+    for (let col = 0; col < size; col += 1) {
+      if (!modules[row][col]) continue;
+      rects.push(
+        `<rect x="${(col + quiet) * moduleSize}" y="${(row + quiet) * moduleSize}" width="${moduleSize}" height="${moduleSize}" />`,
+      );
+    }
+  }
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${dim} ${dim}" width="${dim}" height="${dim}" role="img" aria-label="${escapeAttribute(label)}" shape-rendering="crispEdges"><rect width="100%" height="100%" fill="#fff"/><g fill="#111">${rects.join("")}</g></svg>`;
 }

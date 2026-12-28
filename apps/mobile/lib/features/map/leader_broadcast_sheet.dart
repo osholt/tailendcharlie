@@ -74,19 +74,23 @@ class LeaderBroadcastButton extends StatelessWidget {
                 ),
                 SizedBox(height: compact ? 2 : 4),
                 // The box keeps its size at every text size, so the caption is
-                // what gives way rather than the box overflowing.
+                // what gives way rather than the box overflowing. Horizontal
+                // inset keeps the text clear of the rounded capsule border.
                 Flexible(
-                  child: FittedBox(
-                    fit: BoxFit.scaleDown,
-                    child: Text(
-                      compact ? 'TELL GROUP' : 'TELL\nGROUP',
-                      textAlign: TextAlign.center,
-                      style: const TextStyle(
-                        color: Colors.white,
-                        fontSize: 12,
-                        height: 1.05,
-                        fontWeight: FontWeight.w900,
-                        letterSpacing: 0.6,
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 8),
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Text(
+                        compact ? 'TELL GROUP' : 'TELL\nGROUP',
+                        textAlign: TextAlign.center,
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 12,
+                          height: 1.05,
+                          fontWeight: FontWeight.w900,
+                          letterSpacing: 0.4,
+                        ),
                       ),
                     ),
                   ),

@@ -114,9 +114,10 @@ void main() {
       ),
     );
 
-    expect(find.textContaining('Time — · 4.2 km left'), findsOneWidget);
-    expect(find.text('Route ETA —'), findsOneWidget);
-    expect(find.textContaining('2.1 km · —'), findsOneWidget);
+    expect(find.textContaining('4.2 km left'), findsOneWidget);
+    expect(find.textContaining('Time —'), findsNothing);
+    expect(find.text('Route ETA —'), findsNothing);
+    expect(find.text('2.1 km'), findsOneWidget);
   });
 
   testWidgets('next-stop ETA fits the narrow landscape rail', (tester) async {

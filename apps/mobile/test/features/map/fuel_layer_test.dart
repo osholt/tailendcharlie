@@ -99,21 +99,21 @@ void main() {
           fetchedAt: checkedAt.add(const Duration(minutes: 1)),
         );
 
-    test('a current price carries the time it was confirmed', () {
+    test('a current price is crisp with no timestamp suffix on the map pin', () {
       final label = fuelPinLabel(
         priced(checkedAt: DateTime(2026, 10, 10, 14, 5).toUtc()),
         now,
       )!;
-      expect(label.text, '142.9p · 14:05');
+      expect(label.text, '142.9p');
       expect(label.current, isTrue);
     });
 
-    test('a stale price carries its date and is not current', () {
+    test('a stale price stays compact and is marked not current', () {
       final label = fuelPinLabel(
         priced(checkedAt: DateTime(2026, 10, 3, 9).toUtc()),
         now,
       )!;
-      expect(label.text, '142.9p · 3 Oct');
+      expect(label.text, '142.9p');
       expect(label.current, isFalse);
     });
 

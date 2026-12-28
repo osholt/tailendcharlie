@@ -233,7 +233,7 @@ void main() {
     // The card must actually be there, or this test is asserting nothing.
     expect(find.byKey(const Key('road-rating-card')), findsOneWidget);
 
-    final exit = find.byKey(const Key('leave-ended-ride-button'));
+    final exit = find.byKey(const Key('leave-ended-ride-screen-button'));
     expect(exit, findsOneWidget);
 
     final screen = tester.getRect(find.byType(EndedRideScreen));
@@ -285,7 +285,10 @@ void main() {
       find.byKey(const Key('share-recap-image-entry-button')),
       findsOneWidget,
     );
-    expect(find.byKey(const Key('leave-ended-ride-button')), findsOneWidget);
+    expect(
+      find.byKey(const Key('leave-ended-ride-screen-button')),
+      findsOneWidget,
+    );
     expect(find.byKey(const Key('file-ended-ride-button')), findsNothing);
   });
 

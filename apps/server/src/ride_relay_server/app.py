@@ -7,6 +7,7 @@ import re
 import time
 from collections.abc import Callable
 from contextlib import asynccontextmanager
+from typing import get_args
 
 import httpx
 from fastapi import BackgroundTasks, Depends, FastAPI, Query, Request, Response
@@ -45,7 +46,6 @@ from .discovery import (
     list_suggestions,
     moderate_suggestion,
     public_feature_collection,
-    purge_expired_private_suggestions,
     record_road_rating,
     road_rating_report,
     suggestion_json,
@@ -75,6 +75,7 @@ from .schemas import (
     CreateObserverGrantResponse,
     CreatePlanRequest,
     CreatePlanResponse,
+    DiscoveryCategory,
     DiscoveryModerationRequest,
     DiscoverySuggestionRequest,
     GetPlanResponse,
@@ -798,22 +799,35 @@ def create_app(
 
     @app.get("/api/v1/discovery/features", include_in_schema=False)
     def discovery_features(
-        west: float = Query(ge=-180, le=180),
-        south: float = Query(ge=-90, le=90),
-        east: float = Query(ge=-180, le=180),
-        north: float = Query(ge=-90, le=90),
-        categories: str = Query(max_length=200),
+        west: float | None = Query(None, ge=-180, le=180),
+        south: float | None = Query(None, ge=-90, le=90),
+        east: float | None = Query(None, ge=-180, le=180),
+        north: float | None = Query(None, ge=-90, le=90),
+        min_lon: float | None = Query(None, ge=-180, le=180),
+        min_lat: float | None = Query(None, ge=-90, le=90),
+        max_lon: float | None = Query(None, ge=-180, le=180),
+        max_lat: float | None = Query(None, ge=-90, le=90),
+        categories: str | None = Query(None, max_length=200),
+        include_removals: bool = False,
         session: Session = Depends(database_session),
     ) -> JSONResponse:
-        if west >= east or south >= north or east - west > 10 or north - south > 10:
+        bounds = (west, south, east, north)
+        aliases = (min_lon, min_lat, max_lon, max_lat)
+        if any(value is not None for value in aliases):
+            if any(value is not None for value in bounds):
+                raise RelayServiceError(400, "Use only one discovery viewport format")
+            west, south, east, north = aliases
+        if (
+            west is None
+            or east is None
+            or south is None
+            or north is None
+            or not 0 < east - west <= 10
+            or not 0 < north - south <= 10
+        ):
             raise RelayServiceError(400, "A bounded discovery viewport is required")
-        allowed = {
-            "twisty_highlight",
-            "mountain_pass",
-            "good_biking_road",
-            "biker_stop",
-        }
-        selected = {item for item in categories.split(",") if item in allowed}
+        allowed = set(get_args(DiscoveryCategory))
+        selected = allowed if categories is None else allowed.intersection(categories.split(","))
         if not selected:
             raise RelayServiceError(400, "At least one discovery category is required")
         return JSONResponse(
@@ -824,6 +838,7 @@ def create_app(
                 east=east,
                 north=north,
                 categories=selected,
+                include_removals=include_removals,
             ),
             media_type="application/geo+json",
         )
@@ -895,10 +910,6 @@ def create_app(
         session: Session = Depends(database_session),
     ) -> JSONResponse:
         require_discovery_admin(request)
-        purge_expired_private_suggestions(
-            session,
-            retention_days=settings.discovery_rejected_retention_days,
-        )
         suggestions = list_suggestions(session, status=status)
         return JSONResponse(
             content={

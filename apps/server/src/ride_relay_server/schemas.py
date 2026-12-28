@@ -1,13 +1,15 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
 from pydantic import (
+    AliasChoices,
     AnyHttpUrl,
     BaseModel,
     ConfigDict,
     Field,
+    StringConstraints,
     field_validator,
     model_validator,
 )
@@ -278,11 +280,18 @@ class TrafficRerouteRequest(BaseModel):
         return cleaned
 
 
-DiscoveryCategory = Literal[
+RoadRatingCategory = Literal[
     "twisty_highlight",
     "mountain_pass",
     "good_biking_road",
     "biker_stop",
+]
+
+
+DiscoveryCategory = Literal[RoadRatingCategory, "fuel_station", "ev_charger", "viewpoint"]
+BikerTag = Annotated[
+    str,
+    StringConstraints(strip_whitespace=True, min_length=1, max_length=40, pattern=r"^[\w -]+$"),
 ]
 
 
@@ -303,7 +312,7 @@ class DiscoveryGeometry(BaseModel):
             if (
                 not isinstance(point, list)
                 or len(point) != 2
-                or not all(isinstance(value, int | float) for value in point)
+                or not all(type(value) in (int, float) for value in point)
                 or not -180 <= point[0] <= 180
                 or not -90 <= point[1] <= 90
             ):
@@ -316,18 +325,51 @@ class DiscoverySuggestionRequest(BaseModel):
 
     clientSubmissionId: str = Field(min_length=1, max_length=128)
     category: DiscoveryCategory
-    action: Literal["add", "correct", "remove"] = "add"
-    targetFeatureId: str | None = Field(default=None, min_length=1, max_length=128)
+    action: Literal["add", "correct", "remove", "close", "still_open"] = "add"
+    targetFeatureId: str | None = Field(
+        default=None,
+        min_length=1,
+        max_length=128,
+        validation_alias=AliasChoices("targetFeatureId", "target_id", "targetId"),
+    )
+    opening_hours: str | None = Field(
+        default=None,
+        min_length=1,
+        max_length=256,
+        validation_alias=AliasChoices("opening_hours", "openingHours"),
+    )
+    biker_tags: list[BikerTag] | None = Field(
+        default=None,
+        max_length=16,
+        validation_alias=AliasChoices("biker_tags", "bikerTags"),
+    )
+    observation: str | None = Field(default=None, min_length=1, max_length=500)
     name: str = Field(min_length=1, max_length=120)
     reason: str = Field(min_length=5, max_length=500)
-    evidenceUrl: AnyHttpUrl | None = None
+    evidenceUrl: AnyHttpUrl | None = Field(default=None, max_length=500)
     geometry: DiscoveryGeometry
     createdAt: datetime
+
+    @field_validator(
+        "targetFeatureId", "opening_hours", "observation", "name", "reason", "clientSubmissionId"
+    )
+    @classmethod
+    def validate_text(cls, value: str | None) -> str | None:
+        if value is not None and (not value.strip() or "\x00" in value):
+            raise ValueError("Invalid discovery text")
+        return value
 
     @model_validator(mode="after")
     def require_target_for_revision(self) -> DiscoverySuggestionRequest:
         if self.action != "add" and not self.targetFeatureId:
-            raise ValueError("Corrections and removals require a target feature")
+            raise ValueError("Revisions require a target feature")
+        if (
+            self.category in {"biker_stop", "fuel_station", "ev_charger", "viewpoint"}
+            and self.geometry.type != "Point"
+        ):
+            raise ValueError("A POI requires a point")
+        if len(self.reason.strip()) < 5:
+            raise ValueError("A reason must contain at least five characters")
         return self
 
 
@@ -360,7 +402,7 @@ class RoadRatingRequest(BaseModel):
     # catalogue's own IDs are content hashes that move with each extract, and an
     # older published asset may not carry one.
     sourceFeatureId: str | None = Field(default=None, min_length=1, max_length=128)
-    category: DiscoveryCategory
+    category: RoadRatingCategory
     verdict: Literal["worth_including", "not_worth_including"]
     catalogueVersion: str = Field(
         min_length=1,

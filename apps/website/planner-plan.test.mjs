@@ -91,7 +91,8 @@ test("email handoff includes the editable link and app instructions", () => {
   assert.match(decoded, /Sunday loop/);
   assert.match(decoded, /planner\.html\?code=7F3K9QRT/);
   assert.match(decoded, /tap the link to offer this route to the app/);
-  assert.match(decoded, /Load a planned route/);
+  assert.match(decoded, /Where to\? → Recall a planned route/);
+  assert.doesNotMatch(decoded, /Change route → Load a planned route/);
   assert.match(decoded, /Distance: 84 mi/);
   assert.match(decoded, /Estimated time: 2 hr 18 min/);
   assert.match(decoded, /Bend score: 22°\/km · Twisty/);

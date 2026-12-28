@@ -93,11 +93,11 @@ enum RideMapLine {
 ///
 /// | line          | colour  | dark worst | dark typical | vs casing |
 /// |---------------|---------|-----------:|-------------:|----------:|
-/// | route ahead   | #3DDC84 |      4.11  |        9.54  |    10.27  |
-/// | travelled     | #FF7A1A |      2.81  |        6.52  |     7.02  |
-/// | leader trail  | #D3B8FF |      4.22  |        9.78  |    10.53  |
-/// | off route     | #FF5FD1 |      2.73  |        6.33  |     6.81  |
-/// | rejoin        | #00E5FF |      4.77  |       11.06  |    11.91  |
+/// | route ahead   | #3DDC84 |      2.26  |       10.44  |    10.27  |
+/// | travelled     | #FF7A1A |      1.55  |        7.14  |     7.02  |
+/// | leader trail  | #D3B8FF |      2.32  |       10.71  |    10.53  |
+/// | off route     | #FF5FD1 |      1.50  |        6.93  |     6.81  |
+/// | rejoin        | #00E5FF |      2.62  |       12.11  |    11.91  |
 ///
 /// "dark worst" is against the lightest surface of the dark basemap (the
 /// motorway fill), "dark typical" against its background. The casing measures
@@ -319,18 +319,18 @@ class RouteTrailStyle {
     'rejoin breadcrumb': rejoinBreadcrumb,
   };
 
-  /// Surfaces of the dark basemap as this app renders it: the OpenFreeMap dark
-  /// style after `MapStyleRepository` repaints its near-black layers for
-  /// legibility. The motorway fill is the lightest of them and therefore the
-  /// worst case for a bright line.
+  /// Surfaces of the dark basemap as this app renders it: synced with
+  /// `MapStyleRepository.darkBasemapPalette` after `MapStyleRepository`
+  /// repaints its near-black layers for legibility. The motorway fill is the
+  /// lightest of them and therefore the worst case for a bright line.
   static const darkBasemapSurfaces = <String, Color>{
-    'residential': Color(0xFF141414),
-    'background': Color(0xFF1C1C1E),
-    'water': Color(0xFF15191F),
-    'park': Color(0xFF242424),
-    'minor road': Color(0xFF3A3A3A),
-    'major road': Color(0xFF484848),
-    'motorway': Color(0xFF565656),
+    'residential': Color(0xFF12171D),
+    'background': Color(0xFF0F1319),
+    'water': Color(0xFF132434),
+    'park': Color(0xFF141A15),
+    'minor road': Color(0xFF484F58),
+    'major road': Color(0xFF676D77),
+    'motorway': Color(0xFF7A7F86),
   };
 
   /// Surfaces of the restrained Liberty repaint. Its road fills remain light,

@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:ride_relay/domain/distance_unit.dart';
 import 'package:ride_relay/features/simulation/demo_route_picker.dart';
 import 'package:ride_relay/services/demo_route_loader.dart';
 
@@ -8,6 +9,7 @@ void main() {
   Future<List<DemoRoute?>> open(
     WidgetTester tester, {
     required DemoRoute current,
+    DistanceUnit? distanceUnit,
   }) async {
     final results = <DemoRoute?>[];
     await tester.pumpWidget(
@@ -17,7 +19,11 @@ void main() {
             body: Center(
               child: TextButton(
                 onPressed: () async => results.add(
-                  await showDemoRoutePicker(context, current: current),
+                  await showDemoRoutePicker(
+                    context,
+                    current: current,
+                    distanceUnit: distanceUnit,
+                  ),
                 ),
                 child: const Text('open'),
               ),
@@ -73,5 +79,30 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(results, [isNull]);
+  });
+
+  testWidgets('formats route distances in miles or kilometres per rider unit', (
+    tester,
+  ) async {
+    await open(
+      tester,
+      current: DemoRoutes.cotswolds,
+      distanceUnit: DistanceUnit.miles,
+    );
+    expect(find.textContaining('15.2 mi'), findsOneWidget);
+    expect(find.textContaining('11.1 mi'), findsOneWidget);
+    expect(find.textContaining('24.5 km'), findsNothing);
+    expect(find.textContaining('17.9 km'), findsNothing);
+
+    await tester.tapAt(const Offset(10, 10));
+    await tester.pumpAndSettle();
+
+    await open(
+      tester,
+      current: DemoRoutes.cotswolds,
+      distanceUnit: DistanceUnit.kilometres,
+    );
+    expect(find.textContaining('24.5 km'), findsOneWidget);
+    expect(find.textContaining('17.9 km'), findsOneWidget);
   });
 }

@@ -661,7 +661,7 @@ void main() {
   });
 
   test('navigation panels preserve map context and rider clearance', () {
-    expect(rideMapPrimaryPanelFill.toARGB32(), 0xD9252E39);
+    expect(rideMapPrimaryPanelFill.toARGB32(), 0xEE1E2630);
     expect(
       landscapeGuidancePanelWidth(
         viewportWidth: 844,
@@ -1004,7 +1004,7 @@ void main() {
 
     await tester.tap(find.byKey(const Key('map-layer-actions')));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Motorcycle discovery layers'));
+    await tester.tap(find.text('Map layers'));
     await tester.pumpAndSettle();
 
     expect(
@@ -6955,7 +6955,7 @@ void main() {
 
       final orientation = landscape ? 'landscape' : 'portrait';
       final idle = measure();
-      expect(find.text('ALERT'), findsOneWidget);
+      expect(find.text('SOS'), findsOneWidget);
 
       // The arrangement itself, which is the property the `Wrap` gave up: one
       // shape per orientation, and the same shape in every state.
@@ -7036,7 +7036,7 @@ void main() {
 
       sending.complete();
       await tester.pumpAndSettle();
-      expect(find.text('ALERT SENT'), findsOneWidget);
+      expect(find.text('SOS SENT'), findsOneWidget);
       expect(
         measure(),
         idle,
@@ -7418,7 +7418,7 @@ void main() {
 
     await tester.tap(find.byKey(const Key('emergency-alert-button')));
     await tester.pumpAndSettle();
-    expect(find.text('ALERT SENT'), findsOneWidget);
+    expect(find.text('SOS SENT'), findsOneWidget);
     final sent = tester.getRect(
       find.byKey(const Key('emergency-alert-button')),
     );
@@ -7436,7 +7436,7 @@ void main() {
     ];
     await tester.pumpAndSettle();
 
-    expect(find.text('ALERT SEEN'), findsOneWidget);
+    expect(find.text('SOS SEEN'), findsOneWidget);
     expect(
       tester.getRect(find.byKey(const Key('emergency-alert-button'))),
       sent,
@@ -7865,7 +7865,7 @@ void main() {
       await tester.tap(find.byKey(const Key('map-layer-actions')));
       await tester.pumpAndSettle();
 
-      expect(find.text('Motorcycle discovery layers'), findsOneWidget);
+      expect(find.text('Map layers'), findsOneWidget);
     });
 
     testWidgets('host secondary actions use the existing top overflow', (
@@ -8889,7 +8889,7 @@ void main() {
           )
           .onTap!();
       await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const Key('route-via-biker-cafe-nearby')));
+      await tester.tap(find.byKey(const Key('place-navigate')));
       await tester.pumpAndSettle();
       return routing;
     }

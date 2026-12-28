@@ -28,6 +28,8 @@ import '../../services/build_identity.dart';
 import '../../services/natural_voice_pack.dart';
 import '../../services/spoken_guidance.dart';
 import '../../services/global_ride_heatmap.dart';
+import '../pro/tec_pro_sheet.dart';
+import '../../services/entitlements/tec_entitlements.dart';
 import 'about_build_sheet.dart';
 import 'rider_profile_sheet.dart';
 import 'ride_diagnostics_section.dart';
@@ -665,6 +667,30 @@ class UnitSettingsSheet extends StatelessWidget {
               TestControlSection(controller: testControl),
             if (rideDiagnostics case final diagnostics?)
               RideDiagnosticsSection(controller: diagnostics),
+            ListTile(
+              key: const Key('open-tec-pro'),
+              contentPadding: EdgeInsets.zero,
+              leading: const Icon(
+                Icons.workspace_premium_outlined,
+                color: Color(0xFFFFA04A),
+              ),
+              title: const Text('Tail End Charlie Pro'),
+              subtitle: Text(
+                TecEntitlements.instance.monetisationEnabled
+                    ? (TecEntitlements.instance.tier == TecSubscriptionTier.pro
+                          ? 'Pro active'
+                          : 'Offline regions, curvy planner & unlimited places')
+                    : 'All features unlocked during open beta',
+              ),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () {
+                final appContext = Navigator.of(
+                  context,
+                  rootNavigator: true,
+                ).context;
+                unawaited(TecProSheet.show(appContext));
+              },
+            ),
             _AboutBuildTile(
               identity: buildIdentity ?? BuildIdentity.fromEnvironment(),
               lastRelaySync: lastRelaySync,

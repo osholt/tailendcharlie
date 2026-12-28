@@ -449,6 +449,7 @@ void main() {
               },
             ]),
             200,
+            headers: {'content-type': 'application/json; charset=utf-8'},
           );
         }),
         baseUrl: Uri.parse('https://geocoding.example.test'),
@@ -460,6 +461,106 @@ void main() {
       expect(coordinateMatch.single.point.latitude, 53.12);
       expect(placeMatch.single.label, startsWith('Matlock Bath'));
       expect(requests, 1);
+    },
+  );
+
+  test(
+    'Nominatim search biases toward rider location without bounded=1 and sorts '
+    'closer UK matches above distant global results',
+    () async {
+      Uri? capturedUri;
+      final service = NominatimDestinationSearchService(
+        client: MockClient((request) async {
+          capturedUri = request.url;
+          return http.Response(
+            jsonEncode([
+              {
+                'lat': '36.103',
+                'lon': '-118.526',
+                'display_name': 'Ponderosa, California, United States',
+              },
+              {
+                'lat': '-23.550',
+                'lon': '-46.633',
+                'display_name': 'Ponderosa, São Paulo, Brazil',
+              },
+              {
+                'lat': '53.0252',
+                'lon': '-3.1951',
+                'display_name':
+                    'Ponderosa Cafe, Horseshoe Pass, Llangollen, United Kingdom',
+              },
+            ]),
+            200,
+            headers: {'content-type': 'application/json; charset=utf-8'},
+          );
+        }),
+        baseUrl: Uri.parse('https://geocoding.example.test'),
+      );
+
+      final results = await service.searchNear(
+        'Ponderosa',
+        near: const GeoPoint(latitude: 51.35, longitude: -2.0),
+      );
+
+      expect(capturedUri!.queryParameters['viewbox'], isNotNull);
+      expect(capturedUri!.queryParameters.containsKey('bounded'), isFalse);
+      expect(results.first.label, contains('Llangollen'));
+      expect(results.last.label, contains('Brazil'));
+    },
+  );
+
+  test(
+    'Photon search sends lat/lon location bias and sorts closer matches first',
+    () async {
+      Uri? capturedUri;
+      final service = PhotonDestinationSearchService(
+        client: MockClient((request) async {
+          capturedUri = request.url;
+          return http.Response(
+            jsonEncode({
+              'type': 'FeatureCollection',
+              'features': [
+                {
+                  'type': 'Feature',
+                  'geometry': {
+                    'type': 'Point',
+                    'coordinates': [-118.526, 36.103],
+                  },
+                  'properties': {
+                    'name': 'Ponderosa',
+                    'country': 'United States',
+                  },
+                },
+                {
+                  'type': 'Feature',
+                  'geometry': {
+                    'type': 'Point',
+                    'coordinates': [-3.1951, 53.0252],
+                  },
+                  'properties': {
+                    'name': 'Ponderosa Cafe',
+                    'city': 'Llangollen',
+                    'country': 'United Kingdom',
+                  },
+                },
+              ],
+            }),
+            200,
+          );
+        }),
+        baseUrl: Uri.parse('https://routing.example.test/photon'),
+      );
+
+      final results = await searchDestination(
+        service,
+        'Ponderosa',
+        near: const GeoPoint(latitude: 51.35, longitude: -2.0),
+      );
+
+      expect(capturedUri!.queryParameters['lat'], '51.3500');
+      expect(capturedUri!.queryParameters['lon'], '-2.0000');
+      expect(results.first.label, contains('Llangollen'));
     },
   );
 

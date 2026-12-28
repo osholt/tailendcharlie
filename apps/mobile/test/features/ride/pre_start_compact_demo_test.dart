@@ -26,7 +26,8 @@ import 'package:shared_preferences/shared_preferences.dart';
 /// of a landscape one.
 ///
 /// A demo has no code to read out and no riders to wait for, so its pre-start
-/// surface is one strip with one action. A real ride keeps everything it had.
+/// surface is one strip with one action. A real ride adds its code, head count
+/// and route to the same strip and still leaves the map nearly all the screen.
 void main() {
   setUpAll(() async {
     SharedPreferences.setMockInitialValues({});
@@ -121,35 +122,61 @@ void main() {
     await _tearDown(tester);
   });
 
-  testWidgets('a real pre-start ride keeps its code, route and roster '
-      '(#933 loses nothing a leader checks)', (tester) async {
-    tester.view.physicalSize = const Size(390, 844);
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.resetPhysicalSize);
-    addTearDown(tester.view.resetDevicePixelRatio);
-    final controller = await _controller();
-    await controller.createRide('Oliver');
-    addTearDown(controller.dispose);
-    final distanceUnits = DistanceUnitController.forLocale(
-      const Locale('en', 'GB'),
+  // The strip includes the status bar's inset, because that is height the map
+  // does not get either.
+  for (final (name, size, topInset) in [
+    ('portrait', const Size(393, 852), 59.0),
+    ('small portrait', const Size(375, 667), 20.0),
+    ('landscape', const Size(844, 390), 0.0),
+  ]) {
+    testWidgets(
+      'a real group ride shows code, count, route and start in 15% of '
+      'a $name screen',
+      (tester) async {
+        tester.view.physicalSize = size;
+        tester.view.devicePixelRatio = 1;
+        tester.view.padding = FakeViewPadding(top: topInset);
+        addTearDown(tester.view.reset);
+        final controller = await _controller();
+        await controller.createRide('Oliver');
+        addTearDown(controller.dispose);
+        final distanceUnits = DistanceUnitController.forLocale(
+          const Locale('en', 'GB'),
+        );
+        addTearDown(distanceUnits.dispose);
+
+        await tester.pumpWidget(_app(controller, distanceUnits));
+        await tester.pumpAndSettle();
+
+        final bar = find.byKey(const Key('pre-start-compact-bar'));
+        expect(bar, findsOneWidget);
+        expect(
+          tester.getSize(bar).height / size.height,
+          lessThanOrEqualTo(0.15),
+        );
+        expect(
+          find.text('${controller.session!.rideCode} · 1 here'),
+          findsOneWidget,
+        );
+        expect(find.text('Choose route'), findsOneWidget);
+        for (final key in ['pre-start-choose-route', 'start-ride-button']) {
+          expect(
+            tester.getSize(find.byKey(Key(key))).height,
+            greaterThanOrEqualTo(48),
+            reason: key,
+          );
+        }
+
+        await tester.tap(find.byKey(const Key('start-ride-button')));
+        await tester.pumpAndSettle();
+        expect(find.text('Start this ride?'), findsOneWidget);
+        await tester.tap(find.text('Cancel'));
+        await tester.pumpAndSettle();
+
+        await _tearDown(tester);
+      },
     );
-    addTearDown(distanceUnits.dispose);
-
-    await tester.pumpWidget(_app(controller, distanceUnits));
-    await tester.pump(const Duration(milliseconds: 100));
-
-    expect(find.byKey(const Key('pre-start-compact-bar')), findsNothing);
-    expect(find.text('Waiting to start'), findsOneWidget);
-    expect(
-      find.textContaining('Ride ${controller.session!.rideCode}'),
-      findsOneWidget,
-    );
-    expect(find.byKey(const Key('pre-start-roster')), findsOneWidget);
-    expect(find.byKey(const Key('pre-start-choose-route')), findsOneWidget);
-    expect(find.byKey(const Key('start-ride-button')), findsOneWidget);
-
-    await _tearDown(tester);
-  });
+  }
 }
 
 /// The bundled route comes off disk, which a test's fake clock does not wait

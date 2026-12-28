@@ -608,12 +608,22 @@ class FuelStopOption {
       ) ??
       'Tariff and availability not shown';
 
-  /// The name to show: the source's trading name for a priced forecourt with
-  /// no better one mapped, otherwise the map's.
+  /// The name to show: the source's trading name for a priced forecourt or
+  /// observed charger with no better one mapped, otherwise the map's.
   String get label {
-    final mapped = station.label;
-    if (mapped != 'Fuel station' && mapped != 'Charger') return mapped;
-    return priced?.name ?? priced?.brand ?? mapped;
+    final mapped = station.label.trim();
+    if (mapped.isNotEmpty && mapped != 'Fuel station' && mapped != 'Charger') {
+      return mapped;
+    }
+    String? nonEmpty(String? value) {
+      final trimmed = value?.trim();
+      return trimmed == null || trimmed.isEmpty ? null : trimmed;
+    }
+
+    return nonEmpty(priced?.name) ??
+        nonEmpty(priced?.brand) ??
+        nonEmpty(charging?.name) ??
+        (mapped.isEmpty ? 'Fuel station' : mapped);
   }
 
   FuelPriceFreshness? freshness(DateTime now) {
@@ -719,12 +729,13 @@ List<FuelStopOption> attachFuelPrices({
   return [...options.values, ...extra];
 }
 
-/// The short label under a map pin: the price and how old it is, or nothing.
+/// The compact price label under a map pin, or nothing.
 ///
-/// "142.9p · 14:05" while current, the time being the relay's confirmation;
-/// "142.9p · 3 Oct" once stale, which the map draws dimmed. A price whose own
-/// report is over a month old is not put on the map at all: the pin's detail
-/// says when it was last reported instead.
+/// Keeps the map label crisp ("145.9p" or "€2.389") without a timestamp suffix
+/// so pins do not collide with road shields; full confirmation timestamps stay
+/// in [describeFuelPrice] inside the tap sheet. A stale price returns
+/// `current: false` so the map draws it dimmed, and a price whose own report is
+/// over a month old is not put on the map at all.
 ({String text, bool current})? fuelPinLabel(
   FuelStopOption option,
   DateTime now,
@@ -766,13 +777,9 @@ List<FuelStopOption> attachFuelPrices({
   final price = formatFuelPrice(quote.minorPerLitre, source.currency);
   switch (option.freshness(now)) {
     case FuelPriceFreshness.current:
-      return (text: '$price · ${_clock(source.checkedAt!)}', current: true);
+      return (text: price, current: true);
     case FuelPriceFreshness.stale:
-      final checked = source.checkedAt;
-      final asOf = checked == null || fetchedAt.isBefore(checked)
-          ? fetchedAt
-          : checked;
-      return (text: '$price · ${_day(asOf)}', current: false);
+      return (text: price, current: false);
     case FuelPriceFreshness.unconfirmed:
     case null:
       return null;

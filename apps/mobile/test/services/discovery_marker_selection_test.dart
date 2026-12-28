@@ -87,4 +87,97 @@ void main() {
       expect(selectDiscoveryMarkers<String>([], zoom: 12), isEmpty);
     },
   );
+
+  group('usefulness decides who gets contested space', () {
+    DiscoveryMarkerCandidate<String> ranked(
+      String id,
+      DiscoveryMarkerUsefulness usefulness, {
+      String group = '',
+      double lat = 51.5,
+      double lon = -2.5,
+    }) => DiscoveryMarkerCandidate(
+      id: id,
+      group: group,
+      usefulness: usefulness,
+      point: GeoPoint(latitude: lat, longitude: lon),
+      value: id,
+    );
+
+    test('a reviewed road beats an unreviewed one with an earlier id', () {
+      final items = [
+        ranked('a-pending', DiscoveryMarkerUsefulness.pending),
+        ranked('z-reviewed', DiscoveryMarkerUsefulness.useful),
+      ];
+      expect(
+        selectDiscoveryMarkers(items, zoom: 10, hidePendingByDefault: false),
+        ['z-reviewed'],
+      );
+    });
+
+    test('a priced station beats an unpriced one with an earlier id', () {
+      final items = [
+        ranked('a-unpriced', DiscoveryMarkerUsefulness.standard),
+        ranked('z-priced', DiscoveryMarkerUsefulness.useful),
+      ];
+      expect(selectDiscoveryMarkers(items, zoom: 10), ['z-priced']);
+      expect(thinLabelledFuelMarkers(items, zoom: 10), ['z-priced']);
+    });
+
+    test('a biker café beats a pending road, whatever their groups', () {
+      final items = [
+        ranked('road', DiscoveryMarkerUsefulness.pending, group: 'a-roads'),
+        ranked('cafe', DiscoveryMarkerUsefulness.useful, group: 'z-cafes'),
+      ];
+      expect(
+        selectDiscoveryMarkers(items, zoom: 10, hidePendingByDefault: false),
+        ['cafe'],
+      );
+    });
+
+    test('pending roads are hidden until the rider opts in', () {
+      final items = [
+        ranked('pending', DiscoveryMarkerUsefulness.pending),
+        ranked('reviewed', DiscoveryMarkerUsefulness.useful, lat: 52),
+      ];
+      expect(selectDiscoveryMarkers(items, zoom: 10), ['reviewed']);
+      expect(
+        selectDiscoveryMarkers(items, zoom: 10, hidePendingByDefault: false),
+        ['reviewed', 'pending'],
+      );
+    });
+
+    test('reviewed roads and cafés still share the budget', () {
+      final items = [
+        for (var i = 0; i < 20; i++)
+          ranked(
+            'cafe-$i',
+            DiscoveryMarkerUsefulness.useful,
+            group: 'cafes',
+            lat: 50 + i * .1,
+          ),
+        ranked(
+          'road',
+          DiscoveryMarkerUsefulness.useful,
+          group: 'roads',
+          lat: 53,
+        ),
+      ];
+      expect(
+        selectDiscoveryMarkers(items, zoom: 16, maximumMarkers: 4),
+        contains('road'),
+      );
+    });
+  });
+
+  test('labelled fuel pins keep 92 px apart where bare pins keep 56', () {
+    // At zoom 10 on 256 px tiles one degree of longitude is about 728 px.
+    List<DiscoveryMarkerCandidate<String>> pair(double pixels) => [
+      marker('a', 51.5, -2.5),
+      marker('b', 51.5, -2.5 + pixels * 360 / (256 * 1024)),
+    ];
+    expect(selectDiscoveryMarkers(pair(70), zoom: 10), ['a', 'b']);
+    expect(thinLabelledFuelMarkers(pair(70), zoom: 10), ['a']);
+    expect(thinLabelledFuelMarkers(pair(91), zoom: 10), ['a']);
+    expect(thinLabelledFuelMarkers(pair(93), zoom: 10), ['a', 'b']);
+  });
 }

@@ -49,6 +49,8 @@ import '../map/place_search_sheet.dart';
 
 import '../../domain/imported_route.dart' show GeoPoint;
 import '../../domain/ride_plan.dart';
+import '../../services/biker_place_catalogue.dart';
+import '../../services/motorcycle_discovery.dart';
 import '../../services/place_memory.dart';
 import '../../services/road_routing.dart';
 
@@ -138,12 +140,14 @@ class HomeDestinationSearchSheet extends StatefulWidget {
     this.currentPoint,
     this.memory,
     this.fuelSearchLabel,
+    this.bikerPlaces,
+    this.discoveries,
   });
 
   final DestinationSearchService searchService;
 
-  /// Where the rider is, when known, so it can be saved as a place of its own.
-  /// Never sent anywhere.
+  /// Where the rider is, when known, so it can be saved as a place of its own
+  /// and used to bias local and submitted search results.
   final GeoPoint? currentPoint;
 
   /// Injected by tests; otherwise the phone's own is opened.
@@ -152,6 +156,11 @@ class HomeDestinationSearchSheet extends StatefulWidget {
   /// "Navigate to fuel" or "Navigate to charger", from the rider's fuel
   /// preference (#951). Null offers neither.
   final String? fuelSearchLabel;
+
+  /// Optional pre-loaded local POI catalogues (injected by tests; otherwise
+  /// loaded lazily from bundled assets on first keystroke).
+  final BikerPlaceCatalogue? bikerPlaces;
+  final MotorcycleDiscoveryCatalogue? discoveries;
 
   /// False when the app has no position yet. Said in the sheet, but it no
   /// longer stops anything: a destination can be chosen without a fix, and the
@@ -165,6 +174,8 @@ class HomeDestinationSearchSheet extends StatefulWidget {
     GeoPoint? currentPoint,
     PlaceMemory? memory,
     String? fuelSearchLabel,
+    BikerPlaceCatalogue? bikerPlaces,
+    MotorcycleDiscoveryCatalogue? discoveries,
   }) => showModalBottomSheet<HomeSearchOutcome>(
     context: context,
     isScrollControlled: true,
@@ -176,6 +187,8 @@ class HomeDestinationSearchSheet extends StatefulWidget {
       currentPoint: currentPoint,
       memory: memory,
       fuelSearchLabel: fuelSearchLabel,
+      bikerPlaces: bikerPlaces,
+      discoveries: discoveries,
     ),
   );
 
@@ -261,7 +274,11 @@ class _HomeDestinationSearchSheetState
       _error = null;
     });
     try {
-      final results = await widget.searchService.search(query);
+      final results = await searchDestination(
+        widget.searchService,
+        query,
+        near: widget.currentPoint,
+      );
       if (!mounted) return;
       setState(() {
         _results = results;
@@ -292,7 +309,9 @@ class _HomeDestinationSearchSheetState
   /// A rider does not need to read a FormatException.
   static String _readable(Object error) => error is FormatException
       ? error.message
-      : 'Could not search just now. Check your connection and try again.';
+      : 'Could not search online just now. Check your connection and try '
+            'again, or pick a saved place, biker café, or stored route '
+            'offline.';
 
   /// Picking a place is the whole decision.
   ///
@@ -409,6 +428,18 @@ class _HomeDestinationSearchSheetState
                       _chooseKnown(recent.toPlanPlace());
                     },
                   ),
+                LocalPoiSearchPanel(
+                  query: _typed,
+                  keyPrefix: 'home-search',
+                  near: widget.currentPoint,
+                  bikerPlaces: widget.bikerPlaces,
+                  discoveries: widget.discoveries,
+                  actions: _actions,
+                  onPickPlace: (place) {
+                    unawaited(_memory?.remember(place));
+                    _chooseKnown(place);
+                  },
+                ),
                 const Divider(height: 12),
                 // Searching for "petrol" would ask the geocoder for a place
                 // called that. This asks the bundled station map instead, for

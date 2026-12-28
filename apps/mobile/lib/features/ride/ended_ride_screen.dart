@@ -226,6 +226,19 @@ class _EndedRideScreenState extends State<EndedRideScreen> {
   VoidCallback get _setAside =>
       widget.onSetAside ?? widget.controller.setEndedRideAside;
 
+  bool get _isSimulation => widget.controller.session?.isSimulation == true;
+
+  /// A finished simulation is closed rather than set aside: there is no last
+  /// event to deliver and nothing to come back to.
+  void _leave() {
+    final remove = widget.onRemoveRide;
+    if (_isSimulation && remove != null) {
+      unawaited(remove());
+    } else {
+      _setAside();
+    }
+  }
+
   bool _reopening = false;
 
   /// Only the leader, only while the relay can carry it.
@@ -234,7 +247,9 @@ class _EndedRideScreenState extends State<EndedRideScreen> {
   /// it is the same 24 hours the ended ride survives for anyway, so a screen that
   /// exists at all is inside it.
   bool get _canOfferReopen =>
-      widget.relayCanCarryReopen && widget.controller.isLocalRideLeader;
+      !_isSimulation &&
+      widget.relayCanCarryReopen &&
+      widget.controller.isLocalRideLeader;
 
   Future<void> _confirmReopen(BuildContext context) async {
     final confirmed = await showDialog<bool>(
@@ -290,13 +305,25 @@ class _EndedRideScreenState extends State<EndedRideScreen> {
   @override
   Widget build(BuildContext context) => Scaffold(
     appBar: AppBar(
-      title: const Text('Ride ended'),
-      leading: IconButton(
-        key: const Key('leave-ended-ride-screen-button'),
-        tooltip: 'Back to the map',
-        onPressed: _setAside,
-        icon: const Icon(Icons.close),
-      ),
+      title: Text(_isSimulation ? 'Simulation ended' : 'Ride ended'),
+      automaticallyImplyLeading: false,
+      // The one way out, and it gives nothing up (#207). Pinned here so no card
+      // below can push it off the screen, and in words because an unlabelled
+      // close was not recognised as the way back to the map (#440).
+      actions: [
+        // Capped as the bar caps its own title: the bar does not grow, so larger
+        // text would only push the label off the side.
+        MediaQuery.withClampedTextScaling(
+          maxScaleFactor: 1.3,
+          child: TextButton(
+            key: const Key('leave-ended-ride-screen-button'),
+            style: TextButton.styleFrom(minimumSize: const Size(0, 56)),
+            onPressed: _leave,
+            child: Text(_isSimulation ? 'Leave simulation' : 'Back to the map'),
+          ),
+        ),
+        const SizedBox(width: 8),
+      ],
     ),
     body: ListView(
       padding: const EdgeInsets.all(18),
@@ -443,45 +470,100 @@ class _EndedRideScreenState extends State<EndedRideScreen> {
             ),
           ),
         Text(
-          'Ride summary ready',
+          _isSimulation ? 'Simulation finished' : 'Ride summary ready',
           style: Theme.of(context).textTheme.headlineMedium,
         ),
         const SizedBox(height: 8),
-        const Text(
-          'Location sharing is stopped. Relay recovery stays available so the '
-          'final marker and ride-ended events can still be delivered after a '
-          'temporary loss of signal.',
-          style: TextStyle(color: Color(0xFFABB5C1), height: 1.45),
-        ),
-        const SizedBox(height: 8),
-        const Text(
-          'This ride is already saved in Previous rides. You can leave this '
-          'screen any time — nothing here has to be done now.',
-          style: TextStyle(color: Color(0xFF7F8A98), height: 1.45),
-        ),
+        if (_isSimulation)
+          const Text(
+            'Nothing was shared, and this run is not kept with your rides.',
+            style: TextStyle(color: Color(0xFFABB5C1), height: 1.45),
+          )
+        else ...[
+          const Text(
+            'Location sharing is stopped. Relay recovery stays available so '
+            'the final marker and ride-ended events can still be delivered '
+            'after a temporary loss of signal.',
+            style: TextStyle(color: Color(0xFFABB5C1), height: 1.45),
+          ),
+          const SizedBox(height: 8),
+          const Text(
+            'This ride is already saved in Previous rides. You can leave this '
+            'screen any time — nothing here has to be done now.',
+            style: TextStyle(color: Color(0xFF7F8A98), height: 1.45),
+          ),
+        ],
         const SizedBox(height: 16),
-        // The way out, **above** everything that can grow.
-        //
-        // It used to be eighth in this list, below two relay status cards and the
-        // road-rating card. In a test none of those three is supplied, so the
-        // button was on screen and a passing test said the exit worked. On a real
-        // ride all three are present and it went off the bottom — which is
-        // precisely what was reported: the shares worked and nothing dismissed the
-        // screen (#440). The shares are directly above where it used to be.
-        //
-        // Filled, not outlined: it is the ordinary thing to do here. Filing the
-        // ride is the deliberate one and it stays at the bottom.
+        // Sharing first: it is what a rider opens this screen for, and it used
+        // to sit below every card about how the links behaved.
         FilledButton.icon(
-          key: const Key('leave-ended-ride-button'),
-          onPressed: _setAside,
-          icon: const Icon(Icons.map_outlined),
-          // "the map", not "home": #426 made the home screen a free-roam map, and
-          // the report was that there was "no way back to the map".
-          label: const Text('Back to the map'),
+          onPressed: () => _shareSummary(context),
+          icon: const Icon(Icons.ios_share),
+          label: const Text('Share ride summary'),
         ),
+        const SizedBox(height: 12),
+        OutlinedButton.icon(
+          key: const Key('share-recap-image-entry-button'),
+          onPressed: () => _openRecap(context),
+          icon: const Icon(Icons.image_outlined),
+          label: const Text('Share ride recap image'),
+        ),
+        // The log by itself, named, the way a solo Where To ride offers it. Only
+        // when one was recorded (#855).
+        if (_hasDiagnostics) ...[
+          const SizedBox(height: 12),
+          OutlinedButton.icon(
+            key: const Key('share-ride-diagnostics-button'),
+            onPressed: () => unawaited(_shareDiagnostics(context)),
+            icon: const Icon(Icons.bug_report_outlined),
+            label: const Text('Share ride diagnostics'),
+          ),
+        ],
+        // Above the cards, because a leader who is here by mistake is mid-ride
+        // and has a group waiting (#206).
+        if (_canOfferReopen) ...[
+          const SizedBox(height: 12),
+          OutlinedButton.icon(
+            key: const Key('reopen-ended-ride-button'),
+            onPressed: _reopening ? null : () => _confirmReopen(context),
+            icon: const Icon(Icons.play_arrow_outlined),
+            label: const Text("This ride hasn't finished — resume it"),
+          ),
+        ],
         const SizedBox(height: 18),
-        // First, above the two cards that describe the links as they are now: this
-        // is what the ride showed (#855).
+        if (widget.roadRatings case final ratings?)
+          RoadRatingCard(controller: ratings),
+        // The group's alerts with their times (#849), so a rider with dash-cam
+        // footage can go straight to each moment.
+        if (_alerts case final alerts when alerts.isNotEmpty) ...[
+          RideAlertsCard(alerts: alerts),
+          const SizedBox(height: 18),
+        ],
+        // What the leader told the group (#854).
+        if (_broadcasts case final broadcasts when broadcasts.isNotEmpty) ...[
+          RideBroadcastsCard(broadcasts: broadcasts),
+          const SizedBox(height: 18),
+        ],
+        if (widget.transportEvidence != null ||
+            widget.nearbyRelayController != null ||
+            widget.internetRelayController != null)
+          _buildSyncDetails(),
+      ],
+    ),
+  );
+
+  /// How the links behaved, for whoever is looking into it. Closed until asked
+  /// for: a rider who has just finished has no use for it.
+  Widget _buildSyncDetails() => Card(
+    child: ExpansionTile(
+      key: const Key('sync-relay-details'),
+      shape: const Border(),
+      leading: const Icon(Icons.sync),
+      title: const Text('Sync & relay details'),
+      childrenPadding: const EdgeInsets.all(12),
+      children: [
+        // First, above the two cards that describe the links as they are now:
+        // this is what the ride showed (#855).
         if (widget.transportEvidence case final evidence?) ...[
           _BluetoothVerdictCard(
             evidence: evidence,
@@ -498,58 +580,8 @@ class _EndedRideScreenState extends State<EndedRideScreen> {
           ),
           const SizedBox(height: 12),
         ],
-        if (widget.internetRelayController case final internet?) ...[
+        if (widget.internetRelayController case final internet?)
           InternetRelayStatusCard(controller: internet),
-          const SizedBox(height: 18),
-        ],
-        if (widget.roadRatings case final ratings?)
-          RoadRatingCard(controller: ratings),
-        // The group's alerts with their times (#849), so a rider with dash-cam
-        // footage can go straight to each moment. Above the shares, which are
-        // what carry the same list away.
-        if (_alerts case final alerts when alerts.isNotEmpty) ...[
-          RideAlertsCard(alerts: alerts),
-          const SizedBox(height: 18),
-        ],
-        // What the leader told the group (#854).
-        if (_broadcasts case final broadcasts when broadcasts.isNotEmpty) ...[
-          RideBroadcastsCard(broadcasts: broadcasts),
-          const SizedBox(height: 18),
-        ],
-        FilledButton.icon(
-          onPressed: () => _shareSummary(context),
-          icon: const Icon(Icons.ios_share),
-          label: const Text('Share ride summary'),
-        ),
-        // The log by itself, named, the way a solo Where To ride offers it. Only
-        // when one was recorded (#855).
-        if (_hasDiagnostics) ...[
-          const SizedBox(height: 12),
-          OutlinedButton.icon(
-            key: const Key('share-ride-diagnostics-button'),
-            onPressed: () => unawaited(_shareDiagnostics(context)),
-            icon: const Icon(Icons.bug_report_outlined),
-            label: const Text('Share ride diagnostics'),
-          ),
-        ],
-        const SizedBox(height: 12),
-        OutlinedButton.icon(
-          key: const Key('share-recap-image-entry-button'),
-          onPressed: () => _openRecap(context),
-          icon: const Icon(Icons.image_outlined),
-          label: const Text('Share ride recap image'),
-        ),
-        // Above the shares, because a leader who is here by
-        // mistake is mid-ride and has a group waiting (#206).
-        if (_canOfferReopen) ...[
-          const SizedBox(height: 12),
-          OutlinedButton.icon(
-            key: const Key('reopen-ended-ride-button'),
-            onPressed: _reopening ? null : () => _confirmReopen(context),
-            icon: const Icon(Icons.play_arrow_outlined),
-            label: const Text("This ride hasn't finished — resume it"),
-          ),
-        ],
       ],
     ),
   );

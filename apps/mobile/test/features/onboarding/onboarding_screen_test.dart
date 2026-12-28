@@ -13,24 +13,24 @@ void main() {
 
   setUp(() => SharedPreferences.setMockInitialValues({}));
 
-  testWidgets('first run collects the required profile before skip', (
+  testWidgets('streamlined 4-step flow saves profile and merges welcome roles', (
     tester,
   ) async {
     final profile = await RiderProfileController.load();
     await tester.pumpWidget(_app(profile));
 
+    // Step 1/4: Welcome + merged roles summary.
+    expect(find.text('1/4'), findsOneWidget);
     expect(find.text('Keep the whole ride together'), findsOneWidget);
+    expect(find.text('Lead'), findsOneWidget);
+    expect(find.text('Rider'), findsOneWidget);
+    expect(find.text('Tail End Charlie'), findsOneWidget);
+
     await tester.tap(find.byKey(const Key('onboarding-continue')));
     await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const Key('skip-onboarding-tour')));
-    await tester.pump();
 
-    expect(
-      find.text('Enter the name your group will recognise.'),
-      findsOneWidget,
-    );
-    expect(profile.needsOnboarding, isTrue);
-
+    // Step 2/4: Rider profile.
+    expect(find.text('2/4'), findsOneWidget);
     await tester.enterText(
       find.byKey(const Key('onboarding-name-field')),
       'Oliver',
@@ -54,9 +54,16 @@ void main() {
     await tester.tap(purpleColour);
     await tester.tap(find.byKey(const Key('skip-onboarding-tour')));
     await tester.pumpAndSettle();
+
+    // Step 3/4: Global heatmap opt-in (no permissions text wall in between).
+    expect(find.text('3/4'), findsOneWidget);
+    expect(find.text('Connections and permissions'), findsNothing);
     expect(find.text('Help build better riding maps'), findsOneWidget);
     await tester.tap(find.byKey(const Key('onboarding-continue')));
     await tester.pumpAndSettle();
+
+    // Step 4/4: Ready to ride.
+    expect(find.text('4/4'), findsOneWidget);
     expect(find.text('You are ready to ride'), findsOneWidget);
 
     await tester.tap(find.byKey(const Key('onboarding-join-ride')));
@@ -70,33 +77,36 @@ void main() {
     expect(profile.takePendingRideChoice(), OnboardingRideChoice.join);
   });
 
-  testWidgets('permission deferral explains degradation and recovery', (
-    tester,
-  ) async {
-    final profile = await RiderProfileController.load();
-    await tester.pumpWidget(_app(profile));
+  testWidgets(
+    'Skip tour on profile does not block on blank name and falls back to Rider',
+    (tester) async {
+      final profile = await RiderProfileController.load();
+      await tester.pumpWidget(_app(profile));
 
-    await tester.tap(find.byKey(const Key('onboarding-continue')));
-    await tester.pumpAndSettle();
-    await tester.enterText(
-      find.byKey(const Key('onboarding-name-field')),
-      'Oliver',
-    );
-    await tester.tap(find.byKey(const Key('onboarding-continue')));
-    await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const Key('onboarding-continue')));
-    await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('onboarding-continue')));
+      await tester.pumpAndSettle();
+      expect(find.text('2/4'), findsOneWidget);
 
-    expect(find.text('Connections and permissions'), findsOneWidget);
-    await tester.ensureVisible(
-      find.byKey(const Key('defer-onboarding-permissions')),
-    );
-    await tester.tap(find.byKey(const Key('defer-onboarding-permissions')));
-    await tester.pump();
+      // Tap Skip tour immediately with a blank name — must not block.
+      await tester.tap(find.byKey(const Key('skip-onboarding-tour')));
+      await tester.pumpAndSettle();
 
-    expect(find.byKey(const Key('permission-degraded-path')), findsOneWidget);
-    expect(find.textContaining('restore blocked access'), findsOneWidget);
-  });
+      expect(find.text('3/4'), findsOneWidget);
+      expect(find.text('Help build better riding maps'), findsOneWidget);
+
+      await tester.tap(find.byKey(const Key('onboarding-continue')));
+      await tester.pumpAndSettle();
+      expect(find.text('4/4'), findsOneWidget);
+      expect(find.textContaining('Rider, you are set up'), findsOneWidget);
+
+      await tester.tap(find.byKey(const Key('onboarding-free-roam')));
+      await tester.pumpAndSettle();
+
+      expect(profile.onboardingCompleted, isTrue);
+      expect(profile.onboardingEducationSkipped, isTrue);
+      expect(profile.displayName, 'Rider');
+    },
+  );
 
   testWidgets('first-run content remains usable at large text sizes', (
     tester,
@@ -129,8 +139,6 @@ void main() {
 
     await tester.tap(find.byKey(const Key('onboarding-continue')));
     await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const Key('skip-onboarding-tour')));
-    await tester.pump();
     await tester.enterText(
       find.byKey(const Key('onboarding-name-field')),
       'Oliver',

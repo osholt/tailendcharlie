@@ -1675,20 +1675,113 @@ abstract interface class DestinationSearchService {
   Future<List<DestinationMatch>> search(String query);
 }
 
-class NominatimDestinationSearchService implements DestinationSearchService {
+/// Optional capability for geocoders that can bias results toward a rider's
+/// location (or the UK default) without restricting global searches.
+abstract interface class LocationBiasedDestinationSearchService {
+  Future<List<DestinationMatch>> searchNear(String query, {GeoPoint? near});
+}
+
+/// Searches with location bias when [service] supports it, falling back to
+/// plain [DestinationSearchService.search] otherwise.
+Future<List<DestinationMatch>> searchDestination(
+  DestinationSearchService service,
+  String query, {
+  GeoPoint? near,
+}) => service is LocationBiasedDestinationSearchService
+    ? (service as LocationBiasedDestinationSearchService).searchNear(
+        query,
+        near: near,
+      )
+    : service.search(query);
+
+/// UK & Ireland default viewport for Nominatim location bias (west, north,
+/// east, south). Used without `bounded=1`, so global searches still work while
+/// UK queries do not jump to California or Brazil.
+const _ukDefaultBiasCenter = GeoPoint(latitude: 53.5, longitude: -2.0);
+const _ukBiasWest = -8.7;
+const _ukBiasNorth = 60.9;
+const _ukBiasEast = 1.8;
+const _ukBiasSouth = 49.8;
+
+bool _isNearUk(GeoPoint point) =>
+    point.latitude >= 49.0 &&
+    point.latitude <= 61.5 &&
+    point.longitude >= -11.0 &&
+    point.longitude <= 2.5;
+
+String _nominatimViewboxFor(GeoPoint? near) {
+  double west;
+  double north;
+  double east;
+  double south;
+  if (near == null) {
+    west = _ukBiasWest;
+    north = _ukBiasNorth;
+    east = _ukBiasEast;
+    south = _ukBiasSouth;
+  } else if (_isNearUk(near)) {
+    west = math.min(_ukBiasWest, near.longitude - 3.5);
+    north = math.max(_ukBiasNorth, near.latitude + 2.5);
+    east = math.max(_ukBiasEast, near.longitude + 3.5);
+    south = math.min(_ukBiasSouth, near.latitude - 2.5);
+  } else {
+    west = (near.longitude - 3.5).clamp(-180.0, 180.0);
+    north = (near.latitude + 2.5).clamp(-90.0, 90.0);
+    east = (near.longitude + 3.5).clamp(-180.0, 180.0);
+    south = (near.latitude - 2.5).clamp(-90.0, 90.0);
+  }
+  return '${west.toStringAsFixed(2)},${north.toStringAsFixed(2)},'
+      '${east.toStringAsFixed(2)},${south.toStringAsFixed(2)}';
+}
+
+List<DestinationMatch> _rankMatchesByProximity(
+  List<DestinationMatch> matches,
+  GeoPoint reference,
+) {
+  if (matches.length <= 1) return List<DestinationMatch>.unmodifiable(matches);
+  final indexed = matches.indexed.toList(growable: false)
+    ..sort((first, second) {
+      final byDistance = _distanceMeters(
+        reference,
+        first.$2.point,
+      ).compareTo(_distanceMeters(reference, second.$2.point));
+      return byDistance != 0 ? byDistance : first.$1.compareTo(second.$1);
+    });
+  return List<DestinationMatch>.unmodifiable(
+    indexed.map((entry) => entry.$2),
+  );
+}
+
+String _biasedCacheKey(String normalizedQuery, GeoPoint? near) => near == null
+    ? normalizedQuery
+    : '$normalizedQuery@${(near.latitude * 10).round()},${(near.longitude * 10).round()}';
+
+class NominatimDestinationSearchService
+    implements
+        DestinationSearchService,
+        LocationBiasedDestinationSearchService {
   NominatimDestinationSearchService({
     required this.client,
     required this.baseUrl,
     this.timeout = const Duration(seconds: 10),
+    this.biasPoint,
   });
 
   final http.Client client;
   final Uri baseUrl;
   final Duration timeout;
+  final GeoPoint? Function()? biasPoint;
   final Map<String, List<DestinationMatch>> _cache = {};
 
   @override
-  Future<List<DestinationMatch>> search(String query) async {
+  Future<List<DestinationMatch>> search(String query) =>
+      searchNear(query, near: biasPoint?.call());
+
+  @override
+  Future<List<DestinationMatch>> searchNear(
+    String query, {
+    GeoPoint? near,
+  }) async {
     final trimmed = query.trim();
     if (trimmed.isEmpty) {
       throw const FormatException('Enter a destination.');
@@ -1697,7 +1790,8 @@ class NominatimDestinationSearchService implements DestinationSearchService {
     if (coordinates != null) {
       return [DestinationMatch(label: trimmed, point: coordinates)];
     }
-    final cacheKey = trimmed.toLowerCase();
+    final effectiveNear = near ?? biasPoint?.call();
+    final cacheKey = _biasedCacheKey(trimmed.toLowerCase(), effectiveNear);
     final cached = _cache[cacheKey];
     if (cached != null) return cached;
     _requireHttps(baseUrl, 'Destination search');
@@ -1708,6 +1802,9 @@ class NominatimDestinationSearchService implements DestinationSearchService {
         'format': 'jsonv2',
         'limit': '5',
         'addressdetails': '0',
+        // Bias toward the rider's area (or UK default) without `bounded=1`,
+        // so worldwide destinations remain searchable.
+        'viewbox': _nominatimViewboxFor(effectiveNear),
       },
     );
     final response = await client
@@ -1744,7 +1841,10 @@ class NominatimDestinationSearchService implements DestinationSearchService {
     if (matches.isEmpty) {
       throw FormatException('No destination matched "$trimmed".');
     }
-    final result = List<DestinationMatch>.unmodifiable(matches);
+    final result = _rankMatchesByProximity(
+      matches,
+      effectiveNear ?? _ukDefaultBiasCenter,
+    );
     _cache[cacheKey] = result;
     return result;
   }
@@ -1753,21 +1853,33 @@ class NominatimDestinationSearchService implements DestinationSearchService {
 /// Destination search against Photon, the geocoder the self-hosted routing
 /// service runs (#917). Same contract as [NominatimDestinationSearchService]:
 /// one request per submitted query, five results, coordinates parsed locally,
-/// and an in-memory cache.
-class PhotonDestinationSearchService implements DestinationSearchService {
+/// location bias when a rider position is known, and an in-memory cache.
+class PhotonDestinationSearchService
+    implements
+        DestinationSearchService,
+        LocationBiasedDestinationSearchService {
   PhotonDestinationSearchService({
     required this.client,
     required this.baseUrl,
     this.timeout = const Duration(seconds: 10),
+    this.biasPoint,
   });
 
   final http.Client client;
   final Uri baseUrl;
   final Duration timeout;
+  final GeoPoint? Function()? biasPoint;
   final Map<String, List<DestinationMatch>> _cache = {};
 
   @override
-  Future<List<DestinationMatch>> search(String query) async {
+  Future<List<DestinationMatch>> search(String query) =>
+      searchNear(query, near: biasPoint?.call());
+
+  @override
+  Future<List<DestinationMatch>> searchNear(
+    String query, {
+    GeoPoint? near,
+  }) async {
     final trimmed = query.trim();
     if (trimmed.isEmpty) {
       throw const FormatException('Enter a destination.');
@@ -1776,13 +1888,21 @@ class PhotonDestinationSearchService implements DestinationSearchService {
     if (coordinates != null) {
       return [DestinationMatch(label: trimmed, point: coordinates)];
     }
-    final cacheKey = trimmed.toLowerCase();
+    final effectiveNear = near ?? biasPoint?.call();
+    final cacheKey = _biasedCacheKey(trimmed.toLowerCase(), effectiveNear);
     final cached = _cache[cacheKey];
     if (cached != null) return cached;
     _requireHttps(baseUrl, 'Destination search');
     final uri = baseUrl.replace(
       path: '${_basePath(baseUrl)}/api',
-      queryParameters: {'q': trimmed, 'limit': '5'},
+      queryParameters: {
+        'q': trimmed,
+        'limit': '5',
+        if (effectiveNear != null) ...{
+          'lat': effectiveNear.latitude.toStringAsFixed(4),
+          'lon': effectiveNear.longitude.toStringAsFixed(4),
+        },
+      },
     );
     final response = await client
         .get(uri, headers: _requestHeaders)
@@ -1831,7 +1951,9 @@ class PhotonDestinationSearchService implements DestinationSearchService {
     if (matches.isEmpty) {
       throw FormatException('No destination matched "$trimmed".');
     }
-    final result = List<DestinationMatch>.unmodifiable(matches);
+    final result = effectiveNear != null
+        ? _rankMatchesByProximity(matches, effectiveNear)
+        : List<DestinationMatch>.unmodifiable(matches);
     _cache[cacheKey] = result;
     return result;
   }
@@ -1902,7 +2024,11 @@ class DestinationRoutePlanner {
     final GeoPoint resolvedOrigin;
     String originLabel;
     if (originQuery != null && originQuery.trim().isNotEmpty) {
-      final originMatches = await searchService.search(originQuery);
+      final originMatches = await searchDestination(
+        searchService,
+        originQuery,
+        near: origin,
+      );
       if (originMatches.length > 1) {
         warnings.add(
           'The start location had ${originMatches.length} possible matches. '
@@ -1924,7 +2050,11 @@ class DestinationRoutePlanner {
     for (var index = 0; index < stopQueries.length; index += 1) {
       final value = stopQueries[index].trim();
       if (value.isEmpty) continue;
-      final matches = await searchService.search(value);
+      final matches = await searchDestination(
+        searchService,
+        value,
+        near: resolvedOrigin,
+      );
       if (matches.length > 1) {
         warnings.add(
           'Stop ${index + 1} had ${matches.length} possible matches. '
@@ -1935,7 +2065,7 @@ class DestinationRoutePlanner {
     }
 
     final destinationMatches = selectedDestination == null
-        ? await searchService.search(query)
+        ? await searchDestination(searchService, query, near: resolvedOrigin)
         : [selectedDestination];
     if (selectedDestination == null && destinationMatches.length > 1) {
       warnings.add(

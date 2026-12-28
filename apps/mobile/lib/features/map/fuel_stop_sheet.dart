@@ -14,6 +14,7 @@ import '../../services/fuel_station_catalogue.dart';
 import '../../services/fuel_stop_finder.dart';
 import '../../services/fuel_stop_ranking.dart';
 import '../../services/measurement_formatter.dart';
+import '../settings/fuel_preference_settings.dart';
 
 /// One line of distance for a candidate: "4.2 mi ahead · 0.6 mi detour", or
 /// "3.1 mi away" without a route.
@@ -29,6 +30,55 @@ String fuelStopDistanceText(
   // detour worth naming.
   if (candidate.detourMetres < 200) return '$ahead · on the route';
   return '$ahead · ${formatter.distance(candidate.detourMetres)} detour';
+}
+
+/// A readable title for a fuel or charging candidate, avoiding bare generic
+/// "Fuel station" / "Charger" titles by appending brand, power, or route
+/// position context when available.
+String fuelStopTitle(
+  FuelStopCandidate candidate,
+  MeasurementFormatter formatter,
+) {
+  final option = candidate.option;
+  final station = option.station;
+  final base = option.label.trim();
+  final brand = option.priced?.brand?.trim();
+  final isGeneric =
+      base.isEmpty ||
+      base.toLowerCase() == 'fuel station' ||
+      base.toLowerCase() == 'charger';
+
+  if (!isGeneric) {
+    if (brand != null &&
+        brand.isNotEmpty &&
+        !base.toLowerCase().contains(brand.toLowerCase())) {
+      return '$base · $brand';
+    }
+    return base;
+  }
+
+  if (brand != null && brand.isNotEmpty) {
+    return station.kind == FuelStationKind.charging
+        ? '$brand charger'
+        : '$brand fuel station';
+  }
+  if (station.kind == FuelStationKind.charging) {
+    if (station.maximumKilowatts > 0) {
+      return 'Charger · ${station.maximumKilowatts} kW';
+    }
+    final connectors = ChargerConnector.fromMask(
+      station.connectors,
+    ).map((connector) => connector.label).toList(growable: false);
+    if (connectors.isNotEmpty) {
+      return 'Charger · ${connectors.join(', ')}';
+    }
+    final distance = formatter.distance(candidate.reachMetres);
+    return 'Charger · $distance ${candidate.alongRoute ? 'ahead' : 'away'}';
+  }
+  final distance = formatter.distance(candidate.reachMetres);
+  return candidate.alongRoute
+      ? 'Fuel station · $distance ahead'
+      : 'Fuel station · $distance away';
 }
 
 /// What a rider reads about the station's fuel, apart from distance.
@@ -57,6 +107,9 @@ class FuelStopSheet extends StatefulWidget {
     required this.search,
     required this.distanceUnit,
     required this.actionLabel,
+    this.preference,
+    this.onSearchWider,
+    this.onOpenSettings,
     this.clock,
   });
 
@@ -65,6 +118,17 @@ class FuelStopSheet extends StatefulWidget {
 
   /// What choosing one does, in words: "Add as a stop" or "Go there".
   final String actionLabel;
+
+  /// Known fuel preference while [search] is still running, so the loading
+  /// header immediately says "Finding chargers…" for electric riders.
+  final FuelPreference? preference;
+
+  /// Optional wider-area retry offered in the empty state.
+  final Future<FuelStopSearchResult> Function()? onSearchWider;
+
+  /// Optional override for the empty-state "Adjust fuel in Settings" action.
+  /// When omitted, opens [FuelPreferenceSheet] directly.
+  final VoidCallback? onOpenSettings;
   final DateTime Function()? clock;
 
   static Future<FuelStopOption?> show(
@@ -72,6 +136,9 @@ class FuelStopSheet extends StatefulWidget {
     required Future<FuelStopSearchResult> search,
     required DistanceUnit distanceUnit,
     required String actionLabel,
+    FuelPreference? preference,
+    Future<FuelStopSearchResult> Function()? onSearchWider,
+    VoidCallback? onOpenSettings,
   }) => showModalBottomSheet<FuelStopOption>(
     context: context,
     isScrollControlled: true,
@@ -81,6 +148,9 @@ class FuelStopSheet extends StatefulWidget {
       search: search,
       distanceUnit: distanceUnit,
       actionLabel: actionLabel,
+      preference: preference,
+      onSearchWider: onSearchWider,
+      onOpenSettings: onOpenSettings,
     ),
   );
 
@@ -90,21 +160,70 @@ class FuelStopSheet extends StatefulWidget {
 
 class _FuelStopSheetState extends State<FuelStopSheet> {
   FuelStopSearchResult? _result;
+  FuelPreference? _preference;
   Object? _error;
+  bool _searchedWider = false;
 
   @override
   void initState() {
     super.initState();
-    unawaited(_load());
+    _preference = widget.preference;
+    if (_preference == null) {
+      unawaited(
+        FuelPreferenceController.shared().then((controller) {
+          if (mounted && _preference == null) {
+            setState(() => _preference = controller.value);
+          }
+        }, onError: (Object _) {}),
+      );
+    }
+    unawaited(_load(widget.search));
   }
 
-  Future<void> _load() async {
+  Future<void> _load(Future<FuelStopSearchResult> search) async {
     try {
-      final result = await widget.search;
-      if (mounted) setState(() => _result = result);
+      final result = await search;
+      if (mounted) {
+        setState(() {
+          _result = result;
+          _preference = result.preference;
+          _error = null;
+        });
+      }
     } on Object catch (error) {
       if (mounted) setState(() => _error = error);
     }
+  }
+
+  Future<void> _searchWider() async {
+    final wider = widget.onSearchWider;
+    if (wider == null || _searchedWider) return;
+    setState(() {
+      _searchedWider = true;
+      _result = null;
+      _error = null;
+    });
+    await _load(wider());
+  }
+
+  Future<void> _openFuelSettings() async {
+    if (widget.onOpenSettings case final callback?) {
+      callback();
+      return;
+    }
+    try {
+      final controller = await FuelPreferenceController.shared();
+      if (!mounted) return;
+      await FuelPreferenceSheet.show(context, controller);
+    } on Object {
+      // Ignore if preferences are unavailable in an isolated widget harness.
+    }
+  }
+
+  String _loadingTitle() {
+    final preference = _preference;
+    if (preference == null) return 'Finding stops…';
+    return preference.isElectric ? 'Finding chargers…' : 'Finding fuel…';
   }
 
   @override
@@ -114,6 +233,7 @@ class _FuelStopSheetState extends State<FuelStopSheet> {
     final formatter = MeasurementFormatter(widget.distanceUnit);
     final now = (widget.clock ?? DateTime.now)();
     final electric = result?.preference.isElectric ?? false;
+    final caveat = result == null ? '' : _coverageCaveat(result);
     return Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -122,7 +242,7 @@ class _FuelStopSheetState extends State<FuelStopSheet> {
           padding: const EdgeInsets.fromLTRB(16, 0, 16, 4),
           child: Text(
             result == null
-                ? 'Finding fuel…'
+                ? _loadingTitle()
                 : (electric ? 'Chargers' : 'Fuel') +
                       (result.alongRoute
                           ? ' ahead on your route'
@@ -164,12 +284,37 @@ class _FuelStopSheetState extends State<FuelStopSheet> {
             Padding(
               key: const Key('fuel-stop-empty'),
               padding: const EdgeInsets.all(16),
-              child: Text(
-                result.alongRoute
-                    ? 'No ${electric ? 'charger' : 'fuel station'} is mapped '
-                          'within 3 km of the next 80 km of your route.'
-                    : 'No ${electric ? 'charger' : 'fuel station'} is mapped '
-                          'within 25 km of you.',
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    result.alongRoute
+                        ? 'No ${electric ? 'charger' : 'fuel station'} is mapped '
+                              'within 3 km of the next 80 km of your route.'
+                        : 'No ${electric ? 'charger' : 'fuel station'} is mapped '
+                              'within 25 km of you.',
+                  ),
+                  const SizedBox(height: 12),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      if (widget.onSearchWider != null && !_searchedWider)
+                        OutlinedButton.icon(
+                          key: const Key('fuel-stop-search-wider'),
+                          onPressed: () => unawaited(_searchWider()),
+                          icon: const Icon(Icons.radar),
+                          label: const Text('Search wider area'),
+                        ),
+                      OutlinedButton.icon(
+                        key: const Key('fuel-stop-adjust-fuel'),
+                        onPressed: () => unawaited(_openFuelSettings()),
+                        icon: const Icon(Icons.tune),
+                        label: const Text('Adjust fuel in Settings'),
+                      ),
+                    ],
+                  ),
+                ],
               ),
             ),
           Flexible(
@@ -194,8 +339,12 @@ class _FuelStopSheetState extends State<FuelStopSheet> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                if (result.coverageCaveat.isNotEmpty)
-                  Text(result.coverageCaveat, style: theme.textTheme.bodySmall),
+                if (caveat.isNotEmpty)
+                  Text(
+                    caveat,
+                    key: const Key('fuel-stop-coverage-caveat'),
+                    style: theme.textTheme.bodySmall,
+                  ),
                 for (final (index, attribution) in result.attributions.indexed)
                   Text(
                     attribution,
@@ -219,9 +368,33 @@ class _FuelStopSheetState extends State<FuelStopSheet> {
     );
   }
 
+  static String _coverageCaveat(FuelStopSearchResult result) {
+    final raw = result.coverageCaveat.trim();
+    if (raw.isEmpty) return '';
+    // Replace the legacy bundled-asset caveat that claimed chargers never carry
+    // tariff or live availability now that live feeds are supported.
+    if (raw.contains('carry no tariff or live availability')) {
+      return result.preference.isElectric
+          ? 'Stations and chargers mapped in OpenStreetMap. Not every stop is '
+                'mapped and opening hours are not checked. Live connector '
+                'status and tariffs are shown where reported.'
+          : 'Fuel stations mapped in OpenStreetMap. Not every station is '
+                'mapped and opening hours are not checked. Live prices are '
+                'shown where reported.';
+    }
+    return raw;
+  }
+
   static String? _priceNote(FuelStopSearchResult result) {
     if (result.preference.isElectric) {
-      return 'Limited network coverage. Recent available connectors are preferred; check status before travelling.';
+      final hasLiveReadings = result.candidates.any(
+        (candidate) => candidate.option.charging != null,
+      );
+      return hasLiveReadings
+          ? 'Live availability and tariffs shown where reported by supported '
+                'networks. Check status before travelling.'
+          : 'Limited live network coverage. Recent available connectors are '
+                'preferred where reported; check status before travelling.';
     }
     return switch (result.prices) {
       FuelPriceAvailability.available => null,
@@ -265,7 +438,7 @@ class _CandidateTile extends StatelessWidget {
             ? Icons.ev_station_outlined
             : Icons.local_gas_station_outlined,
       ),
-      title: Text(candidate.option.label),
+      title: Text(fuelStopTitle(candidate, formatter)),
       subtitle: Text.rich(
         TextSpan(
           children: [

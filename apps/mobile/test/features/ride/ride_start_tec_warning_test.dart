@@ -219,7 +219,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(harness.controller.rideStarted, isFalse);
-    expect(find.text('Waiting to start'), findsOneWidget);
+    expect(find.byKey(const Key('pre-start-compact-bar')), findsOneWidget);
   });
 
   testWidgets('the warning offers the roster as the role-assignment route', (

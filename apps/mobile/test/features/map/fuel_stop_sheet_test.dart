@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:ride_relay/domain/distance_unit.dart';
@@ -60,6 +62,7 @@ FuelStopSearchResult _result(
   FuelPriceAvailability prices = FuelPriceAvailability.available,
   FuelPreference preference = const FuelPreference(FuelKind.e10),
   bool alongRoute = true,
+  String coverageCaveat = '',
 }) => FuelStopSearchResult(
   preference: preference,
   candidates: candidates,
@@ -69,6 +72,7 @@ FuelStopSearchResult _result(
       ? [Uri.parse('https://www.gov.uk/report')]
       : const [],
   alongRoute: alongRoute,
+  coverageCaveat: coverageCaveat,
 );
 
 Future<FuelStopOption?> _open(
@@ -178,6 +182,88 @@ void main() {
 
     expect(
       find.text('No charger is mapped within 25 km of you.'),
+      findsOneWidget,
+    );
+    expect(find.byKey(const Key('fuel-stop-adjust-fuel')), findsOneWidget);
+  });
+
+  testWidgets('electric loading header says Finding chargers…', (tester) async {
+    final pending = Completer<FuelStopSearchResult>();
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: FuelStopSheet(
+            search: pending.future,
+            distanceUnit: DistanceUnit.miles,
+            actionLabel: 'Add stop',
+            preference: const FuelPreference(FuelKind.electric),
+            clock: () => _now,
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+
+    expect(find.text('Finding chargers…'), findsOneWidget);
+    expect(find.text('Finding fuel…'), findsNothing);
+    pending.complete(
+      _result(
+        const [],
+        preference: const FuelPreference(FuelKind.electric),
+        alongRoute: false,
+      ),
+    );
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets('avoids bare Fuel station titles and supports wider search recovery', (
+    tester,
+  ) async {
+    var widerCalls = 0;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: FuelStopSheet(
+            search: Future.value(_result(const [], alongRoute: false)),
+            distanceUnit: DistanceUnit.miles,
+            actionLabel: 'Add stop',
+            preference: const FuelPreference(FuelKind.e10),
+            onSearchWider: () async {
+              widerCalls += 1;
+              return _result(
+                [
+                  _candidate(
+                    label: 'Fuel station',
+                    reach: 16093,
+                    detour: 0,
+                    alongRoute: false,
+                  ),
+                ],
+                alongRoute: false,
+                coverageCaveat:
+                    'Stations and chargers mapped in OpenStreetMap. Not every one is mapped, opening hours are not checked, and chargers carry no tariff or live availability.',
+              );
+            },
+            clock: () => _now,
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const Key('fuel-stop-search-wider')), findsOneWidget);
+    await tester.tap(find.byKey(const Key('fuel-stop-search-wider')));
+    await tester.pumpAndSettle();
+
+    expect(widerCalls, 1);
+    expect(find.text('Fuel station'), findsNothing);
+    expect(find.text('Fuel station · 10.0 mi away'), findsOneWidget);
+    expect(
+      find.textContaining('carry no tariff or live availability'),
+      findsNothing,
+    );
+    expect(
+      find.textContaining('Live prices are shown where reported'),
       findsOneWidget,
     );
   });

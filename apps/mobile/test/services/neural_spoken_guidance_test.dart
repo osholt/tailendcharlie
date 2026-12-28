@@ -250,7 +250,8 @@ void main() {
   );
 
   test(
-    'a healthy warmed voice is not replaced just because generation is slow',
+    'a warmed voice that exceeds its latency budget falls back cleanly to OS '
+    'speech and stays available for the next timely prompt',
     () async {
       final neural = _FakeNeuralStarter(
         startDelay: const Duration(milliseconds: 30),
@@ -261,7 +262,7 @@ void main() {
         neural: neural,
         fallback: fallback,
         startDeadline: const Duration(milliseconds: 5),
-        warmedStartDeadline: const Duration(milliseconds: 5),
+        warmedStartDeadline: const Duration(milliseconds: 10),
         onOutput: (_, output) => outputs.add(output),
       );
 
@@ -271,9 +272,16 @@ void main() {
         'In 2 miles, at the roundabout, take the third exit onto Wickwar Road.',
       );
 
-      expect(fallback.spoken, isEmpty);
-      expect(neural.cancelCalls, 0);
-      expect(outputs, [SpokenGuidanceOutput.natural]);
+      expect(fallback.spoken, [
+        'In 2 miles, at the roundabout, take the third exit onto Wickwar Road.',
+      ]);
+      expect(neural.cancelCalls, 1);
+      expect(
+        neural.stopCalls,
+        0,
+        reason: 'a single slow render must keep the warmed model loaded',
+      );
+      expect(outputs, [SpokenGuidanceOutput.systemFallback]);
     },
   );
 

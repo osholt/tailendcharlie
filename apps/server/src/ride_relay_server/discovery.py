@@ -3,8 +3,9 @@ from __future__ import annotations
 import json
 import uuid
 from datetime import UTC, date, datetime, timedelta
+from itertools import pairwise
 
-from sqlalchemy import delete, select, update
+from sqlalchemy import and_, case, delete, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -35,8 +36,11 @@ def create_suggestion(
     now: datetime | None = None,
 ) -> DiscoverySuggestion:
     now = now or datetime.now(UTC)
+    # Preserve hashes for queued retries from before structured edits existed.
+    edit_fields = {"opening_hours", "biker_tags", "observation"}
+    details = payload.model_dump(mode="json", include=edit_fields, exclude_none=True)
     canonical = json.dumps(
-        payload.model_dump(mode="json"),
+        payload.model_dump(mode="json", exclude=edit_fields) | details,
         sort_keys=True,
         separators=(",", ":"),
     ).encode()
@@ -61,7 +65,9 @@ def create_suggestion(
         name=payload.name.strip(),
         reason=payload.reason.strip(),
         evidence_url=str(payload.evidenceUrl) if payload.evidenceUrl else None,
-        geometry_json=payload.geometry.model_dump(mode="json"),
+        # GeoJSON foreign members keep the private edit with its geometry
+        # without requiring a schema change. Only allowlisted fields publish.
+        geometry_json=payload.geometry.model_dump(mode="json") | details,
         status="pending",
         submitted_at=now,
         updated_at=now,
@@ -157,29 +163,47 @@ def public_feature_collection(
     east: float,
     north: float,
     categories: set[str],
+    include_removals: bool = False,
 ) -> dict:
-    features = session.scalars(
+    geometry = DiscoveryFeature.geometry_json
+    lon = geometry["coordinates"][0].as_float()
+    lat = geometry["coordinates"][1].as_float()
+    # Only cast Point coordinates to numbers. LineString coordinates are arrays.
+    in_view = case(
+        (
+            geometry["type"].as_string() == "Point",
+            and_(lon.between(west, east), lat.between(south, north)),
+        ),
+        else_=True,
+    )
+    statuses = ("active", "removed", "closed") if include_removals else ("active",)
+    query = (
         select(DiscoveryFeature)
         .where(
-            DiscoveryFeature.status == "active",
+            DiscoveryFeature.status.in_(statuses),
             DiscoveryFeature.category.in_(categories),
+            in_view,
         )
-        .limit(1000)
+        .order_by(DiscoveryFeature.id)
+        .execution_options(yield_per=250)
     )
-    return {
-        "type": "FeatureCollection",
-        "features": [
-            _feature_geojson(feature)
-            for feature in features
-            if _intersects_bounds(
-                feature.geometry_json,
-                west=west,
-                south=south,
-                east=east,
-                north=north,
-            )
-        ],
-    }
+    features = []
+    for feature in session.scalars(query):
+        if _intersects_bounds(
+            feature.geometry_json, west=west, south=south, east=east, north=north
+        ):
+            features.append(_feature_geojson(feature))
+            if len(features) == 1000:
+                break
+    return {"type": "FeatureCollection", "features": features}
+
+
+def _geometry(geometry: dict) -> dict:
+    return {"type": geometry["type"], "coordinates": geometry["coordinates"]}
+
+
+def _public_details(geometry: dict) -> dict:
+    return {key: geometry[key] for key in ("opening_hours", "biker_tags") if key in geometry}
 
 
 def suggestion_json(suggestion: DiscoverySuggestion, *, include_private: bool) -> dict:
@@ -197,10 +221,13 @@ def suggestion_json(suggestion: DiscoverySuggestion, *, include_private: bool) -
                 "category": suggestion.category,
                 "action": suggestion.action,
                 "targetFeatureId": suggestion.target_feature_id,
+                "target_id": suggestion.target_feature_id,
+                **_public_details(suggestion.geometry_json),
+                "observation": suggestion.geometry_json.get("observation"),
                 "name": suggestion.name,
                 "reason": suggestion.reason,
                 "evidenceUrl": suggestion.evidence_url,
-                "geometry": suggestion.geometry_json,
+                "geometry": _geometry(suggestion.geometry_json),
                 "reviewedAt": suggestion.reviewed_at.isoformat()
                 if suggestion.reviewed_at
                 else None,
@@ -227,20 +254,21 @@ def _publish_approved_revision(
 ) -> str:
     feature_id = (
         suggestion.target_feature_id
-        if suggestion.action in {"correct", "remove"}
+        if suggestion.action != "add"
         else f"tec-community-{suggestion.id}"
     )
     if feature_id is None:  # defended by schema, retained for service callers
         raise RelayServiceError(400, "Revision target required")
     feature = session.get(DiscoveryFeature, feature_id)
+    geometry = _geometry(suggestion.geometry_json) | _public_details(suggestion.geometry_json)
     if feature is None:
         feature = DiscoveryFeature(
             id=feature_id,
             category=suggestion.category,
             name=suggestion.name,
-            geometry_json=suggestion.geometry_json,
+            geometry_json=geometry,
             status="active",
-            confidence="community-reviewed",
+            confidence="reviewed",
             source_name="Tail End Charlie approved submission",
             source_feature_id=suggestion.id,
             source_url=suggestion.evidence_url,
@@ -250,22 +278,39 @@ def _publish_approved_revision(
         )
         session.add(feature)
     else:
-        feature.category = suggestion.category
-        feature.name = suggestion.name
-        feature.geometry_json = suggestion.geometry_json
-        feature.source_feature_id = suggestion.id
-        feature.source_url = suggestion.evidence_url
+        if suggestion.action == "correct":
+            feature.category = suggestion.category
+            feature.name = suggestion.name
+            feature.geometry_json = _public_details(feature.geometry_json) | geometry
+            feature.source_feature_id = suggestion.id
+            feature.source_url = suggestion.evidence_url
+        elif suggestion.action == "still_open":
+            feature.geometry_json = feature.geometry_json | _public_details(geometry)
         feature.approved_revision_id = suggestion.id
         feature.last_verified_at = now
-    feature.status = "removed" if suggestion.action == "remove" else "active"
+    feature.status = "removed" if suggestion.action in {"remove", "close"} else "active"
     return feature_id
 
 
 def _feature_geojson(feature: DiscoveryFeature) -> dict:
+    if feature.status in {"removed", "closed"}:
+        # A takedown must not republish the name, coordinates or evidence.
+        return {
+            "type": "Feature",
+            "properties": {
+                "id": feature.id,
+                "category": feature.category,
+                "status": feature.status,
+                "moderationStatus": "approved",
+            },
+            "geometry": None,
+        }
     return {
         "type": "Feature",
         "properties": {
             "id": feature.id,
+            "status": feature.status,
+            **_public_details(feature.geometry_json),
             "category": feature.category,
             "name": feature.name,
             "confidence": feature.confidence,
@@ -277,7 +322,7 @@ def _feature_geojson(feature: DiscoveryFeature) -> dict:
             "approvedRevisionId": feature.approved_revision_id,
             "warning": feature.warning,
         },
-        "geometry": feature.geometry_json,
+        "geometry": _geometry(feature.geometry_json),
     }
 
 
@@ -291,13 +336,24 @@ def _intersects_bounds(
 ) -> bool:
     coordinates = geometry.get("coordinates", [])
     points = [coordinates] if geometry.get("type") == "Point" else coordinates
-    return any(
-        isinstance(point, list)
-        and len(point) == 2
-        and west <= point[0] <= east
-        and south <= point[1] <= north
-        for point in points
-    )
+    if any(west <= x <= east and south <= y <= north for x, y in points):
+        return True
+    # A road may cross the viewport without a vertex inside it. Clip its
+    # parameter interval against both axes, including boundary touches.
+    for (x, y), (end_x, end_y) in pairwise(points):
+        start, end = 0.0, 1.0
+        for pos, delta, low, high in ((x, end_x - x, west, east), (y, end_y - y, south, north)):
+            if delta == 0:
+                if not low <= pos <= high:
+                    break
+                continue
+            a, b = (low - pos) / delta, (high - pos) / delta
+            start, end = max(start, min(a, b)), min(end, max(a, b))
+            if start > end:
+                break
+        else:
+            return True
+    return False
 
 
 # ---------------------------------------------------------------------------

@@ -847,10 +847,8 @@ void main() {
     await tester.pumpWidget(_app(controller));
     await tester.pumpAndSettle();
 
-    expect(find.text('Waiting to start'), findsOneWidget);
-    expect(find.textContaining('Current positions only'), findsOneWidget);
+    expect(find.byKey(const Key('pre-start-compact-bar')), findsOneWidget);
     expect(find.byKey(const Key('pre-start-roster')), findsOneWidget);
-    expect(find.textContaining('Oliver (you)'), findsOneWidget);
     expect(
       find.byKey(const Key('join-group-before-start-button')),
       findsNothing,
@@ -873,7 +871,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(controller.rideStarted, isTrue);
-    expect(find.text('Waiting to start'), findsNothing);
+    expect(find.byKey(const Key('pre-start-compact-bar')), findsNothing);
     expect(find.text('Navigation map'), findsOneWidget);
   });
 
@@ -1107,7 +1105,7 @@ void main() {
     expect(find.text('Ride summary ready'), findsOneWidget);
     final rideCode = controller.session!.rideCode;
 
-    await tester.tap(find.byKey(const Key('leave-ended-ride-button')));
+    await tester.tap(find.byKey(const Key('leave-ended-ride-screen-button')));
     await tester.pumpAndSettle();
 
     expect(find.text('Ride with others'), findsNothing);

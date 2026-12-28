@@ -133,10 +133,15 @@ class ResolvedRouteMapPreview extends StatefulWidget {
     this.onStyleReady,
     this.reshapeEnabled = false,
     this.preserveCameraOnUpdate = false,
+    this.fitPadding = defaultFitPadding,
     this.onReshapeStart,
     this.onReshapeUpdate,
     this.onReshapeEnd,
   });
+
+  /// Default camera bounds padding: clears the floating `+`/`-` zoom controls
+  /// on the right edge so the destination pin is never covered by `-`.
+  static const defaultFitPadding = EdgeInsets.fromLTRB(34, 34, 72, 34);
 
   final List<List<GeoPoint>> paths;
   final List<List<GeoPoint>> referencePaths;
@@ -148,6 +153,7 @@ class ResolvedRouteMapPreview extends StatefulWidget {
   final ValueChanged<RoutePreviewPin>? onPinTap;
   final bool reshapeEnabled;
   final bool preserveCameraOnUpdate;
+  final EdgeInsets fitPadding;
   final ValueChanged<RoutePreviewReshapeStart>? onReshapeStart;
   final ValueChanged<GeoPoint>? onReshapeUpdate;
   final VoidCallback? onReshapeEnd;
@@ -582,10 +588,10 @@ class _ResolvedRouteMapPreviewState extends State<ResolvedRouteMapPreview> {
     await controller.animateCamera(
       ml.CameraUpdate.newLatLngBounds(
         bounds,
-        left: 34,
-        top: 34,
-        right: 34,
-        bottom: 34,
+        left: widget.fitPadding.left,
+        top: widget.fitPadding.top,
+        right: widget.fitPadding.right,
+        bottom: widget.fitPadding.bottom,
       ),
       duration: const Duration(milliseconds: 350),
     );

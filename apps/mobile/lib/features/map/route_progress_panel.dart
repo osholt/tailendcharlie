@@ -81,6 +81,9 @@ class RouteProgressPanel extends StatelessWidget {
       );
     }
 
+    final hasRemainingTime =
+        progress.awaitingRejoin || progress.remainingTime != null;
+    final hasArrival = progress.awaitingRejoin || arrival != '—';
     return Semantics(
       label: semantics,
       container: true,
@@ -89,10 +92,10 @@ class RouteProgressPanel extends StatelessWidget {
         constraints: BoxConstraints(maxWidth: 230 * scale),
         padding: const EdgeInsets.fromLTRB(10, 8, 10, 8),
         decoration: BoxDecoration(
-          color: const Color(0xE6252E39),
+          color: const Color(0xEE1E2630),
           borderRadius: BorderRadius.circular(12),
-          border: Border.all(color: const Color(0x665E6B7B)),
-          boxShadow: const [BoxShadow(color: Color(0x55000000), blurRadius: 6)],
+          border: Border.all(color: const Color(0x885E6B7B)),
+          boxShadow: const [BoxShadow(color: Color(0x66000000), blurRadius: 6)],
         ),
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -111,15 +114,16 @@ class RouteProgressPanel extends StatelessWidget {
                       ? Wrap(
                           spacing: 8,
                           children: [
-                            Text(
-                              timeRemaining,
-                              key: const Key('eta-remaining-time'),
-                              style: TextStyle(
-                                color: Colors.white,
-                                fontWeight: FontWeight.w700,
-                                fontSize: 13 * scale,
+                            if (hasRemainingTime)
+                              Text(
+                                timeRemaining,
+                                key: const Key('eta-remaining-time'),
+                                style: TextStyle(
+                                  color: Colors.white,
+                                  fontWeight: FontWeight.w700,
+                                  fontSize: 13 * scale,
+                                ),
                               ),
-                            ),
                             Text(
                               formatter.distance(
                                 progress.remainingDistanceMeters,
@@ -134,7 +138,9 @@ class RouteProgressPanel extends StatelessWidget {
                           ],
                         )
                       : Text(
-                          '$timeRemaining · ${formatter.distance(progress.remainingDistanceMeters)} left',
+                          hasRemainingTime
+                              ? '$timeRemaining · ${formatter.distance(progress.remainingDistanceMeters)} left'
+                              : '${formatter.distance(progress.remainingDistanceMeters)} left',
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: const TextStyle(
@@ -155,38 +161,40 @@ class RouteProgressPanel extends StatelessWidget {
                   fontSize: 11 * scale,
                 ),
               ),
-            Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    progress.awaitingRejoin
-                        ? 'ETA after rejoining'
-                        : enlarged
-                        ? 'ETA $arrival'
-                        : 'Route ETA $arrival',
-                    key: const Key('eta-arrival'),
-                    maxLines: enlarged ? null : 1,
-                    overflow: enlarged ? null : TextOverflow.ellipsis,
-                    style: TextStyle(
-                      color: const Color(0xFFF0F4F8),
-                      fontSize: 11 * scale,
-                      height: 1.35,
+            if (hasArrival || showClock)
+              Row(
+                children: [
+                  if (hasArrival)
+                    Expanded(
+                      child: Text(
+                        progress.awaitingRejoin
+                            ? 'ETA after rejoining'
+                            : enlarged
+                            ? 'ETA $arrival'
+                            : 'Route ETA $arrival',
+                        key: const Key('eta-arrival'),
+                        maxLines: enlarged ? null : 1,
+                        overflow: enlarged ? null : TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: const Color(0xFFF0F4F8),
+                          fontSize: 11 * scale,
+                          height: 1.35,
+                        ),
+                      ),
                     ),
-                  ),
-                ),
-                if (showClock) ...[
-                  const SizedBox(width: 7),
-                  RideClock(
-                    style: TextStyle(
-                      color: Colors.white,
-                      fontSize: 12 * scale,
-                      fontWeight: FontWeight.w800,
-                      height: 1,
+                  if (showClock) ...[
+                    if (hasArrival) const SizedBox(width: 7),
+                    RideClock(
+                      style: TextStyle(
+                        color: Colors.white,
+                        fontSize: 12 * scale,
+                        fontWeight: FontWeight.w800,
+                        height: 1,
+                      ),
                     ),
-                  ),
+                  ],
                 ],
-              ],
-            ),
+              ),
             if (nextName != null && nextDistance != null) ...[
               const SizedBox(height: 4),
               Container(height: 1, color: const Color(0x335E6B7B)),
@@ -214,7 +222,9 @@ class RouteProgressPanel extends StatelessWidget {
                   const SizedBox(width: 6),
                   Flexible(
                     child: Text(
-                      '${formatter.distance(nextDistance)} · $nextArrival',
+                      nextArrival == '—'
+                          ? formatter.distance(nextDistance)
+                          : '${formatter.distance(nextDistance)} · $nextArrival',
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       textAlign: TextAlign.end,
@@ -286,6 +296,9 @@ class RouteProgressPanel extends StatelessWidget {
       fontWeight: FontWeight.w700,
       fontSize: 13 * scale,
     );
+    final hasRemainingTime =
+        progress.awaitingRejoin || progress.remainingTime != null;
+    final hasArrival = progress.awaitingRejoin || arrival != '—';
     final arrivalLabel = progress.awaitingRejoin
         ? 'ETA after rejoining'
         : 'ETA $arrival';
@@ -295,10 +308,10 @@ class RouteProgressPanel extends StatelessWidget {
       key: const Key('route-progress-panel'),
       padding: const EdgeInsets.fromLTRB(10, 6, 10, 6),
       decoration: BoxDecoration(
-        color: const Color(0xE6252E39),
+        color: const Color(0xEE1E2630),
         borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: const Color(0x665E6B7B)),
-        boxShadow: const [BoxShadow(color: Color(0x55000000), blurRadius: 6)],
+        border: Border.all(color: const Color(0x885E6B7B)),
+        boxShadow: const [BoxShadow(color: Color(0x66000000), blurRadius: 6)],
       ),
       child: Column(
         mainAxisSize: MainAxisSize.min,
@@ -318,11 +331,12 @@ class RouteProgressPanel extends StatelessWidget {
                   crossAxisAlignment: WrapCrossAlignment.center,
                   children: [
                     if (enlarged) ...[
-                      Text(
-                        timeRemaining,
-                        key: const Key('eta-remaining-time'),
-                        style: primaryStyle,
-                      ),
+                      if (hasRemainingTime)
+                        Text(
+                          timeRemaining,
+                          key: const Key('eta-remaining-time'),
+                          style: primaryStyle,
+                        ),
                       Text(
                         remainingDistance,
                         key: const Key('eta-remaining-distance'),
@@ -330,21 +344,24 @@ class RouteProgressPanel extends StatelessWidget {
                       ),
                     ] else
                       Text(
-                        '$timeRemaining · $remainingDistance',
+                        hasRemainingTime
+                            ? '$timeRemaining · $remainingDistance'
+                            : remainingDistance,
                         key: const Key('eta-remaining-time'),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: primaryStyle,
                       ),
-                    Text(
-                      arrivalLabel,
-                      key: const Key('eta-arrival'),
-                      style: TextStyle(
-                        color: const Color(0xFFF0F4F8),
-                        fontSize: 12 * scale,
-                        height: 1.2,
+                    if (hasArrival)
+                      Text(
+                        arrivalLabel,
+                        key: const Key('eta-arrival'),
+                        style: TextStyle(
+                          color: const Color(0xFFF0F4F8),
+                          fontSize: 12 * scale,
+                          height: 1.2,
+                        ),
                       ),
-                    ),
                   ],
                 ),
               ),

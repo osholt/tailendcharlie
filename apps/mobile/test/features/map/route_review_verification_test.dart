@@ -145,6 +145,8 @@ void main() {
   testWidgets('a reshape that is not checked does not keep the old notice', (
     tester,
   ) async {
+    await tester.binding.setSurfaceSize(const Size(800, 2000));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
     final route = _route().withShapingPoints(const [
       RouteShapingPoint(
         id: 'shape-one',

@@ -32,6 +32,12 @@ import 'marker_assistance_widgets.dart';
 bool canEndRideForEveryone(RideController controller) =>
     controller.isLocalRideLeader;
 
+/// What leaving a Ride Lab simulation does. A simulation is never archived and
+/// its riders are not real, so none of the wording about a group, other phones
+/// or a kept recording applies to it.
+const leaveSimulationConsequence =
+    'The simulated ride closes. Nothing was shared and nothing is saved.';
+
 Future<bool> confirmEndRide(
   BuildContext context, {
   required RideController controller,

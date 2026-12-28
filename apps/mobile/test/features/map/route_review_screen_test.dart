@@ -686,6 +686,72 @@ void main() {
       );
     });
   });
+
+  group('route review polish', () {
+    testWidgets(
+      'surfaces distance, duration and twistiness above the fold, pads right '
+      'edge of map bounds, and removes redundant bottom Cancel button',
+      (tester) async {
+        RouteReviewAction? action;
+        await tester.pumpWidget(
+          MaterialApp(
+            home: Builder(
+              builder: (context) => Scaffold(
+                body: TextButton(
+                  onPressed: () async {
+                    action = await RouteReviewScreen.show(
+                      context,
+                      route: _route(0.05),
+                      distanceUnit: DistanceUnit.miles,
+                      basemapConfiguration: const BasemapConfiguration(),
+                      distanceMeters: 24500,
+                      duration: const Duration(minutes: 35),
+                    );
+                  },
+                  child: const Text('open'),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.tap(find.text('open'));
+        await tester.pumpAndSettle();
+
+        final strip = find.byKey(const Key('route-review-summary-strip'));
+        expect(strip, findsOneWidget);
+        expect(
+          find.descendant(of: strip, matching: find.text('15.2 mi')),
+          findsOneWidget,
+        );
+        expect(
+          find.descendant(of: strip, matching: find.text('35 min')),
+          findsOneWidget,
+        );
+        // Right-edge bounds padding clears the floating - zoom button.
+        expect(
+          routeReviewMapFitPadding.right,
+          greaterThan(routeReviewMapFitPadding.left),
+        );
+        final map = tester.widget<FlutterMap>(
+          find.byKey(const Key('route-review-map')),
+        );
+        expect(
+          map.options.initialCameraFit,
+          isA<CameraFit>().having(
+            (fit) => (fit as dynamic).padding,
+            'padding',
+            routeReviewMapFitPadding,
+          ),
+        );
+
+        // Redundant bottom Cancel text button is gone; AppBar X cancels cleanly.
+        expect(find.text('Cancel — keep current route'), findsNothing);
+        await tester.tap(find.byKey(const Key('cancel-reviewed-route')));
+        await tester.pumpAndSettle();
+        expect(action, RouteReviewAction.cancel);
+      },
+    );
+  });
 }
 
 /// A route with one genuine left turn the group takes, plus a side road it rides

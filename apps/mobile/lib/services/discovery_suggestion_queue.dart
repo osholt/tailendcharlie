@@ -7,23 +7,38 @@ import 'package:uuid/uuid.dart';
 import '../domain/imported_route.dart';
 import 'motorcycle_discovery.dart';
 
+abstract final class DiscoverySuggestionAction {
+  static const add = 'add';
+  static const correct = 'correct';
+  static const close = 'close';
+  static const stillOpen = 'still_open';
+}
+
 class DiscoverySuggestionDraft {
   const DiscoverySuggestionDraft({
     required this.clientSubmissionId,
     required this.category,
-    required this.action,
+    this.action = DiscoverySuggestionAction.add,
     required this.name,
     required this.reason,
     required this.points,
     required this.createdAt,
-    this.targetFeatureId,
+    String? targetFeatureId,
+    String? targetId,
+    this.bikerTags = const [],
+    this.openingHours,
+    this.observation,
     this.evidenceUrl,
-  });
+  }) : targetFeatureId = targetId ?? targetFeatureId;
 
   final String clientSubmissionId;
-  final MotorcycleDiscoveryCategory category;
+  final DiscoveryCategory category;
   final String action;
   final String? targetFeatureId;
+  String? get targetId => targetFeatureId;
+  final List<String> bikerTags;
+  final String? openingHours;
+  final String? observation;
   final String name;
   final String reason;
   final String? evidenceUrl;
@@ -35,7 +50,12 @@ class DiscoverySuggestionDraft {
   Map<String, Object?> toJson() => {
     'clientSubmissionId': clientSubmissionId,
     'category': category.apiValue,
-    'action': action,
+    'action': action == 'stillOpen'
+        ? DiscoverySuggestionAction.stillOpen
+        : action,
+    if (bikerTags.isNotEmpty) 'biker_tags': bikerTags,
+    'opening_hours': ?openingHours,
+    'observation': ?observation,
     'targetFeatureId': targetFeatureId,
     'name': name,
     'reason': reason,
@@ -55,15 +75,13 @@ class DiscoverySuggestionDraft {
   };
 
   factory DiscoverySuggestionDraft.fromJson(Map<String, Object?> json) {
-    final category = MotorcycleDiscoveryCategory.values.where(
-      (item) => item.apiValue == json['category'],
-    );
+    final category = DiscoveryCategory.fromApiValue(json['category']);
     final geometry = json['geometry'];
     final coordinates = geometry is Map ? geometry['coordinates'] : null;
     final pointCoordinates = geometry is Map && geometry['type'] == 'Point'
         ? [coordinates]
         : coordinates;
-    if (category.isEmpty ||
+    if (category == null ||
         pointCoordinates is! List ||
         pointCoordinates.isEmpty ||
         pointCoordinates.length > 200) {
@@ -71,9 +89,16 @@ class DiscoverySuggestionDraft {
     }
     return DiscoverySuggestionDraft(
       clientSubmissionId: json['clientSubmissionId'] as String,
-      category: category.single,
-      action: json['action'] as String,
-      targetFeatureId: json['targetFeatureId'] as String?,
+      category: category,
+      action: json['action'] as String? ?? DiscoverySuggestionAction.add,
+      targetId:
+          (json['targetFeatureId'] ?? json['target_id'] ?? json['targetId'])
+              as String?,
+      bikerTags: List<String>.unmodifiable(
+        (json['biker_tags'] ?? json['bikerTags'] ?? const []) as List,
+      ),
+      openingHours: (json['opening_hours'] ?? json['openingHours']) as String?,
+      observation: json['observation'] as String?,
       name: json['name'] as String,
       reason: json['reason'] as String,
       evidenceUrl: json['evidenceUrl'] as String?,
@@ -99,55 +124,77 @@ class DiscoverySuggestionDraft {
 }
 
 class DiscoverySuggestionQueue {
-  DiscoverySuggestionQueue._(this._preferences, this._drafts);
+  DiscoverySuggestionQueue._(this._preferences);
 
   static const _key = 'ride-relay-discovery-suggestions-v1';
-  static const _maximumDrafts = 25;
+  static const maximumDrafts = 250;
   static const _uuid = Uuid();
 
   final SharedPreferences _preferences;
-  final List<DiscoverySuggestionDraft> _drafts;
+  final _drafts = <DiscoverySuggestionDraft>[];
+  final _rejected = <DiscoverySuggestionDraft, String>{};
+  final _unreadable = <Object?>[];
+  int get unreadableCount => _unreadable.length;
+  bool _sending = false;
 
+  /// Only pending items count towards the confirmation dialog.
   List<DiscoverySuggestionDraft> get drafts => List.unmodifiable(_drafts);
+  Map<DiscoverySuggestionDraft, String> get rejected =>
+      Map.unmodifiable(_rejected);
 
   static Future<DiscoverySuggestionQueue> openDefault() async {
     final preferences = await SharedPreferences.getInstance();
-    final drafts = <DiscoverySuggestionDraft>[];
-    try {
-      final raw = jsonDecode(preferences.getString(_key) ?? '[]');
-      if (raw is List) {
-        drafts.addAll(
-          raw
-              .whereType<Map>()
-              .map(
-                (item) => DiscoverySuggestionDraft.fromJson(
-                  Map<String, Object?>.from(item),
-                ),
-              )
-              .take(_maximumDrafts),
+    final queue = DiscoverySuggestionQueue._(preferences);
+    final raw = jsonDecode(preferences.getString(_key) ?? '[]');
+    if (raw is! List) throw const FormatException('Invalid discovery queue.');
+    for (final item in raw) {
+      try {
+        final draft = DiscoverySuggestionDraft.fromJson(
+          Map<String, Object?>.from(item as Map),
         );
+        if (item['status'] == 'rejected') {
+          queue._rejected[draft] =
+              item['rejectionReason'] as String? ?? 'Rejected by relay';
+        } else {
+          queue._drafts.add(draft);
+        }
+      } on FormatException {
+        // Retain unknown future formats without blocking other drafts.
+        queue._unreadable.add(item);
+      } on TypeError {
+        queue._unreadable.add(item);
       }
-    } on Object {
-      await preferences.remove(_key);
     }
-    return DiscoverySuggestionQueue._(preferences, drafts);
+    return queue;
   }
 
   Future<DiscoverySuggestionDraft> enqueue({
-    required MotorcycleDiscoveryCategory category,
-    required String action,
+    required DiscoveryCategory category,
+    String action = DiscoverySuggestionAction.add,
     required String name,
     required String reason,
     required GeoPoint point,
     List<GeoPoint>? geometryPoints,
     String? targetFeatureId,
+    String? targetId,
+    List<String> bikerTags = const [],
+    String? openingHours,
+    String? observation,
     String? evidenceUrl,
   }) async {
+    if (_drafts.length + _rejected.length >= maximumDrafts) {
+      throw StateError(
+        'Suggestion queue full. Send pending drafts or discard rejected drafts first.',
+      );
+    }
     final draft = DiscoverySuggestionDraft(
       clientSubmissionId: _uuid.v4(),
       category: category,
       action: action,
-      targetFeatureId: targetFeatureId,
+      targetId: targetId ?? targetFeatureId,
+      bikerTags: List.unmodifiable(bikerTags),
+      openingHours: openingHours,
+      observation: observation,
       name: _truncate(name, 120),
       reason: _truncate(reason, 500),
       evidenceUrl: (evidenceUrl?.trim().isEmpty ?? true)
@@ -161,8 +208,12 @@ class DiscoverySuggestionQueue {
       createdAt: DateTime.now().toUtc(),
     );
     _drafts.add(draft);
-    if (_drafts.length > _maximumDrafts) _drafts.removeAt(0);
-    await _save();
+    try {
+      await _save();
+    } catch (_) {
+      _drafts.remove(draft);
+      rethrow;
+    }
     return draft;
   }
 
@@ -170,25 +221,80 @@ class DiscoverySuggestionQueue {
     required http.Client client,
     required Uri apiOrigin,
   }) async {
+    if (_sending) throw StateError('Already sending suggestions.');
+    _sending = true;
     var sent = 0;
-    for (final draft in List<DiscoverySuggestionDraft>.from(_drafts)) {
-      final response = await client.post(
-        apiOrigin.resolve('/api/v1/discovery/suggestions'),
-        headers: const {'content-type': 'application/json'},
-        body: jsonEncode(draft.toJson()),
-      );
-      if (response.statusCode < 200 || response.statusCode >= 300) break;
-      _drafts.remove(draft);
-      sent += 1;
+    try {
+      for (final draft in List.of(_drafts)) {
+        final response = await client.post(
+          apiOrigin.resolve('/api/v1/discovery/suggestions'),
+          headers: const {'content-type': 'application/json'},
+          body: jsonEncode(draft.toJson()),
+        );
+        final code = response.statusCode;
+        final accepted = code >= 200 && code < 300;
+        final permanent =
+            code >= 400 && code < 500 && !const {408, 425, 429}.contains(code);
+        if (!accepted && !permanent) break;
+        _drafts.remove(draft);
+        if (permanent) _rejected[draft] = _rejectionReason(response);
+        try {
+          // Commit each receipt before attempting another network request.
+          await _save();
+        } catch (_) {
+          _rejected.remove(draft);
+          _drafts.insert(0, draft);
+          rethrow;
+        }
+        if (accepted) sent++;
+      }
+      return sent;
+    } finally {
+      _sending = false;
     }
-    await _save();
-    return sent;
   }
 
-  Future<void> _save() => _preferences.setString(
-    _key,
-    jsonEncode(_drafts.map((draft) => draft.toJson()).toList()),
-  );
+  Future<void> discardRejected(DiscoverySuggestionDraft draft) async {
+    final reason = _rejected.remove(draft);
+    if (reason == null) return;
+    try {
+      await _save();
+    } catch (_) {
+      _rejected[draft] = reason;
+      rethrow;
+    }
+  }
+
+  static String _rejectionReason(http.Response response) {
+    final status = 'HTTP ${response.statusCode}';
+    try {
+      final body = jsonDecode(response.body);
+      final reason = body is Map ? body['error'] ?? body['detail'] : null;
+      if (reason is String && reason.trim().isNotEmpty) {
+        return '$status: ${_truncate(reason, 200)}';
+      }
+    } on FormatException {
+      // Some proxies return HTML. Never store the entire response.
+    }
+    return status;
+  }
+
+  Future<void> _save() async {
+    final saved = await _preferences.setString(
+      _key,
+      jsonEncode([
+        ..._unreadable,
+        for (final draft in _drafts) draft.toJson(),
+        for (final entry in _rejected.entries)
+          {
+            ...entry.key.toJson(),
+            'status': 'rejected',
+            'rejectionReason': entry.value,
+          },
+      ]),
+    );
+    if (!saved) throw StateError('Unable to save offline suggestions.');
+  }
 
   static String _truncate(String value, int maximumLength) {
     final trimmed = value.trim();
@@ -209,11 +315,31 @@ class DiscoverySuggestionQueue {
 class DiscoverySuggestionConfiguration {
   const DiscoverySuggestionConfiguration(this.apiOrigin);
 
-  factory DiscoverySuggestionConfiguration.fromEnvironment() {
-    const value = String.fromEnvironment('RIDE_RELAY_DISCOVERY_API_URL');
-    return DiscoverySuggestionConfiguration(
-      value.trim().isEmpty ? null : Uri.parse(value),
-    );
+  factory DiscoverySuggestionConfiguration.fromEnvironment() =>
+      DiscoverySuggestionConfiguration.fromUrls(
+        discoveryUrl: const String.fromEnvironment(
+          'RIDE_RELAY_DISCOVERY_API_URL',
+        ),
+        relayUrl: const String.fromEnvironment('RIDE_RELAY_API_BASE_URL'),
+      );
+
+  factory DiscoverySuggestionConfiguration.fromUrls({
+    String discoveryUrl = '',
+    String relayUrl = '',
+  }) {
+    final value = discoveryUrl.trim().isEmpty
+        ? relayUrl.trim()
+        : discoveryUrl.trim();
+    final uri = Uri.tryParse(value);
+    if (uri == null ||
+        !{'http', 'https'}.contains(uri.scheme) ||
+        uri.host.isEmpty ||
+        uri.userInfo.isNotEmpty ||
+        uri.hasQuery ||
+        uri.hasFragment) {
+      return const DiscoverySuggestionConfiguration(null);
+    }
+    return DiscoverySuggestionConfiguration(uri);
   }
 
   final Uri? apiOrigin;

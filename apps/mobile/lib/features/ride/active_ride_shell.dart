@@ -630,7 +630,10 @@ class _RideActionsPanel extends StatelessWidget {
     required this.coordinationMode,
     required this.rideName,
     required this.onRenameRide,
+    this.isSimulation = false,
   });
+
+  final bool isSimulation;
 
   /// The ride's name on this phone, or null when it is known by its code.
   final String? rideName;
@@ -890,10 +893,16 @@ class _RideActionsPanel extends StatelessWidget {
             key: const Key('ride-actions-leave-or-end'),
             leading: const Icon(Icons.logout),
             title: Text(
-              coordinationMode.isGroup ? 'Leave or end ride' : 'End ride',
+              isSimulation
+                  ? 'Leave simulation'
+                  : coordinationMode.isGroup
+                  ? 'Leave or end ride'
+                  : 'End ride',
             ),
             subtitle: Text(
-              coordinationMode.isGroup
+              isSimulation
+                  ? leaveSimulationConsequence
+                  : coordinationMode.isGroup
                   ? 'Leaders can end it for everyone; other riders leave alone'
                   : 'Ends your ride and stops recording',
             ),
@@ -905,6 +914,15 @@ class _RideActionsPanel extends StatelessWidget {
   }
 }
 
+/// The slim bar above the map before a ride starts.
+///
+/// The map is what a gathering group looks at, so this takes no more than about
+/// a seventh of the screen: the ride code, how many are here, the route, and
+/// **Start ride**. Names are in the roster and the start confirmation says when
+/// sharing begins, so neither is repeated here.
+///
+/// A demo has no code to read out, nobody to wait for and a route that was
+/// chosen for it, so there it is **Start ride** alone (#933).
 class _PreStartRidePanel extends StatelessWidget {
   const _PreStartRidePanel({
     required this.rideCode,
@@ -916,7 +934,7 @@ class _PreStartRidePanel extends StatelessWidget {
     required this.onStartRide,
     required this.onChooseRoute,
     this.onJoinGroup,
-    this.compact = false,
+    this.isSimulation = false,
   });
 
   final String rideCode;
@@ -928,190 +946,177 @@ class _PreStartRidePanel extends StatelessWidget {
   final VoidCallback onStartRide;
   final VoidCallback onChooseRoute;
   final VoidCallback? onJoinGroup;
-
-  /// One slim strip carrying only **Start ride** (#933).
-  ///
-  /// For a Ride Lab demo, which has no code to read out, no roster to wait on
-  /// and a route that was chosen for it. The full panel there took about a third
-  /// of a portrait phone and half of a landscape one before the map began. A
-  /// real ride never sets this: its code, route and roster are what a leader
-  /// checks before setting off, so they stay as they were.
-  final bool compact;
+  final bool isSimulation;
 
   @override
-  Widget build(BuildContext context) =>
-      compact ? _buildCompact() : _buildFull();
+  Widget build(BuildContext context) {
+    final landscape =
+        MediaQuery.orientationOf(context) == Orientation.landscape;
+    // A landscape phone is under 400 pt tall, where a taller button alone would
+    // take a sixth of the map.
+    final buttonHeight = landscape ? 48.0 : 56.0;
+    final start = FilledButton.icon(
+      key: const Key('start-ride-button'),
+      style: FilledButton.styleFrom(
+        minimumSize: Size(0, buttonHeight),
+        padding: const EdgeInsets.symmetric(horizontal: 16),
+      ),
+      onPressed: busy ? null : onStartRide,
+      icon: const Icon(Icons.play_arrow),
+      label: const Text('Start ride'),
+    );
+    return Material(
+      key: const Key('pre-start-compact-bar'),
+      color: const Color(0xFF17212B),
+      child: SafeArea(
+        bottom: false,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+          child: isSimulation
+              ? Center(
+                  heightFactor: 1,
+                  // Full width on a phone held upright; on a wide landscape
+                  // strip a button that long is a target nobody needs.
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 420),
+                    child: SizedBox(width: double.infinity, child: start),
+                  ),
+                )
+              : _buildRide(start, landscape, buttonHeight),
+        ),
+      ),
+    );
+  }
 
-  Widget _buildCompact() => Material(
-    key: const Key('pre-start-compact-bar'),
-    color: const Color(0xFF17212B),
-    child: SafeArea(
-      bottom: false,
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-        child: Center(
-          // Full width on a phone held upright; on a wide landscape strip a
-          // button that long is a target nobody needs.
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 420),
-            child: SizedBox(
-              width: double.infinity,
-              child: FilledButton.icon(
-                key: const Key('start-ride-button'),
-                onPressed: busy ? null : onStartRide,
-                icon: const Icon(Icons.play_arrow),
-                label: const Text('Start ride'),
-              ),
+  Widget _buildRide(Widget start, bool landscape, double buttonHeight) {
+    final summary = _buildSummary(buttonHeight);
+    if (!isLeader) {
+      return Row(
+        children: [
+          Expanded(child: summary),
+          const SizedBox(width: 8),
+          const Text(
+            'LEADER STARTS',
+            style: TextStyle(
+              color: Color(0xFFFFC857),
+              fontWeight: FontWeight.w800,
+              fontSize: 11,
             ),
           ),
-        ),
-      ),
-    ),
-  );
+        ],
+      );
+    }
+    if (coordinationMode.isGroup || onJoinGroup == null) {
+      return Row(
+        children: [
+          Expanded(child: summary),
+          const SizedBox(width: 8),
+          start,
+        ],
+      );
+    }
+    final join = OutlinedButton.icon(
+      key: const Key('join-group-before-start-button'),
+      style: OutlinedButton.styleFrom(minimumSize: Size(0, buttonHeight)),
+      onPressed: busy ? null : onJoinGroup,
+      icon: const Icon(Icons.group_add_outlined),
+      label: const Text('Join group'),
+    );
+    // Two buttons and a route do not fit across a phone held upright.
+    return landscape
+        ? Row(
+            children: [
+              Expanded(child: summary),
+              const SizedBox(width: 8),
+              join,
+              const SizedBox(width: 8),
+              start,
+            ],
+          )
+        : Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              summary,
+              Row(
+                children: [
+                  Expanded(child: join),
+                  const SizedBox(width: 8),
+                  Expanded(child: start),
+                ],
+              ),
+            ],
+          );
+  }
 
-  Widget _buildFull() => Material(
-    color: const Color(0xFF17212B),
-    child: SafeArea(
-      bottom: false,
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(16, 10, 16, 12),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Row(
-              children: [
-                Icon(
-                  coordinationMode == RideCoordinationMode.solo
-                      ? Icons.person_outline
-                      : Icons.groups_outlined,
-                  color: const Color(0xFFFFC857),
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        coordinationMode == RideCoordinationMode.solo
-                            ? 'Ready for solo ride'
-                            : 'Waiting to start',
-                        style: TextStyle(fontWeight: FontWeight.w800),
-                      ),
-                      Text(
-                        coordinationMode == RideCoordinationMode.solo
-                            ? 'Tracking begins when you start'
-                            : 'Ride $rideCode · Current positions only until the leader starts',
-                        style: const TextStyle(
-                          color: Color(0xFFA9B4C2),
-                          fontSize: 12,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                if (!isLeader)
-                  const Text(
-                    'LEADER STARTS',
-                    style: TextStyle(
-                      color: Color(0xFFFFC857),
-                      fontWeight: FontWeight.w800,
-                      fontSize: 11,
-                    ),
-                  ),
-              ],
-            ),
-            if (isLeader) ...[
-              const SizedBox(height: 10),
-              Row(
-                children: [
-                  if (coordinationMode == RideCoordinationMode.solo &&
-                      onJoinGroup != null) ...[
-                    Expanded(
-                      child: OutlinedButton.icon(
-                        key: const Key('join-group-before-start-button'),
-                        onPressed: busy ? null : onJoinGroup,
-                        icon: const Icon(Icons.group_add_outlined),
-                        label: const Text('Join group'),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                  ],
-                  Expanded(
-                    child: FilledButton.icon(
-                      key: const Key('start-ride-button'),
-                      onPressed: busy ? null : onStartRide,
-                      icon: const Icon(Icons.play_arrow),
-                      label: const Text('Start ride'),
-                    ),
-                  ),
-                ],
+  /// Who and where. For the leader the whole block opens the route, so the
+  /// target is the bar's height rather than one line of small text.
+  Widget _buildSummary(double minHeight) {
+    final route = routeName;
+    final content = ConstrainedBox(
+      constraints: BoxConstraints(minHeight: minHeight),
+      child: Column(
+        mainAxisAlignment: MainAxisAlignment.center,
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            coordinationMode.isGroup
+                ? '$rideCode · ${participants.length} here'
+                : 'Solo ride',
+            key: const Key('pre-start-roster'),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15),
+          ),
+          const SizedBox(height: 2),
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(
+                route == null
+                    ? Icons.route_outlined
+                    : Icons.check_circle_outline,
+                size: 16,
+                color: route == null
+                    ? const Color(0xFFFFC857)
+                    : const Color(0xFF6ED89A),
               ),
-            ],
-            const SizedBox(height: 9),
-            Row(
-              children: [
-                Icon(
-                  routeName == null
-                      ? Icons.route_outlined
-                      : Icons.check_circle_outline,
+              const SizedBox(width: 5),
+              Flexible(
+                child: Text(
+                  route ?? (isLeader ? 'Choose route' : 'No route yet'),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    color: Color(0xFFD4DCE6),
+                    fontWeight: FontWeight.w700,
+                    fontSize: 13,
+                  ),
+                ),
+              ),
+              if (isLeader)
+                const Icon(
+                  Icons.chevron_right,
                   size: 18,
-                  color: routeName == null
-                      ? const Color(0xFFFFC857)
-                      : const Color(0xFF6ED89A),
+                  color: Color(0xFFA9B4C2),
                 ),
-                const SizedBox(width: 7),
-                Expanded(
-                  child: Text(
-                    routeName == null
-                        ? 'No route selected'
-                        : 'Route: $routeName',
-                    maxLines: 2,
-                    style: const TextStyle(
-                      color: Color(0xFFD4DCE6),
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-                ),
-                if (isLeader)
-                  TextButton(
-                    key: const Key('pre-start-choose-route'),
-                    onPressed: busy ? null : onChooseRoute,
-                    child: Text(routeName == null ? 'Choose route' : 'Change'),
-                  ),
-              ],
-            ),
-            if (coordinationMode.isGroup) ...[
-              const SizedBox(height: 4),
-              Row(
-                key: const Key('pre-start-roster'),
-                children: [
-                  const Icon(
-                    Icons.people_outline,
-                    size: 17,
-                    color: Color(0xFFA9B4C2),
-                  ),
-                  const SizedBox(width: 7),
-                  Expanded(
-                    child: Text(
-                      '${participants.length} ready'
-                      '${participants.isEmpty ? '' : ' · ${participants.map((participant) => '${participant.displayName}${participant.isLocal ? ' (you)' : ''}').join(', ')}'}',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        color: Color(0xFFA9B4C2),
-                        fontSize: 12,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
             ],
-          ],
-        ),
+          ),
+        ],
       ),
-    ),
-  );
+    );
+    if (!isLeader) return content;
+    return Semantics(
+      button: true,
+      child: InkWell(
+        key: const Key('pre-start-choose-route'),
+        borderRadius: BorderRadius.circular(10),
+        onTap: busy ? null : onChooseRoute,
+        child: content,
+      ),
+    );
+  }
 }
 
 /// One destination of the active ride, named once.
@@ -1160,21 +1165,22 @@ List<RideDestination> rideDestinations({required bool simulation}) {
 
 /// The destination a tapped push opens, as an index into [rideDestinations].
 ///
-/// A leader's broadcast or a rider's alert opens the map, where it is shown
-/// (#881). Every other category keeps the destination it always had.
+/// A leader's broadcast, a rider's alert (#881) or a safety push (#920) opens
+/// the map, where it is shown. Safety used to open the index the old Safety tab
+/// had, which became Settings when that tab went. Everything else, including a
+/// category this build has never heard of, opens the Ride tab.
 @visibleForTesting
 int pushOpenDestinationIndex({
   required bool isSimulation,
   required PushOpenRequest request,
 }) {
-  if (request.isGroupInstruction) return 0;
-  final safetyAlert = request.category == PushCategory.safety;
-  return switch ((isSimulation, safetyAlert)) {
-    (true, true) => 3,
-    (true, false) => 2,
-    (false, true) => 2,
-    (false, false) => 1,
-  };
+  final opensMap =
+      request.isGroupInstruction || request.category == PushCategory.safety;
+  final label = opensMap ? 'Map' : 'Ride';
+  // Looked up by name: a hard-coded index is what outlived the Safety tab.
+  return rideDestinations(
+    simulation: isSimulation,
+  ).firstWhere((destination) => destination.label == label).index;
 }
 
 enum _StartRideDecision { cancel, chooseRoute, start }
@@ -1196,22 +1202,30 @@ enum RideCompletionDecision { continueRide, endForEveryone }
 /// "end for everyone" are the same act, and offering both asked them to choose
 /// between two descriptions of it while telling them they were about to affect
 /// people who were not there (#362).
+///
+/// [isSimulation] collapses it further. A simulated group is nobody at all, so
+/// there is one action, and nothing to say about other phones or location.
 Future<RideExitDecision?> showRideExitDialog(
   BuildContext context, {
   required bool isLeader,
   bool isSolo = false,
+  bool isSimulation = false,
 }) => showDialog<RideExitDecision>(
   context: context,
   builder: (dialogContext) => AlertDialog(
     title: Text(
-      isSolo
+      isSimulation
+          ? 'Leave this simulation?'
+          : isSolo
           ? 'End this ride?'
           : isLeader
           ? 'Leave or end this ride?'
           : 'Leave this ride?',
     ),
     content: Text(
-      isSolo
+      isSimulation
+          ? leaveSimulationConsequence
+          : isSolo
           ? 'Your ride ends and location sharing stops on this phone.'
           : isLeader
           ? 'Leave only this phone, or end the group ride for everyone.'
@@ -1223,13 +1237,19 @@ Future<RideExitDecision?> showRideExitDialog(
         onPressed: () => Navigator.pop(dialogContext, RideExitDecision.cancel),
         child: const Text('Cancel'),
       ),
-      if (!isSolo)
+      if (isSimulation)
+        FilledButton(
+          key: const Key('leave-simulation'),
+          onPressed: () => Navigator.pop(dialogContext, RideExitDecision.leave),
+          child: const Text('Leave simulation'),
+        )
+      else if (!isSolo)
         TextButton(
           key: const Key('leave-only-this-phone'),
           onPressed: () => Navigator.pop(dialogContext, RideExitDecision.leave),
           child: Text(isLeader ? 'Leave only' : 'Leave ride'),
         ),
-      if (isLeader)
+      if (isLeader && !isSimulation)
         FilledButton(
           key: const Key('end-ride-for-everyone'),
           onPressed: () =>
@@ -3532,6 +3552,11 @@ class _ActiveRideShellState extends State<ActiveRideShell>
     _autoEndingRide = true;
     try {
       if (!mounted) return;
+      // Nobody else is in a simulation to end it for.
+      if (_isSimulation) {
+        await _confirmLeaveRideFromMap();
+        return;
+      }
       final decision = await showRideCompletionDialog(
         context,
         assessment: _rideCompletionSuggestion.value ?? _emptyAssessment,
@@ -4575,8 +4600,7 @@ class _ActiveRideShellState extends State<ActiveRideShell>
                 onJoinGroup: widget.onJoinGroupRequested == null
                     ? null
                     : _joinGroupBeforeStart,
-                // A demo needs one button and the map, not a lobby (#933).
-                compact: _isSimulation,
+                isSimulation: _isSimulation,
               ),
               Expanded(
                 child: MediaQuery.removePadding(
@@ -4596,10 +4620,11 @@ class _ActiveRideShellState extends State<ActiveRideShell>
         // The native map flashes when a bottom bar is repeatedly inserted as
         // GPS speed dips at lights. Once there is a navigation fix, preserve
         // the map viewport until the rider deliberately leaves the map tab.
+        // Not route-gated, like the map's own chrome (#124): a group riding
+        // with no route needs the space just as much.
         final hideWhileMoving =
             widget.rideController.rideStarted &&
             _selectedIndex == 0 &&
-            _activeRoute != null &&
             (navigationPosition != null ||
                 _junctionMarkerOverlay.value != null ||
                 _holdingNavigationChromeForMarkerExit);
@@ -4827,6 +4852,7 @@ class _ActiveRideShellState extends State<ActiveRideShell>
       ridePaused: widget.rideController.ridePaused,
       rideHasNoLeader: widget.rideController.rideHasNoLeader,
       rideStarted: widget.rideController.rideStarted,
+      suppressEmptyRoutePrompt: true,
       markerFeaturesEnabled:
           widget.rideController.coordinationMode.usesSecondBikeDropOff,
       onLeaveRide: _confirmLeaveRideFromMap,
@@ -5792,6 +5818,7 @@ class _ActiveRideShellState extends State<ActiveRideShell>
       context,
       isLeader: isLeader,
       isSolo: !widget.rideController.coordinationMode.isGroup,
+      isSimulation: _isSimulation,
     );
     switch (decision) {
       case RideExitDecision.leave:
@@ -5818,6 +5845,7 @@ class _ActiveRideShellState extends State<ActiveRideShell>
   }
 
   Widget _buildRideActions() => _RideActionsPanel(
+    isSimulation: _isSimulation,
     coordinationMode: widget.rideController.coordinationMode,
     rideName: widget.rideController.session?.rideName,
     onRenameRide: () => unawaited(_renameRide()),
@@ -6091,8 +6119,8 @@ class _ActiveRideShellState extends State<ActiveRideShell>
 
   /// The way off the map while the navigation bar is hidden.
   ///
-  /// #404: once a ride is under way on the map tab, with a route and a
-  /// navigation fix, `hideWhileMoving` removes the whole bar — and the
+  /// #404: once a ride is under way on the map tab, with a navigation fix,
+  /// `hideWhileMoving` removes the whole bar — and the
   /// condition includes `_selectedIndex == 0`, so hiding the only control that
   /// can change the index kept it hidden for the rest of the ride. Ride and
   /// Settings became unreachable, and the map's own corner menu could not

@@ -93,4 +93,40 @@ void main() {
 
     expect(decision, RideExitDecision.endForEveryone);
   });
+
+  testWidgets('a simulation is left in one step, with no group or library', (
+    tester,
+  ) async {
+    RideExitDecision? decision;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Builder(
+          builder: (context) => FilledButton(
+            onPressed: () async {
+              decision = await showRideExitDialog(
+                context,
+                isLeader: true,
+                isSimulation: true,
+              );
+            },
+            child: const Text('Open'),
+          ),
+        ),
+      ),
+    );
+
+    await tester.tap(find.text('Open'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Leave this simulation?'), findsOneWidget);
+    for (final wrong in ['everyone', 'group', 'this phone', 'Library']) {
+      expect(find.textContaining(wrong), findsNothing, reason: wrong);
+    }
+    expect(find.byKey(const Key('leave-only-this-phone')), findsNothing);
+    expect(find.byKey(const Key('end-ride-for-everyone')), findsNothing);
+
+    await tester.tap(find.byKey(const Key('leave-simulation')));
+    await tester.pumpAndSettle();
+    expect(decision, RideExitDecision.leave);
+  });
 }
