@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../app/tec_theme.dart';
 import '../../controllers/global_ride_heatmap_controller.dart';
 import '../../controllers/rider_profile_controller.dart';
 import '../../domain/rider_color.dart';
@@ -73,7 +74,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
               label: 'Onboarding step ${_step + 1} of $_stepCount',
               child: Text(
                 '${_step + 1}/$_stepCount',
-                style: const TextStyle(color: Color(0xFFABB5C1)),
+                style: const TextStyle(color: TecColors.textMuted),
               ),
             ),
           ),
@@ -168,7 +169,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
       const SizedBox(height: 10),
       const Text(
         'Your saved name, symbol and colour are prefilled whenever you create or join a ride. Leave the name blank to ride as Rider.',
-        style: TextStyle(color: Color(0xFFABB5C1), height: 1.4),
+        style: TextStyle(color: TecColors.textMuted, height: 1.4),
       ),
       const SizedBox(height: 24),
       TextField(
@@ -198,7 +199,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
             setState(() => _motorcycleStyle = style),
       ),
       const SizedBox(height: 20),
-      const Text('Your colour', style: TextStyle(color: Color(0xFFABB5C1))),
+      const Text('Your colour', style: TextStyle(color: TecColors.textMuted)),
       const SizedBox(height: 10),
       Wrap(
         spacing: 12,
@@ -235,7 +236,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
       const Text(
         'Lead and Tail End Charlie are marked with a star on the map. '
         'Everyone keeps their own colour.',
-        style: TextStyle(color: Color(0xFF7F8A98), fontSize: 12),
+        style: TextStyle(color: TecColors.textMuted, fontSize: 12),
       ),
     ],
   );
@@ -263,7 +264,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                 ),
                 Text(
                   '${_riderSymbol.label(_resolvedDisplayName, _motorcycleStyle)} · ${_riderColor.label}',
-                  style: const TextStyle(color: Color(0xFFABB5C1)),
+                  style: const TextStyle(color: TecColors.textMuted),
                 ),
               ],
             ),
@@ -317,7 +318,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
         'Settings also lets you change the hidden distance, share existing '
         'saved rides in bulk, or stop contributing and remove data linked to '
         'this phone’s heatmap credential.',
-        style: TextStyle(color: Color(0xFF98A3B1), height: 1.4),
+        style: TextStyle(color: TecColors.textMuted, height: 1.4),
       ),
     ],
   );
@@ -376,9 +377,10 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
   );
 
   Widget _navigationBar(BuildContext context) => Padding(
-    padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
+    // The same margin as the page above it.
+    padding: const EdgeInsets.fromLTRB(24, 8, 24, 16),
     child: Column(
-      crossAxisAlignment: CrossAxisAlignment.end,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         if (_step == 1)
           TextButton(
@@ -394,17 +396,23 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
           ),
         Row(
           children: [
-            if (_step > 0)
-              TextButton.icon(
-                onPressed: () => setState(() => _step -= 1),
-                icon: const Icon(Icons.arrow_back),
-                label: const Text('Back'),
+            if (_step > 0) ...[
+              Expanded(
+                flex: 2,
+                child: OutlinedButton(
+                  onPressed: () => setState(() => _step -= 1),
+                  child: const Text('Back'),
+                ),
               ),
-            const Spacer(),
-            FilledButton(
-              key: const Key('onboarding-continue'),
-              onPressed: _continue,
-              child: const Text('Continue'),
+              const SizedBox(width: TecSize.gap),
+            ],
+            Expanded(
+              flex: 3,
+              child: FilledButton(
+                key: const Key('onboarding-continue'),
+                onPressed: _continue,
+                child: const Text('Continue'),
+              ),
             ),
           ],
         ),
@@ -488,7 +496,10 @@ class _InfoCard extends StatelessWidget {
                 const SizedBox(height: 4),
                 Text(
                   body,
-                  style: const TextStyle(color: Color(0xFFABB5C1), height: 1.4),
+                  style: const TextStyle(
+                    color: TecColors.textMuted,
+                    height: 1.4,
+                  ),
                 ),
               ],
             ),

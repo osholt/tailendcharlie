@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:uuid/uuid.dart';
 
+import '../../app/tec_theme.dart';
 import '../../controllers/route_recorder_controller.dart';
 import '../../domain/imported_route.dart' show GeoPoint;
 import '../../domain/recorded_route_store.dart';
@@ -9,7 +10,7 @@ import '../map/resolved_route_map_preview.dart';
 import 'route_sketch.dart';
 
 const _surface = Color(0xFF171D25);
-const _muted = Color(0xFF8D98A7);
+const _muted = TecColors.textMuted;
 
 enum _Phase { recording, review }
 

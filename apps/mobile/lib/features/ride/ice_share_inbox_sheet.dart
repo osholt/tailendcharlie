@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../../app/tec_theme.dart';
 import '../../controllers/ride_controller.dart';
 import '../../domain/ice_share.dart';
 
@@ -65,13 +66,13 @@ class _IceShareInboxSheetState extends State<IceShareInboxSheet> {
             const Text(
               'Only for this ride - a leader-received contact clears itself '
               'once the ride ends, unless you called or texted it.',
-              style: TextStyle(color: Color(0xFF98A3B1)),
+              style: TextStyle(color: TecColors.textMuted),
             ),
             const SizedBox(height: 20),
             if (received.isEmpty)
               const Text(
                 'Nothing has been shared with you yet.',
-                style: TextStyle(color: Color(0xFF98A3B1)),
+                style: TextStyle(color: TecColors.textMuted),
               )
             else
               for (final share in received) ...[
@@ -85,11 +86,8 @@ class _IceShareInboxSheetState extends State<IceShareInboxSheet> {
             if (sent.isNotEmpty) ...[
               const SizedBox(height: 12),
               Text(
-                'YOUR SHARES',
-                style: Theme.of(context).textTheme.labelLarge?.copyWith(
-                  color: const Color(0xFF8D98A7),
-                  letterSpacing: 1.1,
-                ),
+                'Your shares',
+                style: Theme.of(context).textTheme.titleMedium,
               ),
               const SizedBox(height: 10),
               for (final share in sent) ...[
@@ -114,8 +112,8 @@ class _ReceivedIceShareCard extends StatelessWidget {
   Widget build(BuildContext context) => Container(
     padding: const EdgeInsets.all(14),
     decoration: BoxDecoration(
-      border: Border.all(color: const Color(0xFF2A2E38)),
-      borderRadius: BorderRadius.circular(14),
+      color: TecColors.surface2,
+      borderRadius: BorderRadius.circular(TecRadius.card),
     ),
     child: Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -132,7 +130,7 @@ class _ReceivedIceShareCard extends StatelessWidget {
           const SizedBox(height: 4),
           Text(
             share.medicalNotes,
-            style: const TextStyle(color: Color(0xFF98A3B1)),
+            style: const TextStyle(color: TecColors.textMuted),
           ),
         ],
         const SizedBox(height: 10),
@@ -191,7 +189,7 @@ class _SentIceShareTile extends StatelessWidget {
           size: 18,
           color: share.viewedAt != null
               ? const Color(0xFF54E1C4)
-              : const Color(0xFF8D98A7),
+              : TecColors.textMuted,
         ),
         const SizedBox(width: 8),
         Expanded(
@@ -201,7 +199,7 @@ class _SentIceShareTile extends StatelessWidget {
                       '${share.viewedAt != null ? 'seen' : 'not yet seen'}'
                 : 'Shared with the leader - '
                       '${share.viewedAt != null ? 'seen' : 'not yet seen'}',
-            style: const TextStyle(color: Color(0xFF98A3B1)),
+            style: const TextStyle(color: TecColors.textMuted),
           ),
         ),
       ],

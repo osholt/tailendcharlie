@@ -488,7 +488,7 @@ class _FuelStopButtonState extends State<FuelStopButton> {
   @override
   Widget build(BuildContext context) {
     final preference = _preference;
-    Widget button(FuelPreference value) => TextButton.icon(
+    Widget button(FuelPreference value) => OutlinedButton.icon(
       key: const Key('fuel-stop-button'),
       onPressed: widget.onPressed,
       icon: Icon(

@@ -20,16 +20,19 @@ import 'package:ride_relay/services/offline_tile_cache.dart';
 import 'package:ride_relay/services/route_importer.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-/// #848: in portrait every navigational surface is part of the bottom band, so
-/// nothing a rider reads or presses sits over the road ahead, and the camera
-/// puts the rider's marker above the band at every guidance size, every text
-/// scale and on a small phone as well as a large one.
+/// Portrait has two surfaces: the next turn with the speed beside it across the
+/// top, and one dock across the bottom. Between them is map, and the camera puts
+/// the rider's marker in it, at every guidance size, every text scale and on a
+/// small phone as well as a large one.
 ///
-/// The ETA and the group overview used to float 154 pixels below the top of the
-/// screen - the middle of the forward view on a mounted phone - and the marker
-/// was sometimes drawn under one of them. These tests measure the laid-out
-/// rectangles rather than summing assumed heights, because the failure was a
-/// rectangle of the screen being occupied twice.
+/// #848 had put the turn in the bottom band with everything else, because the ETA
+/// and the group overview used to float in the middle of the forward view. That
+/// kept the road clear and made the band a third of the screen; the turn card is
+/// now above the road instead of below it, and nothing is over it.
+///
+/// These tests measure the laid-out rectangles rather than summing assumed
+/// heights, because the failure was a rectangle of the screen being occupied
+/// twice.
 
 /// A phone, with the safe areas it actually has: the home indicator and the
 /// Dynamic Island on an iPhone take 34 and 59 points that a bare test viewport
@@ -60,8 +63,9 @@ const _textScales = [1.0, 1.3, 2.0];
 
 /// Everything a rider reads or presses on the ride map apart from the top row.
 const _navigationalKeys = [
+  'ride-dock',
   'route-progress-panel',
-  'navigation-guidance-banner',
+  'ride-menu-button',
   'group-mini-map',
   'leader-tec-gap',
   'emergency-alert-button',
@@ -70,21 +74,14 @@ const _navigationalKeys = [
   'leader-broadcast-button',
 ];
 
-/// The three corner glances #125 and #133 allowed above the road: the ride
-/// menu, the clock and the speed sign with its compass.
-const _topRowKeys = ['ride-menu-button', 'ride-clock', 'speed-compass-cluster'];
+/// The top row: the next turn, and the speed sign with its compass.
+const _topRowKeys = ['navigation-guidance-banner', 'speed-compass-cluster'];
 
-/// The narrowest the group overview may be drawn in the matrix: 120 of its own
-/// 150 points, a scale of 0.8.
-///
-/// Below that the smallest text in it - the 10 point rider count - is under 8
-/// points on screen, which is the least a phone can show legibly, and it is no
-/// longer the map of the whole group that #850 turns on for the leader. It is also
-/// exactly what a 360 point phone has left once the two columns of targets (110 and
-/// 96 wide with a 10 point gap) have taken their 216 of a 336 point row, so it is
-/// the floor the layout can reach without shrinking a glove-sized target. A 320
-/// point phone, outside the matrix, has 80 and is scaled further.
-const _minimumOverviewWidth = 120.0;
+/// The least of the screen that is open map, between the turn card and the dock,
+/// at the default sizes. Measured moving, with the tallest turn card there is: a
+/// roundabout with lanes and a "then" row. The iPhone SE has 185 fewer points to
+/// share between the same surfaces, so it keeps less.
+double _minimumOpenShare(_Phone phone) => phone.size.height < 700 ? 0.44 : 0.5;
 
 /// How far either side of straight ahead the forward cone opens. The road a
 /// rider reads runs up the middle of the frame and bends within this of it.
@@ -111,7 +108,7 @@ void main() {
               );
               byScale[scale] = layout;
               _expectMarkerAndConeClear(layout, reason: layout.reason);
-              _expectLeaderTargets(layout);
+              _expectTargets(layout);
               expect(
                 tester.takeException(),
                 isNull,
@@ -146,99 +143,95 @@ void main() {
     );
   }
 
-  testWidgets('the ETA and the group overview are in the band, not over it', (
+  testWidgets('the turn is at the top, the dock at the bottom, map between', (
     tester,
   ) async {
-    final layout = await _pump(
-      tester,
-      phone: _phones.first,
-      display: RidingDisplaySize.small,
-      textScale: 1,
-      leader: true,
-    );
-    final eta = layout.rects['route-progress-panel']!;
-    final overview = layout.rects['group-mini-map']!;
-    final banner = layout.rects['navigation-guidance-banner']!;
-    final sos = layout.rects['emergency-alert-button']!;
-    final report = layout.rects['report-sighting-button']!;
-    final band = layout.band;
+    for (final phone in _phones) {
+      for (final leader in const [false, true]) {
+        final layout = await _pump(
+          tester,
+          phone: phone,
+          display: RidingDisplaySize.small,
+          textScale: 1,
+          leader: leader,
+          settledSpeed: 13,
+        );
+        final turn = layout.rects['navigation-guidance-banner']!;
+        final speed = layout.rects['speed-compass-cluster']!;
+        final dock = layout.rects['ride-dock']!;
+        final eta = layout.rects['route-progress-panel']!;
+        final report = layout.rects['report-sighting-button']!;
 
-    // The ETA is the top strip of the band, across the whole of it - one row of
-    // figures, not the card landscape uses, which repeats the destination as a
-    // next stop and stands taller than a glove-sized target.
-    expect(
-      find.text('Destination'),
-      findsNothing,
-      reason: 'a strip does not repeat the end of the route as a next stop',
-    );
-    expect(eta.height, lessThan(sos.height));
-    expect(eta.top, greaterThanOrEqualTo(band.top));
-    expect(eta.bottom, lessThanOrEqualTo(banner.top));
-    expect(eta.left, closeTo(band.left, 1));
-    expect(eta.right, closeTo(band.right, 1));
-    // The overview shares the row of targets, hard against the trailing edge,
-    // beside them and never over them.
-    expect(overview.top, greaterThanOrEqualTo(banner.bottom));
-    expect(overview.bottom, lessThanOrEqualTo(band.bottom + 0.5));
-    expect(overview.right, closeTo(band.right, 1));
-    expect(overview.left, greaterThanOrEqualTo(report.right));
-    expect(overview.left, greaterThanOrEqualTo(sos.right));
-    // Everything navigational is below the rider's marker; only the three corner
-    // glances are above it.
-    for (final entry in layout.rects.entries) {
-      if (_topRowKeys.contains(entry.key)) continue;
-      expect(
-        entry.value.top,
-        greaterThanOrEqualTo(layout.rider.bottom),
-        reason: '${entry.key} is over the road ahead of the marker',
-      );
+        expect(turn.top, closeTo(phone.top + 8, 1), reason: layout.reason);
+        expect(speed.top, closeTo(turn.top, 1), reason: layout.reason);
+        expect(speed.left, greaterThan(turn.right), reason: layout.reason);
+        // One row: the card is never shorter than the speed beside it.
+        expect(turn.bottom, greaterThanOrEqualTo(speed.bottom - 0.5));
+        // One panel, edge to edge, with the trip line above the targets.
+        expect(dock.left, closeTo(12, 1));
+        expect(dock.right, closeTo(phone.size.width - 12, 1));
+        expect(eta.bottom, lessThanOrEqualTo(report.top));
+        expect(
+          find.text('Destination'),
+          findsNothing,
+          reason: 'the end of the route is not repeated as a next stop',
+        );
+
+        final open = dock.top - turn.bottom;
+        expect(
+          open / phone.size.height,
+          greaterThanOrEqualTo(_minimumOpenShare(phone)),
+          reason:
+              '${layout.reason}: only '
+              '${(100 * open / phone.size.height).round()}% is open map',
+        );
+      }
     }
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
-  testWidgets('a narrow phone scales the overview down beside the targets', (
+  testWidgets('stopping moves no target, and adds Leave above them', (
     tester,
   ) async {
-    // The targets take 216 of a row that is 336 on a 360 point phone and 296 on a
-    // 320 point one - REPORT is a 96 point square since #872 - which leaves less
-    // than the overview's own 150. It shrinks to fit rather than overflow the
-    // band or sit over REPORT.
-    for (final (phone, narrowest) in [
-      (_phones[2], 100.0),
-      (const _Phone('narrowest', Size(320, 568), top: 20, bottom: 0), 60.0),
-    ]) {
-      final layout = await _pump(
-        tester,
-        phone: phone,
-        display: RidingDisplaySize.small,
-        textScale: 1,
-        leader: false,
-      );
-      final overview = layout.rects['group-mini-map']!;
-      final report = layout.rects['report-sighting-button']!;
-      expect(tester.takeException(), isNull, reason: '$phone');
-      expect(overview.width, lessThan(150), reason: '$phone');
-      expect(overview.width, greaterThan(narrowest), reason: '$phone');
-      // Scaled as a whole - a 150 by 128 overview kept in proportion - not
-      // squeezed narrower with its height left alone, which would crop what it
-      // frames.
+    for (final leader in const [false, true]) {
+      Future<Map<String, Rect>> at(double speed) async {
+        final layout = await _pump(
+          tester,
+          phone: _phones.first,
+          display: RidingDisplaySize.small,
+          textScale: 1,
+          leader: leader,
+          settledSpeed: speed,
+        );
+        return layout.rects;
+      }
+
+      final moving = await at(13);
+      final stopped = await at(0);
+      expect(moving, isNot(contains('leave-ride-button')));
+      expect(stopped, contains('leave-ride-button'));
+      for (final key in [
+        'report-sighting-button',
+        if (leader) 'leader-broadcast-button',
+        'emergency-alert-button',
+        'route-progress-panel',
+        'ride-menu-button',
+      ]) {
+        expect(stopped[key], moving[key], reason: '$key moved');
+      }
+      // On the move there is one row less of dock and no overview the rider did
+      // not ask for.
+      expect(moving, isNot(contains('group-mini-map')));
       expect(
-        overview.height / overview.width,
-        closeTo(128 / 150, 0.03),
-        reason: '$phone',
+        moving['ride-dock']!.height,
+        lessThan(stopped['ride-dock']!.height),
       );
-      expect(
-        overview.left,
-        greaterThanOrEqualTo(report.right),
-        reason: '$phone',
-      );
-      expect(overview.right, closeTo(layout.band.right, 1), reason: '$phone');
-      _expectMarkerAndConeClear(layout, reason: layout.reason);
+      expect(moving['ride-dock']!.height, lessThanOrEqualTo(180));
     }
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
-  testWidgets('Follow me stays in the band, above the turn banner', (
+  testWidgets('Follow me stands on the dock, clear of the turn card', (
     tester,
   ) async {
     final layout = await _pump(
@@ -260,9 +253,10 @@ void main() {
     final banner = tester.getRect(
       find.byKey(const Key('navigation-guidance-banner')),
     );
-    final band = tester.getRect(find.byKey(portraitBottomChromeKey));
-    expect(follow.top, greaterThanOrEqualTo(band.top));
-    expect(follow.bottom, lessThanOrEqualTo(banner.top));
+    final dock = tester.getRect(find.byKey(portraitBottomChromeKey));
+    expect(follow.bottom, lessThanOrEqualTo(dock.top - 8));
+    expect(follow.top, greaterThan(banner.bottom));
+    expect(follow.height, greaterThanOrEqualTo(48));
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
@@ -300,9 +294,7 @@ void main() {
   });
 
   group('hiding the group mini-map (#850)', () {
-    testWidgets('gives the band and the camera back what it took', (
-      tester,
-    ) async {
+    testWidgets('frees its corner and moves nothing else', (tester) async {
       for (final phone in _phones) {
         for (final leader in const [false, true]) {
           final shown = await _pump(
@@ -322,40 +314,17 @@ void main() {
           );
 
           expect(shown.rects, contains('group-mini-map'));
-          expect(
-            hidden.rects,
-            isNot(contains('group-mini-map')),
-            reason: 'hidden on ${shown.reason}',
-          );
-          // The band never grows when the overview goes. Where the overview is drawn
-          // full size - 150 wide, which needs a 390 point phone or wider since
-          // REPORT became a 96 point square (#872) - it stands taller than the
-          // targets, so the band comes down by that and the camera, seeing the
-          // shorter band, puts the marker lower. On a narrower phone it has already
-          // been scaled to sit inside the row of targets, costs the band nothing,
-          // and hiding it frees the corner of map but not a pixel of band...
-          final fullSize = shown.rects['group-mini-map']!.width >= 150;
-          expect(
-            hidden.band.height,
-            fullSize
-                ? lessThan(shown.band.height)
-                : lessThanOrEqualTo(shown.band.height),
-            reason:
-                'the band did not give back the overview on ${shown.reason}',
-          );
-          // ...and the camera never keeps the marker higher for it.
+          expect(hidden.rects, isNot(contains('group-mini-map')));
+          // The overview is beside the marker, never under it, so the camera
+          // frames the rider in the same place with it or without it.
           expect(
             hidden.rider.top,
-            fullSize
-                ? greaterThan(shown.rider.top)
-                : greaterThanOrEqualTo(shown.rider.top - 0.5),
-            reason:
-                'the camera kept the marker where the overview was on '
-                '${shown.reason}',
+            closeTo(shown.rider.top, 0.5),
+            reason: hidden.reason,
           );
-          // ...and what is left is as clear as before.
           _expectMarkerAndConeClear(hidden, reason: hidden.reason);
           for (final key in const [
+            'ride-dock',
             'emergency-alert-button',
             'leave-ride-button',
             'report-sighting-button',
@@ -367,29 +336,31 @@ void main() {
       await tester.pumpWidget(const SizedBox.shrink());
     });
 
-    testWidgets('leaves the corner empty map, not a gap in the band', (
+    testWidgets('it goes while riding, unless the rider asked for it', (
       tester,
     ) async {
-      final hidden = await _pump(
-        tester,
-        phone: _phones.first,
-        display: RidingDisplaySize.small,
-        textScale: 1,
-        leader: true,
-        miniMapVisible: false,
-      );
-      // With no overview the trailing half of the row of targets is open map: the
-      // band's own surfaces end where the targets do.
-      final report = hidden.rects['report-sighting-button']!;
-      final banner = hidden.rects['navigation-guidance-banner']!;
-      expect(report.right, lessThan(hidden.band.right - 100));
-      expect(banner.bottom, lessThanOrEqualTo(report.top));
+      for (final pinned in const [false, true]) {
+        final riding = await _pump(
+          tester,
+          phone: _phones.first,
+          display: RidingDisplaySize.small,
+          textScale: 1,
+          leader: true,
+          miniMapPinned: pinned,
+          settledSpeed: 13,
+        );
+        expect(
+          riding.rects.containsKey('group-mini-map'),
+          pinned,
+          reason: pinned
+              ? 'a choice made in Settings outranks tidying the map'
+              : 'nobody asked for it, so the road gets the space',
+        );
+      }
       await tester.pumpWidget(const SizedBox.shrink());
     });
 
-    testWidgets('frees the landscape rail too, and the targets move in', (
-      tester,
-    ) async {
+    testWidgets('changes nothing in the landscape column', (tester) async {
       Future<Map<String, Rect>> landscape({required bool miniMap}) async {
         final layout = await _pump(
           tester,
@@ -407,14 +378,59 @@ void main() {
 
       expect(shown, contains('group-mini-map'));
       expect(hidden, isNot(contains('group-mini-map')));
-      // The targets sat to the right of the overview and now take its place.
-      expect(
-        hidden['emergency-alert-button']!.left,
-        lessThan(shown['emergency-alert-button']!.left),
-      );
-      expect(hidden['emergency-alert-button']!.left, closeTo(10, 1));
+      for (final key in const [
+        'ride-dock',
+        'emergency-alert-button',
+        'report-sighting-button',
+        'navigation-guidance-banner',
+      ]) {
+        expect(hidden[key], shown[key], reason: '$key moved');
+      }
+      expect(hidden['ride-dock']!.left, closeTo(10, 1));
       await tester.pumpWidget(const SizedBox.shrink());
     });
+  });
+
+  testWidgets('landscape keeps every surface off the marker and in its place', (
+    tester,
+  ) async {
+    for (final phone in const [
+      _Phone('landscape iPhone 15', Size(852, 393), top: 0, bottom: 21),
+      _Phone('landscape iPhone SE', Size(667, 375), top: 0, bottom: 0),
+      _Phone('landscape compact Android', Size(800, 360), top: 0, bottom: 0),
+    ]) {
+      for (final leader in const [false, true]) {
+        for (final display in RidingDisplaySize.values) {
+          final layout = await _pump(
+            tester,
+            phone: phone,
+            display: display,
+            textScale: 1.3,
+            leader: leader,
+          );
+          final reason = layout.reason;
+          expect(tester.takeException(), isNull, reason: reason);
+          for (final entry in layout.rects.entries) {
+            expect(
+              layout.rider.deflate(0.5).overlaps(entry.value.deflate(0.5)),
+              isFalse,
+              reason: '$reason: the marker is under ${entry.key}',
+            );
+          }
+          final turn = layout.rects['navigation-guidance-banner']!;
+          final dock = layout.rects['ride-dock']!;
+          expect(turn.bottom, lessThanOrEqualTo(dock.top), reason: reason);
+          expect(dock.bottom, lessThanOrEqualTo(phone.size.height));
+          expect(turn.right, lessThan(layout.rider.left), reason: reason);
+          // A turn card too tall for the column is drawn smaller, and is still
+          // as wide as the dock under it.
+          expect(turn.width, closeTo(dock.width, 0.5), reason: reason);
+          expect(turn.left, closeTo(dock.left, 0.5), reason: reason);
+          _expectTargets(layout);
+        }
+      }
+    }
+    await tester.pumpWidget(const SizedBox.shrink());
   });
 
   group('the forward cone', () {
@@ -489,6 +505,12 @@ void _expectMarkerAndConeClear(_Layout layout, {required String reason}) {
   expect(layout.rider.top, greaterThanOrEqualTo(layout.phone.top));
   expect(layout.rider.bottom, lessThan(layout.band.top), reason: reason);
 
+  expect(
+    layout.rider.top,
+    greaterThan(layout.rects['navigation-guidance-banner']!.bottom),
+    reason: reason,
+  );
+
   // Nothing navigational sits across the road ahead of it.
   final cone = _forwardCone(rider: layout.rider, top: layout.topRowBottom);
   for (final key in _navigationalKeys) {
@@ -501,71 +523,44 @@ void _expectMarkerAndConeClear(_Layout layout, {required String reason}) {
           '$reason: $key $rect is in the forward cone ahead of '
           '${layout.rider}',
     );
-    expect(
-      rect.top,
-      greaterThanOrEqualTo(layout.rider.bottom),
-      reason: '$reason: $key is over the road ahead',
-    );
   }
   expect(
     cone.intersects(layout.band),
     isFalse,
-    reason: '$reason: the band ${layout.band} is in the forward cone',
+    reason: '$reason: the dock ${layout.band} is in the forward cone',
   );
 }
 
-/// The row of targets, and the group overview beside it, for this configuration
-/// (#848).
-///
-/// A leader has TELL GROUP as well as REPORT. Side by side they made the row 288
-/// points of targets and left the overview 81 on a 393 point phone, which is the
-/// phone and the rider the overview is on for by default; stacked they are one
-/// 96 wide column exactly as tall as the SOS-over-LEAVE pair, and a leader's row
-/// is two columns and the overview like everyone else's.
-void _expectLeaderTargets(_Layout layout) {
+/// The row of targets, for a gloved hand: REPORT first, SOS last, TELL GROUP
+/// between them for the leader, and none of them smaller than 92 by 72.
+void _expectTargets(_Layout layout) {
   final reason = layout.reason;
   final rects = layout.rects;
-  final sos = rects['emergency-alert-button']!;
-  final leave = rects['leave-ride-button']!;
   final report = rects['report-sighting-button']!;
+  final sos = rects['emergency-alert-button']!;
   final tell = rects['leader-broadcast-button'];
-  final overview = rects['group-mini-map']!;
-  final pair = leave.bottom - sos.top;
+  final dock = rects['ride-dock']!;
+  final row = [report, ?tell, sos];
 
-  // Glove-sized, every one: SOS and LEAVE at least 48 high, REPORT and TELL GROUP
-  // at least 96 wide and 44 high.
-  expect(sos.height, greaterThanOrEqualTo(48), reason: reason);
-  expect(leave.height, greaterThanOrEqualTo(48), reason: reason);
-  expect(report.width, greaterThanOrEqualTo(96), reason: reason);
-  expect(report.height, greaterThanOrEqualTo(44), reason: reason);
-  // The overview is a readable map of the group, however many targets there are.
-  expect(
-    overview.width,
-    greaterThanOrEqualTo(_minimumOverviewWidth - 0.5),
-    reason: '$reason: the overview is squeezed to ${overview.width}',
-  );
-  expect(overview.left, greaterThanOrEqualTo(report.right), reason: reason);
-
-  if (tell == null) {
-    // Nobody but the leader has TELL GROUP, so nobody else's REPORT changes: it
-    // stays the 96 point square #849 made it.
-    expect(report.size, const Size(96, 96), reason: reason);
-    return;
+  for (final target in row) {
+    expect(target.width, greaterThanOrEqualTo(92), reason: reason);
+    expect(target.height, greaterThanOrEqualTo(72), reason: reason);
+    expect(target.top, closeTo(report.top, 0.01), reason: reason);
   }
-  expect(tell.width, greaterThanOrEqualTo(96), reason: reason);
-  expect(tell.height, greaterThanOrEqualTo(44), reason: reason);
-  // One column: REPORT above TELL GROUP, level with SOS and LEAVE, no taller than
-  // the pair beside it so the band the camera measures is no higher.
-  expect(tell.left, closeTo(report.left, 0.01), reason: reason);
-  expect(tell.top, greaterThanOrEqualTo(report.bottom), reason: reason);
-  expect(report.top, closeTo(sos.top, 0.01), reason: reason);
-  expect(tell.bottom, closeTo(leave.bottom, 0.01), reason: reason);
-  expect(
-    tell.bottom - report.top,
-    lessThanOrEqualTo(pair + 0.01),
-    reason: reason,
-  );
-  expect(tell.right, lessThanOrEqualTo(overview.left + 0.5), reason: reason);
+  for (var index = 1; index < row.length; index += 1) {
+    expect(
+      row[index].left - row[index - 1].right,
+      closeTo(8, 0.01),
+      reason: reason,
+    );
+  }
+  expect(report.left, closeTo(dock.left + 8, 0.01), reason: reason);
+  expect(sos.right, closeTo(dock.right - 8, 0.01), reason: reason);
+  // SOS is never the biggest thing to hit in its own row.
+  expect(sos.width, lessThanOrEqualTo(report.width + 4), reason: reason);
+  final leave = rects['leave-ride-button']!;
+  expect(leave.height, greaterThanOrEqualTo(48), reason: reason);
+  expect(leave.overlaps(report) || leave.overlaps(sos), isFalse);
 }
 
 /// The triangle of map a rider reads the road ahead in: from the top of the
@@ -629,6 +624,8 @@ Future<_Layout> _pump(
   required double textScale,
   required bool leader,
   bool miniMapVisible = true,
+  bool miniMapPinned = false,
+  double? settledSpeed,
 }) async {
   tester.view.physicalSize = phone.size;
   tester.view.devicePixelRatio = 1;
@@ -751,6 +748,7 @@ Future<_Layout> _pump(
         leaderStatus: leader ? leaderStatus : null,
         groupRiderCount: 3,
         showGroupMiniMap: miniMapVisible,
+        groupMiniMapPinned: miniMapPinned,
         distanceUnit: DistanceUnit.miles,
         ridingDisplaySize: display,
         speedLimitDisplay: speedLimit,
@@ -766,6 +764,24 @@ Future<_Layout> _pump(
   await tester.pump();
   await tester.pump(const Duration(milliseconds: 200));
   await tester.pumpAndSettle();
+
+  if (settledSpeed != null) {
+    // Held long enough for the chrome to believe it.
+    for (var second = 1; second <= 8; second += 1) {
+      navigation.value = MapNavigationPosition(
+        point: GeoPoint(
+          latitude: 53,
+          longitude: -1.015 + (settledSpeed == 0 ? 0 : second * 0.0002),
+        ),
+        recordedAt: DateTime.utc(2026, 10, 4, 12, 0, second),
+        speedMetersPerSecond: settledSpeed,
+        headingDegrees: 90,
+        accuracyMeters: 5,
+      );
+      await tester.pump(const Duration(seconds: 1));
+    }
+    await tester.pumpAndSettle();
+  }
 
   final rects = <String, Rect>{
     for (final key in [..._navigationalKeys, ..._topRowKeys])

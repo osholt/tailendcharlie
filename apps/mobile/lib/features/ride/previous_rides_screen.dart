@@ -1,3 +1,4 @@
+import '../../app/tec_theme.dart';
 import '../../services/ride_timing_analysis.dart';
 import 'dart:async';
 import 'dart:math' as math;
@@ -81,7 +82,7 @@ class PreviousRidesScreen extends StatelessWidget {
                   'These records stay on this phone until you delete them. '
                   'Exported files are saved wherever you choose in the native '
                   'share sheet.',
-                  style: TextStyle(color: Color(0xFFABB5C1), height: 1.4),
+                  style: TextStyle(color: TecColors.textMuted, height: 1.4),
                 ),
               );
             }
@@ -123,7 +124,7 @@ class _EmptyArchive extends StatelessWidget {
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(Icons.route_outlined, size: 52, color: Color(0xFF7F8A98)),
+          Icon(Icons.route_outlined, size: 52, color: TecColors.textMuted),
           SizedBox(height: 16),
           Text(
             'No previous rides yet',
@@ -133,7 +134,7 @@ class _EmptyArchive extends StatelessWidget {
           Text(
             'A real ride will appear here after it ends or you leave it.',
             textAlign: TextAlign.center,
-            style: TextStyle(color: Color(0xFFABB5C1)),
+            style: TextStyle(color: TecColors.textMuted),
           ),
         ],
       ),
@@ -401,7 +402,7 @@ class _PreviousRideDetailScreenState extends State<PreviousRideDetailScreen> {
                     style: TextStyle(
                       color: ride.notes?.trim().isNotEmpty == true
                           ? null
-                          : const Color(0xFF8994A2),
+                          : TecColors.textMuted,
                       height: 1.4,
                     ),
                   ),
@@ -533,7 +534,7 @@ class _PreviousRideDetailScreenState extends State<PreviousRideDetailScreen> {
             'Ride history is stored locally on this phone. Tail End Charlie '
             'does not upload a permanent copy. The native share destination '
             'determines where an exported GPX is saved.',
-            style: TextStyle(color: Color(0xFF8994A2), fontSize: 12),
+            style: TextStyle(color: TecColors.textMuted, fontSize: 12),
           ),
         ],
       ),
@@ -1567,7 +1568,7 @@ class _Metric extends StatelessWidget {
         Text(
           label.toUpperCase(),
           style: const TextStyle(
-            color: Color(0xFF8994A2),
+            color: TecColors.textMuted,
             fontSize: 10,
             fontWeight: FontWeight.w800,
             letterSpacing: 0.8,

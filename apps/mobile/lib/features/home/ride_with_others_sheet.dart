@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../../app/tec_theme.dart';
 import '../../controllers/ride_controller.dart';
 import '../../controllers/rider_profile_controller.dart';
 import '../../domain/imported_route.dart';
@@ -185,7 +186,7 @@ class _RideWithOthersSheetState extends State<RideWithOthersSheet> {
             style: Theme.of(context).textTheme.headlineSmall,
           ),
           const SizedBox(height: 8),
-          Text(explanation, style: const TextStyle(color: Color(0xFFABB5C1))),
+          Text(explanation, style: const TextStyle(color: TecColors.textMuted)),
           if (route != null) ...[
             const SizedBox(height: 12),
             Row(

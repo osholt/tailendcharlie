@@ -13,6 +13,7 @@ library;
 
 import 'package:flutter/material.dart';
 
+import '../../app/tec_theme.dart';
 import '../../domain/ride_plan.dart';
 import '../../services/place_memory.dart';
 
@@ -330,7 +331,7 @@ class PlaceMemoryPanel extends StatelessWidget {
       final typing = query.trim().isNotEmpty;
       final saved = memory.savedMatching(query);
       final recents = memory.recentsMatching(query);
-      const muted = TextStyle(color: Color(0xFF98A3B1));
+      const muted = TextStyle(color: TecColors.textMuted);
       Widget heading(String text, {Widget? trailing}) => Padding(
         padding: const EdgeInsets.fromLTRB(16, 10, 8, 0),
         child: Row(
@@ -339,10 +340,9 @@ class PlaceMemoryPanel extends StatelessWidget {
               child: Text(
                 text,
                 style: const TextStyle(
-                  color: Color(0xFF98A3B1),
-                  fontSize: 12,
-                  fontWeight: FontWeight.w700,
-                  letterSpacing: 0.6,
+                  color: TecColors.textMuted,
+                  fontSize: 14,
+                  fontWeight: FontWeight.w600,
                 ),
               ),
             ),
@@ -452,11 +452,11 @@ class PlaceMemoryPanel extends StatelessWidget {
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          if (savedRows.isNotEmpty) heading('SAVED PLACES'),
+          if (savedRows.isNotEmpty) heading('Saved places'),
           ...savedRows,
           if (recents.isNotEmpty)
             heading(
-              'RECENT',
+              'Recent',
               trailing: typing
                   ? null
                   : TextButton(

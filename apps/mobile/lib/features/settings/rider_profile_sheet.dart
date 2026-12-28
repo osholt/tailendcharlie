@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../app/tec_theme.dart';
 import '../../controllers/rider_profile_controller.dart';
 import '../../domain/rider_color.dart';
 import '../map/motorcycle_icon.dart';
@@ -68,7 +69,7 @@ class _RiderProfileSheetState extends State<RiderProfileSheet> {
             widget.currentRideActive
                 ? 'Changes are saved for your next ride. Your current ride keeps the identity you joined with so the roster stays consistent.'
                 : 'This identity is prefilled for your next ride.',
-            style: const TextStyle(color: Color(0xFFABB5C1), height: 1.4),
+            style: const TextStyle(color: TecColors.textMuted, height: 1.4),
           ),
           const SizedBox(height: 20),
           TextField(
@@ -95,7 +96,10 @@ class _RiderProfileSheetState extends State<RiderProfileSheet> {
             onMotorcycleStyleChanged: (style) => setState(() => _style = style),
           ),
           const SizedBox(height: 18),
-          const Text('Your colour', style: TextStyle(color: Color(0xFFABB5C1))),
+          const Text(
+            'Your colour',
+            style: TextStyle(color: TecColors.textMuted),
+          ),
           const SizedBox(height: 10),
           Wrap(
             spacing: 12,

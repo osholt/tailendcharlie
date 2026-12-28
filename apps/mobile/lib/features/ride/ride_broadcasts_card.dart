@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../app/tec_theme.dart';
 import '../../domain/quick_message.dart';
 import '../../domain/ride_broadcast_record.dart';
 import '../../services/ride_broadcast_log.dart';
@@ -63,7 +64,7 @@ class RideBroadcastsCard extends StatelessWidget {
                 'to copy it.',
                 key: const Key('ride-broadcasts-time-note'),
                 style: const TextStyle(
-                  color: Color(0xFF8994A2),
+                  color: TecColors.textMuted,
                   fontSize: 12,
                   height: 1.35,
                 ),
@@ -133,7 +134,7 @@ class _BroadcastRow extends StatelessWidget {
                       '$who: ${record.text}',
                       key: Key('ride-broadcast-text-${record.id}'),
                       style: const TextStyle(
-                        color: Color(0xFFABB5C1),
+                        color: TecColors.textMuted,
                         fontSize: 12.5,
                         height: 1.3,
                       ),

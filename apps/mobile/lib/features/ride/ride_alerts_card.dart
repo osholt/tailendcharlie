@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../app/tec_theme.dart';
 import '../../domain/ride_alert_record.dart';
 import '../../services/ride_alert_log.dart';
 import 'ride_log_copy.dart';
@@ -62,7 +63,7 @@ class RideAlertsCard extends StatelessWidget {
                 'to copy it.',
                 key: const Key('ride-alerts-time-note'),
                 style: const TextStyle(
-                  color: Color(0xFF8994A2),
+                  color: TecColors.textMuted,
                   fontSize: 12,
                   height: 1.35,
                 ),
@@ -140,7 +141,7 @@ class _AlertRow extends StatelessWidget {
                       '$who$kind · ${alert.positionLabel}',
                       key: Key('ride-alert-detail-${alert.id}'),
                       style: const TextStyle(
-                        color: Color(0xFFABB5C1),
+                        color: TecColors.textMuted,
                         fontSize: 12.5,
                         height: 1.3,
                       ),

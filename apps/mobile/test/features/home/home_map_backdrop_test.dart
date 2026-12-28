@@ -1066,6 +1066,50 @@ void main() {
         );
       });
 
+      testWidgets('"Show my location" keeps clear of the bar and of the dock', (
+        tester,
+      ) async {
+        tester.view.physicalSize = const Size(393, 852);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+        final location = ForegroundLocationController(
+          DeviceLocationSource(_RecordingLocationPlatform()),
+          (_) async {},
+        );
+        addTearDown(location.dispose);
+
+        Future<Rect> button({required bool navigating}) async {
+          await tester.pumpWidget(
+            MaterialApp(
+              home: HomeMapBackdrop(
+                mapStyleMode: mapStyleMode,
+                speedLimitDisplay: speedLimitDisplay,
+                distanceUnit: DistanceUnit.kilometres,
+                enableNativeServices: false,
+                locationController: location,
+                hostChrome: chrome(),
+                navigating: navigating,
+              ),
+            ),
+          );
+          await tester.pumpAndSettle();
+          return tester.getRect(find.byKey(const Key('home-show-my-location')));
+        }
+
+        final browsing = await button(navigating: false);
+        expect(
+          browsing.bottom,
+          lessThan(tester.getRect(find.text('Where to?')).top),
+        );
+        // Following a route, the foot of the map is the ride dock: Menu, and
+        // Stop navigating at a standstill. The button used to sit on both. The
+        // dock is never a third of the screen, and nor is the turn card.
+        final following = await button(navigating: true);
+        expect(following.bottom, lessThan(852 * 2 / 3));
+        expect(following.top, greaterThan(852 / 3));
+      });
+
       testWidgets('a build with no platform map keeps its search field and its '
           'way into Settings', (tester) async {
         // The chrome reaches riders through the map's AppBar now. A build

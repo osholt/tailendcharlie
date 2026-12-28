@@ -210,7 +210,7 @@ void main() {
       outcome: MapStyleOutcome.unavailable,
     );
 
-    expect(find.text('NO MAP BACKGROUND'), findsOneWidget);
+    expect(find.text('No map background'), findsOneWidget);
 
     await unmount(tester);
   });
@@ -245,7 +245,7 @@ void main() {
       outcome: MapStyleOutcome.unconfigured,
     );
 
-    expect(find.text('ROUTE-ONLY OFFLINE MAP'), findsOneWidget);
+    expect(find.text('Route-only offline map'), findsOneWidget);
 
     await unmount(tester);
   });
@@ -281,7 +281,7 @@ void main() {
     expect(find.byKey(const Key('basemap-status-badge')), findsNothing);
 
     await tester.pump(const Duration(seconds: 2));
-    expect(find.text('MAP DID NOT LOAD'), findsOneWidget);
+    expect(find.text('Map did not load'), findsOneWidget);
     expect(
       find.byKey(const Key('ride-map-flutter-vector-fallback')),
       findsOneWidget,
@@ -302,9 +302,9 @@ void main() {
 
     await tester.pump(const Duration(seconds: 30));
 
-    expect(find.text('NO MAP BACKGROUND'), findsOneWidget);
+    expect(find.text('No map background'), findsOneWidget);
     expect(
-      find.text('MAP DID NOT LOAD'),
+      find.text('Map did not load'),
       findsNothing,
       reason:
           'the view had nothing to load; blaming it misdirects the next '

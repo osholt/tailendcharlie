@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../../app/tec_theme.dart';
 import '../../domain/distance_unit.dart';
 import '../../domain/imported_route.dart';
 import '../../services/measurement_formatter.dart';
@@ -90,7 +91,7 @@ class ManeuverListScreen extends StatelessWidget {
                   'and imported tracks only carry geometry; plan a destination '
                   'or replace the route to get manoeuvres.',
                   textAlign: TextAlign.center,
-                  style: TextStyle(color: Color(0xFF98A3B1)),
+                  style: TextStyle(color: TecColors.textMuted),
                 ),
               ),
             )
@@ -155,7 +156,7 @@ class _ManeuverListTile extends StatelessWidget {
             Text(
               '$position',
               style: const TextStyle(
-                color: Color(0xFF98A3B1),
+                color: TecColors.textMuted,
                 fontWeight: FontWeight.w700,
               ),
             ),
@@ -187,7 +188,7 @@ class _ManeuverListTile extends StatelessWidget {
             const SizedBox(height: 4),
             Text(
               maneuverLaneSummary(instruction.lanes),
-              style: const TextStyle(color: Color(0xFF98A3B1), fontSize: 12),
+              style: const TextStyle(color: TecColors.textMuted, fontSize: 12),
             ),
           ],
         ],

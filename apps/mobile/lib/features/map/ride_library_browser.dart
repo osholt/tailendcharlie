@@ -227,6 +227,7 @@ class _RideLibraryBrowserState extends State<RideLibraryBrowser> {
             children: [
               Expanded(
                 child: TextField(
+                  textAlignVertical: TextAlignVertical.center,
                   key: const Key('library-search'),
                   controller: _searchController,
                   decoration: const InputDecoration(

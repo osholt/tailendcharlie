@@ -2,6 +2,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
 
+import '../../app/tec_theme.dart';
 import '../../domain/completed_ride.dart';
 import '../../domain/imported_route.dart';
 import '../../services/ride_replay.dart';
@@ -121,12 +122,12 @@ class _RideReplayScreenState extends State<RideReplayScreen>
     final timeOfDay = Row(
       mainAxisSize: MainAxisSize.min,
       children: [
-        const Icon(Icons.schedule, size: 15, color: Color(0xFFA9B4C2)),
+        const Icon(Icons.schedule, size: 15, color: TecColors.textMuted),
         const SizedBox(width: 4),
         Text(
           _timeOfDay(timeline.clockTimeAt(_replay.position)),
           key: const Key('replay-time-of-day'),
-          style: const TextStyle(color: Color(0xFFA9B4C2)),
+          style: const TextStyle(color: TecColors.textMuted),
         ),
       ],
     );
@@ -205,7 +206,7 @@ class _RideReplayScreenState extends State<RideReplayScreen>
                             key: const Key('replay-note'),
                             _note(timeline),
                             style: const TextStyle(
-                              color: Color(0xFFA9B4C2),
+                              color: TecColors.textMuted,
                               fontSize: 12,
                             ),
                           ),

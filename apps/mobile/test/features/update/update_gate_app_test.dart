@@ -123,7 +123,7 @@ void main() {
       expect(find.byKey(const Key('update-required-screen')), findsNothing);
       expect(find.byKey(const Key('update-required-banner')), findsOneWidget);
       // Nothing on the map was taken away: the ride actions are all still there.
-      expect(find.byKey(const Key('home-join-ride')), findsOneWidget);
+      expect(find.byKey(const Key('home-group-button')), findsOneWidget);
       expect(find.byKey(const Key('home-more-actions')), findsOneWidget);
 
       // It is not offered again by a rebuild.
@@ -186,6 +186,8 @@ void main() {
       );
 
       await tester.pumpWidget(app(controller));
+      await tester.tap(find.byKey(const Key('home-group-button')));
+      await tester.pumpAndSettle();
       await tester.tap(find.byKey(const Key('home-join-ride')));
       await tester.pumpAndSettle();
       await tester.enterText(

@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../app/tec_theme.dart';
 import '../../services/entitlements/tec_entitlements.dart';
 
 /// Honest, gloves-friendly Tail End Charlie Pro sheet.
@@ -47,7 +48,6 @@ class TecProSheet extends StatefulWidget {
       showDragHandle: true,
       useSafeArea: true,
       isScrollControlled: true,
-      backgroundColor: const Color(0xFF171D25),
       builder: (_) => TecProSheet(
         entitlements: entitlements,
         monetisationEnabled: monetisationEnabled,
@@ -114,7 +114,7 @@ class _TecProSheetState extends State<TecProSheet> {
           const Text(
             'Optional extras for riders who want more planning tools. '
             'The group ride itself stays free.',
-            style: TextStyle(color: Color(0xFF98A3B1), height: 1.35),
+            style: TextStyle(color: TecColors.textMuted, height: 1.35),
           ),
           const SizedBox(height: 16),
           _AlwaysFreeBanner(),
@@ -164,7 +164,7 @@ class _TecProSheetState extends State<TecProSheet> {
             Text(
               _restoreMessage!,
               key: const Key('tec-pro-restore-message'),
-              style: const TextStyle(color: Color(0xFF98A3B1)),
+              style: const TextStyle(color: TecColors.textMuted),
             ),
           ],
         ],
@@ -286,9 +286,8 @@ class _ComparisonCard extends StatelessWidget {
   Widget build(BuildContext context) {
     return DecoratedBox(
       decoration: BoxDecoration(
-        color: const Color(0xFF111720),
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: const Color(0xFF2A3441)),
+        color: TecColors.surface2,
+        borderRadius: BorderRadius.circular(TecRadius.card),
       ),
       child: Padding(
         padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
@@ -363,7 +362,7 @@ class _PlanCard extends StatelessWidget {
                       : Icons.radio_button_off,
                   color: selected
                       ? const Color(0xFFFF7A1A)
-                      : const Color(0xFF98A3B1),
+                      : TecColors.textMuted,
                 ),
                 const SizedBox(width: 12),
                 Expanded(
@@ -387,7 +386,7 @@ class _PlanCard extends StatelessWidget {
                           if (!enabled) 'Preview',
                         ].join(' · '),
                         style: const TextStyle(
-                          color: Color(0xFF98A3B1),
+                          color: TecColors.textMuted,
                           fontSize: 13,
                         ),
                       ),

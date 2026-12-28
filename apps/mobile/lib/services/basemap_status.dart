@@ -41,10 +41,10 @@ enum BasemapStatus {
   /// map badges, and short enough not to crowd the chrome rail.
   String get badgeLabel => switch (this) {
     BasemapStatus.drawing => '',
-    BasemapStatus.routeOnly => 'ROUTE-ONLY OFFLINE MAP',
-    BasemapStatus.styleUnavailable => 'NO MAP BACKGROUND',
-    BasemapStatus.tilesUnavailable => 'NO MAP DATA',
-    BasemapStatus.viewNeverLoaded => 'MAP DID NOT LOAD',
+    BasemapStatus.routeOnly => 'Route-only offline map',
+    BasemapStatus.styleUnavailable => 'No map background',
+    BasemapStatus.tilesUnavailable => 'No map data',
+    BasemapStatus.viewNeverLoaded => 'Map did not load',
   };
 
   /// What actually happened, in the words a rider could repeat back to us. Each

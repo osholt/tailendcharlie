@@ -68,7 +68,7 @@ class _RideDiagnosticsSectionState extends State<RideDiagnosticsSection> {
       builder: (context, _) => Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          SwitchListTile.adaptive(
+          SwitchListTile(
             key: const Key('ride-diagnostics-toggle'),
             contentPadding: EdgeInsets.zero,
             value: widget.controller.isOn,

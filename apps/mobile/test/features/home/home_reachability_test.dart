@@ -240,18 +240,20 @@ void main() {
     // every way in is still offered *in words*, which is what #306 was raised
     // over. What changed is which words.
     //
-    // Group creation remains in the readable More sheet, without occupying a
-    // permanent strip of map.
-    expect(find.text('Ride with others'), findsNothing);
-    expect(find.byKey(const Key('home-more-actions')), findsOneWidget);
-    // Joining takes a six-digit code rather than a destination, so it sits
-    // beside the field instead of folding into it. Shortened to fit the bar
-    // next to the field; still a word, never a bare icon.
-    expect(find.text('Join'), findsOneWidget);
+    // Three words on one bar: where to, who with, and everything else.
     expect(find.text('Where to?'), findsOneWidget);
+    expect(find.text('Group'), findsOneWidget);
+    expect(find.text('Menu'), findsOneWidget);
+
+    // Joining and starting are the same question from the two halves of a
+    // group, so they are offered side by side.
+    await tester.tap(find.byKey(const Key('home-group-button')));
+    await tester.pumpAndSettle();
+    expect(find.text('Join with a code'), findsOneWidget);
+    expect(find.text('Start a group ride'), findsOneWidget);
   });
 
-  testWidgets('the compact top bar leaves Where to readable on a small phone', (
+  testWidgets('the bar leaves Where to readable on a small phone', (
     tester,
   ) async {
     tester.view.physicalSize = const Size(375, 667);
@@ -281,7 +283,7 @@ void main() {
     );
     await pumpHome(tester);
 
-    await tester.tap(find.byKey(const Key('home-more-actions')));
+    await tester.tap(find.byKey(const Key('home-group-button')));
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('home-create-ride')));
     await tester.pumpAndSettle();
@@ -375,22 +377,12 @@ void main() {
     expect(find.text('Record a route'), findsOneWidget);
   });
 
-  testWidgets('the field takes the bar while a search is open', (tester) async {
-    // #595: "tapping on search expands the search box horizontally". The other
-    // actions step aside so the field is the whole bar rather than one control
-    // among four, and joining is offered again underneath it.
+  testWidgets('joining is offered from an open search too', (tester) async {
     await pumpHome(tester);
-    expect(find.byKey(const Key('home-join-ride')), findsOneWidget);
-
     await tester.tap(find.byKey(const Key('home-search-bar')));
     await tester.pumpAndSettle();
 
-    expect(
-      find.byKey(const Key('home-join-ride')),
-      findsNothing,
-      reason: 'the bar belongs to the field while a search is open',
-    );
-    // The way in it displaced, offered underneath the field instead. Saved
+    // A rider with a code in hand may well type it into the search. Saved
     // places (#937) and the fuel search (#951) sit above it, so the sheet's
     // lazily built list may need scrolling to reach it.
     await tester.scrollUntilVisible(
@@ -780,9 +772,8 @@ void main() {
     // then concluded to be missing, because the only way to find it was an
     // unlabelled camera icon inside a text field's suffix.
     await pumpHome(tester);
-    // By key rather than by label: #595 shortened the wording to fit
-    // beside the search field, and what these tests are about is the sheet
-    // behind it, not what the button is called.
+    await tester.tap(find.byKey(const Key('home-group-button')));
+    await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('home-join-ride')));
     await tester.pumpAndSettle();
 
@@ -798,9 +789,8 @@ void main() {
   ) async {
     // Adding the label must not have quietly replaced the compact affordance.
     await pumpHome(tester);
-    // By key rather than by label: #595 shortened the wording to fit
-    // beside the search field, and what these tests are about is the sheet
-    // behind it, not what the button is called.
+    await tester.tap(find.byKey(const Key('home-group-button')));
+    await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('home-join-ride')));
     await tester.pumpAndSettle();
 

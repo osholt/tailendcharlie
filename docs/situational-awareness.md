@@ -371,8 +371,8 @@ adding a parallel system: four appended kinds, sent as ordinary `statusMessage`
 events, so they travel over the relay and over Nearby exactly as every quick
 message does and the relay needs no new capability or deploy.
 
-- **On the map.** `TELL GROUP` sits beside `REPORT` in the action row, 64 × 96 pt,
-  blue where REPORT is amber and SOS red. It opens a list of four 84 pt targets
+- **On the map.** *Tell group* sits between *Report* and *SOS* in the ride dock,
+  72 pt tall, grey where Report is amber and SOS red. It opens a list of four 84 pt targets
   (two columns where two full-size targets fit, one otherwise, never shrunk to
   fit); one tap on an option sends it and closes the list. **No confirmation:** the
   leader is riding and none of these is an emergency. The control is offered by

@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:share_plus/share_plus.dart';
 
+import '../../app/tec_theme.dart';
 import '../../controllers/observer_access_controller.dart';
 import '../../internet/observer_access_client.dart';
 
@@ -111,7 +112,7 @@ class _ObserverAccessSheetState extends State<ObserverAccessSheet> {
                         'location trail, route, nearby identities or emergency '
                         'contact details. A missing update is not proof that '
                         'you are safe.',
-              style: const TextStyle(color: Color(0xFFA9B4C2)),
+              style: const TextStyle(color: TecColors.textMuted),
             ),
             if (widget.canShareGroup) ...[
               const SizedBox(height: 18),
@@ -146,7 +147,7 @@ class _ObserverAccessSheetState extends State<ObserverAccessSheet> {
                           'creating this link.'
                     : 'This follows only your phone. Other riders and the '
                           'planned route stay private.',
-                style: const TextStyle(color: Color(0xFFA9B4C2)),
+                style: const TextStyle(color: TecColors.textMuted),
               ),
             ],
             const SizedBox(height: 18),
@@ -256,13 +257,7 @@ class _ObserverAccessSheetState extends State<ObserverAccessSheet> {
               ),
             ],
             const SizedBox(height: 22),
-            Text(
-              'YOUR LINKS',
-              style: Theme.of(context).textTheme.labelLarge?.copyWith(
-                color: const Color(0xFF8D98A7),
-                letterSpacing: 1.1,
-              ),
-            ),
+            Text('Your links', style: Theme.of(context).textTheme.titleMedium),
             const SizedBox(height: 8),
             if (!widget.controller.busy && widget.controller.grants.isEmpty)
               const Text('No safety links have been created for this ride.'),

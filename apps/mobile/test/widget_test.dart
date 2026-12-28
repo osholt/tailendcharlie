@@ -23,6 +23,7 @@ import 'package:ride_relay/domain/ride_event.dart';
 import 'package:ride_relay/domain/ride_coordination_mode.dart';
 import 'package:ride_relay/domain/ride_role.dart';
 import 'package:ride_relay/domain/ride_session.dart';
+import 'package:ride_relay/features/map/host_map_bar.dart';
 import 'package:ride_relay/features/home/home_map_backdrop.dart';
 import 'package:ride_relay/internet/internet_relay_client.dart';
 import 'package:ride_relay/internet/plan_directory.dart';
@@ -50,9 +51,7 @@ void main() {
     );
   });
 
-  testWidgets('the app opens on the map with one top bar (#405)', (
-    tester,
-  ) async {
+  testWidgets('the app opens on the map with one bar (#405)', (tester) async {
     // It used to open on this form alone, so the one surface that is useful
     // before any decision has been taken sat behind the decision. The actions
     // did not move; they stand on the map now.
@@ -65,17 +64,15 @@ void main() {
     expect(find.text('Ride with others'), findsNothing);
     expect(find.byKey(const Key('home-ride-actions')), findsNothing);
     expect(find.byKey(const Key('home-more-actions')), findsOneWidget);
-    expect(find.text('Join'), findsOneWidget);
+    expect(find.byKey(const Key('home-group-button')), findsOneWidget);
   });
 
-  testWidgets('group creation remains behind the top-bar More action', (
-    tester,
-  ) async {
+  testWidgets('the menu holds what the bar does not', (tester) async {
     final controller = await _controller();
     await tester.pumpWidget(_app(controller));
 
     expect(find.text('Ride with others'), findsNothing);
-    expect(find.text('Join'), findsOneWidget);
+    expect(find.byKey(const Key('home-group-button')), findsOneWidget);
     // The simulator is behind "More" now, and there is no heading or paragraph
     // at all: #426 removed the start panel rather than shrinking it, because
     // "I don't want the start screen at all" leaves no room for a smaller one.
@@ -84,8 +81,10 @@ void main() {
 
     await tester.tap(find.byKey(const Key('home-more-actions')));
     await tester.pumpAndSettle();
-    expect(find.text('Ride with others'), findsOneWidget);
+    // Riding with others is the Group tile on the bar, so it is not said twice.
+    expect(find.text('Ride with others'), findsNothing);
     expect(find.text('Try a simulated ride'), findsOneWidget);
+    expect(find.text('Settings'), findsOneWidget);
     expect(find.text('More actions'), findsNothing);
 
     controller.dispose();
@@ -144,29 +143,19 @@ void main() {
 
       expect(find.byKey(const Key('ride-restoration-banner')), findsOneWidget);
       expect(find.text('Still restoring ride 994954'), findsOneWidget);
-      expect(find.byTooltip('Settings'), findsOneWidget);
-      // By key and by the base Button type: #595 changed both the wording and
-      // the widget — creating is an OutlinedButton in the bar now, joining a
-      // TextButton beside the search. What this test protects is unchanged and
-      // is worth keeping: **neither way in works while a restoration is still
-      // in flight.** Joining was not gated at all when it moved, which this
-      // caught.
+      // **Neither way into a group works while a restoration is still in
+      // flight.** Joining was not gated at all when it moved, which this caught.
       expect(
         tester
-            .widget<ButtonStyleButton>(find.byKey(const Key('home-join-ride')))
+            .widget<HostMapTile>(find.byKey(const Key('home-group-button')))
             .onPressed,
         isNull,
       );
-
+      // The rest of the home screen does.
       await tester.tap(find.byKey(const Key('home-more-actions')));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 400));
-      expect(
-        tester
-            .widget<PopupMenuItem>(find.byKey(const Key('home-create-ride')))
-            .enabled,
-        isFalse,
-      );
+      expect(find.byKey(const Key('home-more-settings')), findsOneWidget);
       await tester.tapAt(const Offset(4, 4));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 400));
@@ -395,8 +384,18 @@ void main() {
     final startButton = tester.getRect(
       find.byKey(const Key('start-ride-button')),
     );
-    expect(joinButton.top, startButton.top);
-    expect(joinButton.right, lessThan(startButton.left));
+    // One row of equal height, 8 apart, with Start the widest and at the end.
+    final leaveButton = tester.getRect(
+      find.byKey(const Key('leave-ride-button')),
+    );
+    for (final button in [leaveButton, joinButton, startButton]) {
+      expect(button.height, 56);
+      expect(button.top, startButton.top);
+    }
+    expect(joinButton.left - leaveButton.right, closeTo(8, 0.01));
+    expect(startButton.left - joinButton.right, closeTo(8, 0.01));
+    expect(startButton.right, closeTo(375 - 12, 0.01));
+    expect(startButton.width, greaterThan(joinButton.width));
 
     await tester.tap(find.byKey(const Key('join-group-before-start-button')));
     await tester.pumpAndSettle();
@@ -422,7 +421,7 @@ void main() {
     addTearDown(controller.dispose);
 
     await tester.pumpWidget(_app(controller));
-    await tester.tap(find.byKey(const Key('home-join-ride')));
+    await _openJoinForm(tester);
     await tester.pumpAndSettle();
     await tester.scrollUntilVisible(
       find.byKey(const Key('ride-code-field')),
@@ -457,7 +456,7 @@ void main() {
     addTearDown(preference.dispose);
 
     await tester.pumpWidget(_app(controller, rideCodePreference: preference));
-    await tester.tap(find.byKey(const Key('home-join-ride')));
+    await _openJoinForm(tester);
     await tester.pumpAndSettle();
 
     final codeField = tester.widget<TextField>(
@@ -490,7 +489,7 @@ void main() {
     addTearDown(controller.dispose);
 
     await tester.pumpWidget(_app(controller, rideCodePreference: preference));
-    await tester.tap(find.byKey(const Key('home-join-ride')));
+    await _openJoinForm(tester);
     await tester.pumpAndSettle();
     await tester.enterText(find.byKey(const Key('rider-name-field')), 'Oliver');
     await tester.enterText(find.byKey(const Key('ride-code-field')), '123');
@@ -527,7 +526,7 @@ void main() {
     addTearDown(controller.dispose);
 
     await tester.pumpWidget(_app(controller));
-    await tester.tap(find.byKey(const Key('home-join-ride')));
+    await _openJoinForm(tester);
     await tester.pumpAndSettle();
     await tester.enterText(find.byKey(const Key('rider-name-field')), 'Oliver');
 
@@ -612,11 +611,13 @@ void main() {
     );
 
     expect(distanceUnits.value, DistanceUnit.kilometres);
-    await tester.tap(find.byTooltip('Settings'));
+    await tester.tap(find.byKey(const Key('home-more-actions')));
     await tester.pumpAndSettle();
-    expect(find.text('DISTANCE UNITS'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('home-more-settings')));
+    await tester.pumpAndSettle();
+    expect(find.text('Distance units'), findsOneWidget);
 
-    // Settings gained a MAP LAYERS section above this one (#593), so the unit
+    // Settings gained a map layers section above this one (#593), so the unit
     // chips are below the fold on this viewport. The sheet scrolls; the tap
     // has to reach them rather than land on whatever is at those coordinates.
     await tester.ensureVisible(find.text('Miles'));
@@ -654,13 +655,13 @@ void main() {
     expect(find.text('End ride'), findsNothing);
 
     await tester.scrollUntilVisible(
-      find.text('MARKING STATS'),
+      find.text('Marking stats'),
       260,
       scrollable: find.byType(Scrollable).first,
     );
     expect(find.text('Marker mode'), findsOneWidget);
     expect(find.byKey(const Key('open-ride-actions')), findsNothing);
-    expect(find.text('MARKING STATS'), findsOneWidget);
+    expect(find.text('Marking stats'), findsOneWidget);
 
     // Stepped rather than dragged: a drag starts at the list's centre, and
     // what sits there depends on how many ride actions the rider has.
@@ -669,21 +670,21 @@ void main() {
     );
     for (
       var offset = 0.0;
-      find.text('QUICK MESSAGES').evaluate().isEmpty &&
+      find.text('Quick messages').evaluate().isEmpty &&
           offset <= dashboard.position.maxScrollExtent;
       offset += 200
     ) {
       dashboard.position.jumpTo(offset);
       await tester.pumpAndSettle();
     }
-    expect(find.text('QUICK MESSAGES'), findsOneWidget);
+    expect(find.text('Quick messages'), findsOneWidget);
 
     await tester.tap(find.byIcon(Icons.settings_outlined));
     await tester.pumpAndSettle();
-    expect(find.text('DISTANCE UNITS'), findsOneWidget);
-    expect(find.text('MAP APPEARANCE'), findsOneWidget);
+    expect(find.text('Distance units'), findsOneWidget);
+    expect(find.text('Appearance'), findsOneWidget);
     await tester.scrollUntilVisible(
-      find.text('DAYTIME MAP'),
+      find.text('Daytime map'),
       260,
       scrollable: find.byType(Scrollable).first,
     );
@@ -806,7 +807,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('Alerts'), findsOneWidget);
-    expect(find.text('ROAD ALERTS'), findsOneWidget);
+    expect(find.text('Road alerts'), findsOneWidget);
     expect(find.text('EXTERNAL SOURCES'), findsNothing);
     expect(find.text('RIDER STATUS'), findsNothing);
   });
@@ -823,7 +824,7 @@ void main() {
 
     await tester.tap(find.byIcon(Icons.settings_outlined));
     await tester.pumpAndSettle();
-    expect(find.text('DISTANCE UNITS'), findsOneWidget);
+    expect(find.text('Distance units'), findsOneWidget);
 
     await tester.ensureVisible(find.byKey(const Key('open-rider-profile')));
     await tester.tap(find.byKey(const Key('open-rider-profile')));
@@ -832,7 +833,7 @@ void main() {
     Navigator.of(tester.element(find.text('Rider profile'))).pop();
     await tester.pumpAndSettle();
 
-    expect(find.text('DISTANCE UNITS'), findsOneWidget);
+    expect(find.text('Distance units'), findsOneWidget);
     expect(find.byType(NavigationRail), findsOneWidget);
     expect(controller.session, isNotNull);
   });
@@ -1011,7 +1012,7 @@ void main() {
 
     expect(find.text('Ride with others'), findsNothing);
     expect(find.byKey(const Key('home-more-actions')), findsOneWidget);
-    expect(find.text('Join'), findsOneWidget);
+    expect(find.byKey(const Key('home-group-button')), findsOneWidget);
     expect(controller.hasActiveRide, isFalse);
 
     controller.dispose();
@@ -1188,8 +1189,14 @@ final _recordedRoutes = InMemoryRecordedRouteStore();
 /// nothing. The form itself is unchanged and still holds the ride scope, the
 /// coordination mode and the planner route code, and it is reached from the
 /// search — the surface #431 put every code-driven way in on.
+Future<void> _openJoinForm(WidgetTester tester) async {
+  await tester.tap(find.byKey(const Key('home-group-button')));
+  await tester.pumpAndSettle();
+  await tester.tap(find.byKey(const Key('home-join-ride')));
+}
+
 Future<void> _openRideWithOthers(WidgetTester tester) async {
-  await tester.tap(find.byKey(const Key('home-more-actions')));
+  await tester.tap(find.byKey(const Key('home-group-button')));
   await tester.pumpAndSettle();
   await tester.tap(find.byKey(const Key('home-create-ride')));
   await tester.pumpAndSettle();

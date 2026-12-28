@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../app/tec_theme.dart';
 import '../../domain/distance_unit.dart';
 import '../../domain/imported_route.dart';
 import '../../domain/ride_plan.dart';
@@ -237,7 +238,7 @@ class _CircularRideSheetState extends State<CircularRideSheet> {
                         : 'Start and finish'),
                 style: TextStyle(
                   color: _startError == null
-                      ? const Color(0xFF98A3B1)
+                      ? TecColors.textMuted
                       : Theme.of(context).colorScheme.error,
                 ),
               ),

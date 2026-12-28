@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../../app/tec_theme.dart';
 import 'motorcycle_icon.dart';
 
 /// Shared profile control for choosing the glyph inside a rider's colour badge.
@@ -33,7 +34,7 @@ class RiderSymbolPicker extends StatelessWidget {
   Widget build(BuildContext context) => Column(
     crossAxisAlignment: CrossAxisAlignment.stretch,
     children: [
-      const Text('Rider symbol', style: TextStyle(color: Color(0xFFABB5C1))),
+      const Text('Rider symbol', style: TextStyle(color: TecColors.textMuted)),
       const SizedBox(height: 8),
       Wrap(
         spacing: 9,
@@ -202,7 +203,7 @@ class RiderSymbolPicker extends StatelessWidget {
         const SizedBox(height: 12),
         const Text(
           'Initials colour',
-          style: TextStyle(color: Color(0xFFABB5C1)),
+          style: TextStyle(color: TecColors.textMuted),
         ),
         const SizedBox(height: 8),
         Wrap(
@@ -251,7 +252,7 @@ class RiderSymbolPicker extends StatelessWidget {
         const SizedBox(height: 8),
         Text(
           'Your marker will show ${selectedSymbol.initialsFor(displayName)} in ${selectedSymbol.initialsInk.label.toLowerCase()}.',
-          style: const TextStyle(color: Color(0xFF8994A2), fontSize: 12),
+          style: const TextStyle(color: TecColors.textMuted, fontSize: 12),
         ),
       ],
     ],

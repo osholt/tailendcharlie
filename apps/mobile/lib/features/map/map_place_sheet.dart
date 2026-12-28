@@ -2,9 +2,10 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../../app/tec_theme.dart';
 import 'sheet_close_button.dart';
 
-const _mutedText = Color(0xFF98A3B1);
+const _mutedText = TecColors.textMuted;
 
 /// What a [MapPlaceSheet] is about.
 enum MapPlaceKind {
@@ -478,7 +479,6 @@ class _MapPlaceSheetState extends State<MapPlaceSheet> {
           const SizedBox(height: 4),
           FilledButton.icon(
             key: const Key('place-suggestion-send'),
-            style: FilledButton.styleFrom(minimumSize: const Size(0, 56)),
             onPressed: _sending ? null : _sendSuggestion,
             icon: const Icon(Icons.send_outlined),
             label: Text(correcting ? 'Send suggestion' : 'Send for review'),
@@ -529,7 +529,9 @@ class PlaceChoiceChip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => ChoiceChip(
-    avatar: icon == null || selected ? null : Icon(icon, size: 18),
+    avatar: icon == null
+        ? null
+        : Icon(icon, color: selected ? TecColors.background : null),
     label: Text(label),
     padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 14),
     selected: selected,
@@ -564,8 +566,8 @@ class _PlaceAction extends StatelessWidget {
         FittedBox(fit: BoxFit.scaleDown, child: Text(label, maxLines: 1)),
       ],
     );
-    const size = Size(0, 64);
-    const padding = EdgeInsets.symmetric(horizontal: 8, vertical: 6);
+    const size = Size(0, TecSize.control);
+    const padding = EdgeInsets.symmetric(horizontal: 8, vertical: 4);
     if (primary) {
       return FilledButton(
         style: FilledButton.styleFrom(minimumSize: size, padding: padding),

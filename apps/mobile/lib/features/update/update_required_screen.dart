@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../../app/tec_theme.dart';
 import '../../controllers/app_update_gate_controller.dart';
 import '../../services/build_identity.dart';
 import '../settings/about_build_sheet.dart';
@@ -122,7 +123,7 @@ class UpdateRequiredScreen extends StatelessWidget {
             Text(
               identity.updateInstruction,
               key: const Key('update-required-instruction'),
-              style: const TextStyle(color: Color(0xFF98A3B1)),
+              style: const TextStyle(color: TecColors.textMuted),
             ),
             const SizedBox(height: 22),
             const _StillWorksCard(),
@@ -169,8 +170,8 @@ class _StillWorksCard extends StatelessWidget {
     key: const Key('update-required-scope'),
     padding: const EdgeInsets.all(14),
     decoration: BoxDecoration(
-      border: Border.all(color: const Color(0xFF2E3A48)),
-      borderRadius: BorderRadius.circular(12),
+      color: TecColors.surface1,
+      borderRadius: BorderRadius.circular(TecRadius.card),
     ),
     child: Column(
       crossAxisAlignment: CrossAxisAlignment.start,

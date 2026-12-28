@@ -231,13 +231,15 @@ void main() {
         await tester.pump();
 
         expect(search.calls, isEmpty);
-        expect(find.text('BIKER CAFÉS'), findsOneWidget);
-        expect(find.text('PASSES & BIKING ROADS'), findsOneWidget);
+        expect(find.text('Biker cafés'), findsOneWidget);
+        expect(find.text('Passes and biking roads'), findsOneWidget);
         expect(find.text('Ponderosa Café'), findsOneWidget);
         // Reviewed discovery items appear above unreviewed matches.
         final reviewedTop = tester
             .getTopLeft(
-              find.byKey(const Key('home-search-local-discovery-reviewed-pass')),
+              find.byKey(
+                const Key('home-search-local-discovery-reviewed-pass'),
+              ),
             )
             .dy;
         final pendingTop = tester
@@ -351,7 +353,7 @@ void main() {
         ),
       );
 
-      expect(find.byIcon(Icons.search), findsOneWidget);
+      expect(find.byIcon(Icons.search_rounded), findsOneWidget);
       expect(find.text('Where to?'), findsOneWidget);
     });
   });

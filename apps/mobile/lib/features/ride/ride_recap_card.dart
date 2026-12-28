@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../app/tec_theme.dart';
 import '../../domain/distance_unit.dart';
 import '../../domain/imported_route.dart' show GeoPoint;
 import '../../services/measurement_formatter.dart';
@@ -41,7 +42,7 @@ class RideRecapCard extends StatelessWidget {
   static const _background = Color(0xFF0D1117);
   static const _surface = Color(0xFF171D25);
   static const _accent = Color(0xFFFF7A1A);
-  static const _muted = Color(0xFF8D98A7);
+  static const _muted = TecColors.textMuted;
 
   /// Only the map panel changes with [dark]; the card itself keeps its identity
   /// so a shared recap still reads as this app's.

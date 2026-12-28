@@ -1,6 +1,7 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
+import '../../app/tec_theme.dart';
 import '../../services/navigation_export.dart';
 
 class NavigationExportSheet extends StatelessWidget {
@@ -54,7 +55,7 @@ class NavigationExportSheet extends StatelessWidget {
             const Text(
               'Direct links cannot transfer an exact GPX route. Use GPX sharing '
               'for motorcycle navigation apps and connected bike devices.',
-              style: TextStyle(color: Color(0xFF98A3B1)),
+              style: TextStyle(color: TecColors.textMuted),
             ),
             const SizedBox(height: 18),
             for (final capability in directLinks)
