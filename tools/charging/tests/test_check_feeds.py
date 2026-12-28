@@ -417,6 +417,9 @@ class RegisterTests(unittest.TestCase):
                 for key in ["base_url", "versions_url", "locations_url", "tariffs_url"]:
                     if f.get(key):
                         self.assertTrue(checker.safe_url(f[key]), key)
+                for key in ["extra_locations_urls", "extra_tariffs_urls"]:
+                    for extra in f.get(key, []):
+                        self.assertTrue(checker.safe_url(extra), key)
                 self.assertTrue(f["sources"])
                 self.assertIsInstance(f["sites_approx"], int)
 

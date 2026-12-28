@@ -3,56 +3,77 @@
 Refs #971, #969. The collector runs in its own container, separate from the relay
 process. The operator-approved first rollout co-hosts it on the existing TEC
 server with a 128 MiB memory limit and a quarter-CPU limit.
-`tools/charging/collection.toml` explicitly selects 21 sources: the initial 13
-with working Location samples; Allego, Blink, ChargePoint, GRIDSERVE, Osprey,
-Shell and ubitricity, whose issued credentials were not tested in the initial
-survey; and Evology's operator-issued feed.
-The 28 October deployed audit below supersedes the initial sample status.
-Believ's single-label lookup cannot
+`tools/charging/collection.toml` explicitly selects 30 sources: the 19
+anonymously working open UK feeds (3ti's five active Fuuse sites, Amey EV
+Charging, Arnold Clark Charge, BrightGreen, char.gy, ChargePlace Scotland,
+Clenergy EV, EV Dot, Evolt Network, GeniePoint, Go Zero, Mer, MFG EV Power,
+Monta, Park & Recharge, PoGo Charge, ROAM Charging, ScottishPower Recharge and
+Urban Fox) plus 11 authenticated feeds (Allego, Blink, ChargePoint, Evology,
+EVYVE, Fastned, GRIDSERVE, IONITY, Osprey, Shell Recharge — now consolidating
+ubitricity — and Source EV).
+The 27 December deployed audit below supersedes earlier rollout counts.
+The retired separate `ubitricity` token is removed after Eco-Movement merged its
+estate into Shell Recharge. InstaVolt stays excluded until its missing
+`x-api-key` header is supplied and verified. Believ's single-label lookup cannot
 enumerate a network and is excluded. Missing environment credentials skip that
 source, without anonymous retries. No additional registrations are performed.
 
 This is partial coverage. It does not claim statutory freshness or historical
 uptime. Requests are serialized, at least 125 seconds apart per origin (also
-across tenants); the eight tenants of Eco-Movement's shared open-chargepoints.com
-origin use 240 seconds, about 15 requests an hour, after its rate limit was hit at 125. Location and tariff sweeps share this budget. Completed sweeps
-repeat no sooner than ten minutes; a page failure backs off for an hour and
-does not prevent another origin from progressing. Changes of status therefore
-can be delayed substantially, especially on larger networks; clients must show
-observation age and must not call an old observation current availability.
+across tenants, such as the four networks sharing `api.fuuse.io`); the seven
+remaining tenants of Eco-Movement's shared `open-chargepoints.com` origin use
+240 seconds, about 15 requests an hour, after its rate limit was hit at 125; and
+ROAM Charging uses 900 seconds between requests (1800 s refresh) to stay well
+within its advertised `5;w=3600` policy. Location and tariff sweeps share this
+budget. Completed sweeps repeat no sooner than ten minutes; a page failure backs
+off for an hour and does not prevent another origin from progressing. Changes of
+status therefore can be delayed substantially, especially on larger networks;
+clients must show observation age and must not call an old observation current
+availability.
 
-GRIDSERVE and Osprey publish their whole network in one response and ignore
-pagination: GRIDSERVE as a bare JSON array, Osprey as an object holding
-`locations[]`. Their register entries set `pagination = "none"` and a
-`response_shape` (`array` or `locations-key`; `ocpi` is the default envelope).
-Such a feed is fetched once per sweep with no query string, still within the
-2 MiB, 20-second and 20,000-record bounds, and that one response is a complete
-sweep. Evology's operator-supplied `locations.json` is also fetched once per
-sweep without query parameters, using the default OCPI envelope and its issued
-`Authorization: Token` credential. Its bounded sample contained 15 UK locations;
-only tariff references were provided, so its prices stay unknown. Osprey's
-tariffs are not OCPI objects, so its prices stay unknown.
+Several providers publish their whole network in one unpaginated response
+(`pagination = "none"`): GRIDSERVE as a bare JSON array (`response_shape =
+"array"`), Osprey as an object holding `locations[]` (`"locations-key"`), Mer UK
+as a combined `{"data": {"locations": {...}, "tariffs": {...}}}` object
+(`"by-module"`), and BrightGreen, Clenergy EV, EV Dot, Evology, MFG EV Power and
+ROAM Charging as standard OCPI envelopes (`"ocpi"`). Such a feed is fetched once
+per sweep with no query string, within a 4 MiB upstream fetch cap (the local
+HTTP viewport response limit remains 2 MiB), a 20-second deadline and a
+20,000-record bound, and that one response is a complete sweep. Where an
+operator publishes site- or council-specific Fuuse endpoints (3ti's five active
+sites and Amey's three council feeds), `extra_locations_urls` and
+`extra_tariffs_urls` sweep all configured URLs under one generation and mark the
+sweep complete only after the final URL finishes. Evology, Osprey, Clenergy EV,
+EV Dot, ROAM Charging and Mer UK tariffs remain price-unknown conservatively
+(references-only, non-OCPI, missing explicit VAT, or restricted).
 
-Otherwise each page requests 100 records, reads at most 2 MiB within a 20-second deadline,
-and never follows redirects or arbitrary Link URLs. Pagination uses bounded
-OCPI offset or Monta page parameters on the configured HTTPS endpoint only.
-When `X-Total-Count` is present, a short page does not finish the sweep until
-the reported total is reached. Offsets advance by the rows actually received.
-An empty page before the total is reached fails the sweep, retains old rows and
-backs off. Without a reported total, a short page still ends the sweep.
-Sweeps stop at 200 pages or 20,000 records. The SQLite snapshot retains at most
-20,000 locations and tariffs per source and excludes records older than 48 hours
-from responses. An incomplete sweep keeps old rows and is labelled incomplete;
-only a complete sweep removes records missing from that source. A failure
-leaves existing observations at their original timestamps.
+Otherwise each page requests 100 records, reads at most 4 MiB within a 20-second
+deadline, and never follows redirects or arbitrary Link URLs. Pagination uses
+bounded OCPI offset parameters (`pagination = "offset"`) or opaque Monta-style
+cursors (`pagination = "cursor"`, passing `after` from `meta.pagination.after`
+while `meta.pagination.has_more` is true, with strict character validation,
+loop detection and failure on empty pages or missing cursors) on the configured
+HTTPS endpoint only.
+When `X-Total-Count` is present on an offset feed, a short page does not finish
+the sweep until the reported total is reached. Offsets advance by the rows
+actually received. An empty page before the total is reached fails the sweep,
+retains old rows and backs off. Without a reported total, a short page still ends
+the sweep. Sweeps stop at 200 pages or 20,000 records across all URLs of a job.
+The SQLite snapshot retains at most 20,000 locations and tariffs per source and
+excludes records older than 48 hours from responses. An incomplete sweep keeps
+old rows and is labelled incomplete; only a complete sweep removes records
+missing from that source. A failure leaves existing observations at their
+original timestamps.
 
 Only published UK locations are ingested. Connector type and status stay
 associated: an available CCS socket must not imply an available Type 2 socket.
 Tariffs join by source, CPO country/party and tariff ID. Only one unconditional
-GBP ENERGY component with explicit VAT, no additional charges/restrictions and
-no ambiguous tariff alternatives becomes pence/kWh. Everything else remains
-price unknown. Tariff observations expire after 24 hours or at their stated
-end time, whichever is earlier. Uptime/reliability is not inferred from a sample.
+GBP ENERGY component with explicit VAT, no non-zero additional charges (zero-priced
+placeholder components such as `FLAT: 0` or `TIME: 0` are ignored), no
+restrictions and no ambiguous tariff alternatives becomes pence/kWh. Everything
+else remains price unknown. Tariff observations expire after 24 hours or at
+their stated end time, whichever is earlier. Uptime/reliability is not inferred
+from a sample.
 
 ## Existing TEC server rollout
 
@@ -138,10 +159,43 @@ or conflicting embedded tariffs suppress price output, including fallback to a
 separate tariff record. Embedded observations expire after 24 hours or their
 explicit end time, whichever comes first. No raw tariff object is retained.
 
-This format support does not enable InstaVolt collection. Its endpoint, exact
-Authorization format, pagination and request budget still require verification.
+This format support does not enable InstaVolt collection. Although the OCPI
+2.1.1 credentials exchange succeeded on 27 December 2026 and Token C is stored
+outside the repository, `GET /2.1.1/locations` still returns HTTP 401 until
+InstaVolt supplies the documented `x-api-key` header and a bounded live sample
+and request budget are verified.
 
 ## Verification
+
+### Deployed audit — 27 December 2026
+
+Before deploying this update, the running collector on `oracle-relay` (commit
+`f2712a8f`) retained 13,994 fresh locations across 21 configured sources, with
+12 credential variables staged in the host's private env file. Sixteen sources
+were `ok` (`allego`, `arnold-clark`, `blink`, `char-gy`, `chargeplace-scotland`,
+`chargepoint`, `evology`, `evolt`, `fastned`, `gridserve`, `ionity`, `osprey`,
+`pogo`, `shell`, `source`, `urban-fox`) and `evyve` was in rate-limit backoff on
+the shared Eco-Movement origin. Four failures or stalls were diagnosed directly
+from the collector host:
+
+1. **Monta** stalled at 92 locations (`complete = 0`) because `page=N` is
+   ignored by Monta's cursor API; verified `per_page=100&after=<after>` advances
+   across pages cleanly.
+2. **3ti** returned HTTP 204 on its retired single Fuuse UUID; replaced with the
+   five active Fuuse site endpoints published on 3ti's open-data page.
+3. **ubitricity** returned HTTP 401 since ~23 December 2026 after Eco-Movement
+   consolidated ubitricity into `shell` (`X-Total-Count: 12900`); removed from
+   `collection.toml` to preserve Eco-Movement quota.
+4. **GeniePoint** continued to return HTTP 403 (`Server: awselb/2.0`) from the
+   Oracle Cloud host IP while returning HTTP 200 (`X-Total-Count: 283`) from a
+   residential IP.
+
+Ten additional open UK feeds (`amey`, `bright-green`, `clenergy`, `ev-dot`,
+`go-zero`, `mer`, `mfg`, `park-recharge`, `roam` and `scottishpower`) were
+independently verified HTTP 200 from the collector host and added to
+`collection.toml`, bringing the curated allowlist to 30 sources. InstaVolt's
+exchanged Token C (`OCPI_FEED_INSTAVOLT_TOKEN`) is staged in the host's private
+env file pending InstaVolt's `x-api-key`.
 
 ### Deployed audit — 28 October 2026
 

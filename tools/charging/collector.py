@@ -12,6 +12,7 @@ import argparse
 import json
 import math
 import os
+import re
 import sqlite3
 import threading
 import time
@@ -26,9 +27,11 @@ from urllib.request import Request, build_opener
 from check_feeds import NoRedirect, headers_for, safe_url
 
 MAX_BYTES = 2 * 1024 * 1024
+MAX_FETCH_BYTES = 4 * 1024 * 1024
 MAX_ROWS = 20_000
 MAX_PAGES = 200
 PAGE_SIZE = 100
+CURSOR_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 CONNECTORS = {"IEC_62196_T2": 1, "IEC_62196_T2_COMBO": 2, "CHADEMO": 4, "DOMESTIC_G": 8}
 STATUSES = {"AVAILABLE", "CHARGING", "RESERVED", "BLOCKED", "INOPERATIVE", "OUTOFORDER"}
 
@@ -82,15 +85,25 @@ def simple_tariff(row, now):
     if not isinstance(element, dict) or element.get("restrictions"):
         return None
     components = element.get("price_components", [])
-    if (
-        not isinstance(components, list)
-        or len(components) != 1
-        or not isinstance(components[0], dict)
-    ):
+    if not isinstance(components, list) or not components:
         return None
-    part = components[0]
-    price, vat = number(part.get("price")), number(part.get("vat"))
-    if part.get("type") != "ENERGY" or price is None or vat is None:
+    energy = None
+    for part in components:
+        if not isinstance(part, dict):
+            return None
+        price = number(part.get("price"))
+        if price is None or price < 0:
+            return None
+        if part.get("type") == "ENERGY":
+            if energy is not None:
+                return None
+            energy = part
+        elif price != 0:
+            return None
+    if energy is None:
+        return None
+    price, vat = number(energy.get("price")), number(energy.get("vat"))
+    if price is None or vat is None:
         return None
     if not 0 <= price <= 10 or not 0 <= vat <= 100:
         return None
@@ -310,14 +323,23 @@ class Store:
         }
 
 
-RESPONSE_SHAPES = {"ocpi", "array", "locations-key"}
+RESPONSE_SHAPES = {
+    "ocpi",
+    "array",
+    "locations-key",
+    "by-module",
+    "by-module-locations",
+    "by-module-tariffs",
+}
 
 
 def rows_from(body, shape):
     """The record list for a response shape, or None when the body does not match it.
 
     "ocpi" is the standard envelope; "array" is a bare JSON list of records;
-    "locations-key" is an object whose "locations" member is the list.
+    "locations-key" is an object whose "locations" member is the list;
+    "by-module-locations" / "by-module-tariffs" read nested OCPI module envelopes
+    from ``{"data": {"locations": {...}, "tariffs": {...}}}``.
     """
     if shape == "array":
         return body if isinstance(body, list) else None
@@ -326,9 +348,36 @@ def rows_from(body, shape):
     if shape == "locations-key":
         rows = body.get("locations")
         return rows if isinstance(rows, list) else None
+    if shape in {"by-module-locations", "by-module-tariffs"}:
+        module = shape.removeprefix("by-module-")
+        outer = body.get("data")
+        inner = outer.get(module) if isinstance(outer, dict) else None
+        if not isinstance(inner, dict) or inner.get("status_code", 1000) != 1000:
+            return None
+        return inner.get("data")
     if body.get("status_code", 1000) != 1000:
         return None
     return body.get("data")
+
+
+def cursor_from(body):
+    """Extract a validated opaque cursor from Monta-style meta.pagination.
+
+    Returns ``None`` when there are no more pages, a validated cursor token
+    when ``has_more`` is true, or ``""`` when ``has_more`` is true but the
+    cursor is missing or invalid so the caller can fail safely.
+    """
+    if not isinstance(body, dict):
+        return None
+    meta = body.get("meta")
+    pag = meta.get("pagination") if isinstance(meta, dict) else None
+    if not isinstance(pag, dict) or pag.get("has_more") is not True:
+        return None
+    after = pag.get("after")
+    if isinstance(after, bool) or after is None:
+        return ""
+    token = str(after)
+    return token if CURSOR_RE.fullmatch(token) else ""
 
 
 def fetch_page(url, headers, shape="ocpi"):
@@ -337,28 +386,29 @@ def fetch_page(url, headers, shape="ocpi"):
     try:
         with build_opener(NoRedirect()).open(request, timeout=20) as response:
             if response.headers.get("Content-Encoding", "identity") != "identity":
-                return 0, None, None
+                return 0, None, None, None
             length = response.headers.get("Content-Length", "")
-            if length.isdigit() and int(length) > MAX_BYTES:
-                return 0, None, None
+            if length.isdigit() and int(length) > MAX_FETCH_BYTES:
+                return 0, None, None, None
             data = bytearray()
             start = time.monotonic()
-            while len(data) < MAX_BYTES and time.monotonic() - start < 20:
-                chunk = response.read1(min(8192, MAX_BYTES - len(data)))
+            while len(data) < MAX_FETCH_BYTES and time.monotonic() - start < 20:
+                chunk = response.read1(min(8192, MAX_FETCH_BYTES - len(data)))
                 if not chunk:
-                    rows = rows_from(json.loads(data), shape)
+                    body = json.loads(data)
+                    rows = rows_from(body, shape)
                     if rows is None:
-                        return 0, None, None
+                        return 0, None, None, None
                     total = response.headers.get("X-Total-Count", "")
-                    return 200, rows, int(total) if total.isdigit() else None
+                    return 200, rows, int(total) if total.isdigit() else None, cursor_from(body)
                 data.extend(chunk)
     except HTTPError as exc:
         code = exc.code
         exc.close()
-        return code, None, None
+        return code, None, None, None
     except (OSError, ValueError, RecursionError):
         pass
-    return 0, None, None
+    return 0, None, None, None
 
 
 class Collector:
@@ -371,19 +421,26 @@ class Collector:
         for profile in profiles:
             feed = self.feeds[profile["id"]]
             for kind in ("locations", "tariffs"):
-                url = feed.get(kind + "_url", "")
-                if not url:
+                primary = feed.get(kind + "_url", "")
+                extras = feed.get("extra_" + kind + "_urls", [])
+                if not isinstance(extras, list):
+                    raise ValueError("Invalid extra feed URLs")
+                urls = [u for u in [primary, *extras] if u]
+                if not urls:
                     continue
-                if not safe_url(url):
+                if any(not isinstance(u, str) or not safe_url(u) for u in urls):
                     raise ValueError("Unsafe configured feed URL")
                 self.jobs.append(
                     dict(
                         feed=feed,
                         profile=profile,
                         kind=kind,
-                        url=url,
+                        urls=urls,
+                        url_index=0,
                         offset=0,
+                        rows=0,
                         pages=0,
+                        cursor=None,
                         due=0,
                         generation=0,
                     )
@@ -391,7 +448,8 @@ class Collector:
 
     def step(self, now):
         for job in sorted(self.jobs, key=lambda j: j["due"]):
-            origin = urlsplit(job["url"]).netloc
+            current_url = job["urls"][job["url_index"]]
+            origin = urlsplit(current_url).netloc
             if job["due"] > now or self.origin_due.get(origin, 0) > now:
                 continue
             f, p = job["feed"], job["profile"]
@@ -408,16 +466,29 @@ class Collector:
             gap = max(31, p.get("request_interval_seconds", 125))
             self.origin_due[origin] = now + gap
             job["due"] = now + gap
-            if job["offset"] == 0:
+            if job["url_index"] == 0 and job["offset"] == 0 and job["pages"] == 0:
                 job["generation"] = now
             shape = f.get("response_shape", "ocpi")
             if shape not in RESPONSE_SHAPES:
                 raise ValueError("Unknown response shape")
+            fetch_shape = f"by-module-{job['kind']}" if shape == "by-module" else shape
             # An unpaginated feed returns its whole network in one bounded body
-            # (MAX_BYTES), so one response is the complete sweep.
-            unpaged = f.get("pagination") == "none"
+            # (MAX_FETCH_BYTES), so one response is the complete sweep.
+            pagination = f.get("pagination", "offset")
+            if pagination not in {"offset", "cursor", "none"}:
+                raise ValueError("Unknown pagination mode")
+            unpaged = pagination == "none"
             if unpaged:
-                url, limit = job["url"], MAX_ROWS
+                url, limit = current_url, MAX_ROWS
+            elif pagination == "cursor":
+                param = f.get("page_size_parameter", "per_page")
+                if param not in {"limit", "per_page"}:
+                    raise ValueError("Unknown pagination parameter")
+                query = {param: PAGE_SIZE}
+                if job["cursor"] is not None:
+                    query["after"] = job["cursor"]
+                url = urlunsplit(urlsplit(current_url)._replace(query=urlencode(query)))
+                limit = PAGE_SIZE
             else:
                 param = f.get("page_size_parameter", "limit")
                 if param not in {"limit", "per_page"}:
@@ -425,31 +496,74 @@ class Collector:
                 query = {param: PAGE_SIZE, "offset": job["offset"]}
                 if param == "per_page":
                     query = {param: PAGE_SIZE, "page": job["pages"] + 1}
-                url = urlunsplit(urlsplit(job["url"])._replace(query=urlencode(query)))
+                url = urlunsplit(urlsplit(current_url)._replace(query=urlencode(query)))
                 limit = PAGE_SIZE
-            status, rows, total = self.fetch(url, headers, shape)
+            fetched = self.fetch(url, headers, fetch_shape)
+            if len(fetched) == 4:
+                status, rows, total, next_cursor = fetched
+            else:
+                status, rows, total = fetched
+                next_cursor = None
+            bad_cursor = pagination == "cursor" and (
+                next_cursor == ""
+                or (next_cursor is not None and (next_cursor == job["cursor"] or not rows))
+            )
             if (
                 status != 200
                 or not isinstance(rows, list)
                 or len(rows) > limit
-                or (not unpaged and not rows and total is not None and job["offset"] < total)
+                or bad_cursor
+                or (
+                    pagination == "offset"
+                    and not rows
+                    and total is not None
+                    and job["offset"] < total
+                )
             ):
                 self.store.outcome(f, "rate-limited" if status == 429 else "fetch-failed", now)
                 if status == 429:
                     self.origin_due[origin] = now + 3600
                 # An interrupted sweep restarts; never delete the old complete snapshot.
-                job.update(offset=0, pages=0, due=now + max(3600, p.get("refresh_seconds", 600)))
+                job.update(
+                    url_index=0,
+                    offset=0,
+                    rows=0,
+                    pages=0,
+                    cursor=None,
+                    due=now + max(3600, p.get("refresh_seconds", 600)),
+                )
                 return True
-            # A provider may cap pages below our requested size. Its total takes
-            # precedence over a short page (char.gy returns at most 50 rows).
-            complete = unpaged or (
-                job["offset"] + len(rows) >= total if total is not None else len(rows) < PAGE_SIZE
-            )
+            if unpaged:
+                url_done = True
+            elif pagination == "cursor":
+                url_done = next_cursor is None
+            else:
+                # A provider may cap pages below our requested size. Its total takes
+                # precedence over a short page (char.gy returns at most 50 rows).
+                url_done = (
+                    job["offset"] + len(rows) >= total
+                    if total is not None
+                    else len(rows) < PAGE_SIZE
+                )
+            last_url = job["url_index"] + 1 >= len(job["urls"])
+            complete = url_done and last_url
             self.store.ingest(f, job["kind"], rows, job["generation"], now, complete)
             job["pages"] += 1
             job["offset"] += len(rows)
-            if complete or job["pages"] >= MAX_PAGES or job["offset"] >= MAX_ROWS:
-                job.update(offset=0, pages=0, due=now + max(300, p.get("refresh_seconds", 600)))
+            job["rows"] += len(rows)
+            if url_done and not last_url:
+                job.update(url_index=job["url_index"] + 1, offset=0, cursor=None)
+            elif pagination == "cursor":
+                job["cursor"] = next_cursor
+            if complete or job["pages"] >= MAX_PAGES or job["rows"] >= MAX_ROWS:
+                job.update(
+                    url_index=0,
+                    offset=0,
+                    rows=0,
+                    pages=0,
+                    cursor=None,
+                    due=now + max(300, p.get("refresh_seconds", 600)),
+                )
             return True
         return False
 
