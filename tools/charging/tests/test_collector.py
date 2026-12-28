@@ -335,6 +335,153 @@ class CollectorTests(unittest.TestCase):
         outcomes = {s["id"]: s["outcome"] for s in self.view()["sources"]}
         self.assertEqual(outcomes["test"], "credential-configuration")
 
+    def test_zero_fee_placeholders_price_while_nonzero_fees_remain_rejected(self):
+        t = tariff()
+        t["elements"][0]["price_components"] = [
+            {"type": "FLAT", "price": 0, "vat": 20},
+            {"type": "ENERGY", "price": 0.5, "vat": 20},
+            {"type": "TIME", "price": 0, "vat": 20},
+        ]
+        self.assertEqual(c.simple_tariff(t, 100), 60)
+        t["elements"][0]["price_components"].append({"type": "ENERGY", "price": 0.4, "vat": 20})
+        self.assertIsNone(c.simple_tariff(t, 100))
+        bad = tariff()
+        bad["elements"][0]["price_components"] = [
+            {"type": "FLAT", "price": -0.1, "vat": 20},
+            {"type": "ENERGY", "price": 0.5, "vat": 20},
+        ]
+        self.assertIsNone(c.simple_tariff(bad, 100))
+
+    def test_cursor_pagination_advances_and_guards_against_loops(self):
+        f = dict(self.feed, pagination="cursor", page_size_parameter="per_page")
+        self.store.ingest(f, "locations", [location("old")], 1, 50, True)
+        fetch = Mock(
+            side_effect=[
+                (200, [location("p1")], None, "1383934"),
+                (200, [location("p2")], None, None),
+            ]
+        )
+        collector = c.Collector(self.store, [f], [{"id": "test"}], {}, fetch)
+        self.assertTrue(collector.step(100))
+        self.assertEqual(fetch.call_args.args[0], "https://example.com/locations?per_page=100")
+        self.assertFalse(self.view(100)["sources"][0]["complete"])
+        self.assertTrue(collector.step(225))
+        self.assertEqual(
+            fetch.call_args.args[0], "https://example.com/locations?per_page=100&after=1383934"
+        )
+        view = self.view(225)
+        self.assertTrue(view["sources"][0]["complete"])
+        self.assertEqual(
+            {loc["id"] for loc in view["locations"]}, {"test:GB:TST:p1", "test:GB:TST:p2"}
+        )
+
+        # A repeated cursor must abort the sweep and keep the previous complete snapshot.
+        loop_fetch = Mock(
+            side_effect=[
+                (200, [location("a")], None, "same"),
+                (200, [location("b")], None, "same"),
+            ]
+        )
+        loop_collector = c.Collector(self.store, [f], [{"id": "test"}], {}, loop_fetch)
+        loop_collector.step(1000)
+        loop_collector.step(1125)
+        self.assertEqual(self.view(1125)["sources"][0]["outcome"], "fetch-failed")
+        self.assertGreaterEqual(loop_collector.jobs[0]["due"], 4725)
+
+        # A malformed cursor or empty page with has_more=true must also abort safely.
+        for bad in [(200, [location("c")], None, ""), (200, [], None, "next-token")]:
+            bad_collector = c.Collector(
+                self.store, [f], [{"id": "test"}], {}, Mock(return_value=bad)
+            )
+            bad_collector.step(2000)
+            self.assertEqual(self.view(2000)["sources"][0]["outcome"], "fetch-failed")
+            self.assertEqual(
+                {loc["id"] for loc in self.view(2000)["locations"]},
+                {"test:GB:TST:p1", "test:GB:TST:p2", "test:GB:TST:a"},
+            )
+
+    def test_cursor_from_validates_shape_and_characters(self):
+        self.assertEqual(
+            c.cursor_from({"meta": {"pagination": {"has_more": True, "after": 308783}}}),
+            "308783",
+        )
+        self.assertIsNone(
+            c.cursor_from({"meta": {"pagination": {"has_more": False, "after": 308783}}})
+        )
+        self.assertEqual(
+            c.cursor_from({"meta": {"pagination": {"has_more": True, "after": True}}}),
+            "",
+        )
+        self.assertEqual(
+            c.cursor_from({"meta": {"pagination": {"has_more": True, "after": "bad/url?x=1"}}}),
+            "",
+        )
+        self.assertEqual(
+            c.cursor_from({"meta": {"pagination": {"has_more": True}}}),
+            "",
+        )
+
+    def test_by_module_response_shape_collects_locations_and_tariffs(self):
+        body = {
+            "data": {
+                "locations": {"status_code": 1000, "data": [location()]},
+                "tariffs": {"status_code": 1000, "data": [tariff()]},
+            }
+        }
+        self.assertEqual(c.rows_from(body, "by-module-locations"), [location()])
+        self.assertEqual(c.rows_from(body, "by-module-tariffs"), [tariff()])
+        self.assertIsNone(
+            c.rows_from(
+                {"data": {"locations": {"status_code": 2000, "data": []}}}, "by-module-locations"
+            )
+        )
+        f = dict(
+            self.feed,
+            tariffs_url="https://example.com/locations",
+            pagination="none",
+            response_shape="by-module",
+        )
+        fetch = Mock(side_effect=[(200, [location()], None), (200, [tariff()], None)])
+        collector = c.Collector(self.store, [f], [{"id": "test"}], {}, fetch)
+        collector.step(100)
+        self.assertEqual(fetch.call_args.args[2], "by-module-locations")
+        collector.step(225)
+        self.assertEqual(fetch.call_args.args[2], "by-module-tariffs")
+        self.assertEqual(self.view(225)["locations"][0]["connectors"][0]["pencePerKwh"], 60)
+
+    def test_multi_url_source_retains_earlier_sites_until_final_url_completes(self):
+        f = dict(
+            self.feed,
+            extra_locations_urls=["https://example.com/locations-2"],
+        )
+        self.store.ingest(f, "locations", [location("stale")], 1, 50, True)
+        fetch = Mock(
+            side_effect=[
+                (200, [location("site-1")], 1),
+                (200, [location("site-2")], 1),
+            ]
+        )
+        collector = c.Collector(self.store, [f], [{"id": "test"}], {}, fetch)
+        self.assertTrue(collector.step(100))
+        view1 = self.view(100)
+        self.assertFalse(view1["sources"][0]["complete"])
+        self.assertIn("test:GB:TST:stale", {loc["id"] for loc in view1["locations"]})
+        self.assertTrue(collector.step(225))
+        view2 = self.view(225)
+        self.assertTrue(view2["sources"][0]["complete"])
+        self.assertEqual(
+            {loc["id"] for loc in view2["locations"]},
+            {"test:GB:TST:site-1", "test:GB:TST:site-2"},
+        )
+
+    def test_committed_collection_profiles_build_valid_collector(self):
+        root = Path(__file__).resolve().parents[1]
+        feeds = tomllib.loads((root / "feeds.toml").read_text())["feed"]
+        profiles = tomllib.loads((root / "collection.toml").read_text())["collect"]
+        collector = c.Collector(self.store, feeds, profiles, {}, Mock())
+        self.assertGreaterEqual(len(profiles), 25)
+        self.assertTrue(all(job["urls"] for job in collector.jobs))
+
     def test_stale_or_expired_price_is_removed_without_losing_location(self):
         self.store.ingest(self.feed, "locations", [location()], 1, 100, True)
         self.store.ingest(self.feed, "tariffs", [tariff()], 1, 100, True)

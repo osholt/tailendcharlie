@@ -1,11 +1,11 @@
 # UK public charging open-data feed register
 
-Research date: **11 October 2026**, Europe/London. Weev access-route review: **13 October 2026**. Refs #970; parent #969.
+Research date: **11 October 2026**, Europe/London. Weev access-route review: **13 October 2026**. Live audit, mailbox follow-up and open-feed expansion: **27 December 2026**. Refs #970; parent #969.
 Companion to [the charging-data decision](fuel-and-charging-data-decision.md#chargers).
 
-This register records **65 network, platform and legacy-name entries**, including
+This register records **68 network, platform and legacy-name entries**, including
 all the names in the issue, with aliases combined where appropriate. It identifies
-nine anonymously working locations samples. It is a verified record of the
+19 anonymously working locations samples. It is a verified record of the
 observations below, **not a verified census of every current legal CPO**, nor a
 certification that any feed meets every statutory requirement.
 
@@ -66,31 +66,25 @@ The [National Chargepoint Registry was withdrawn on 28 November 2024](https://ww
 
 These counts are mutually exclusive **register-entry counts**, not sums of legal
 operators or independent datasets. Seven entries describe platforms/host networks,
-and one is a legacy name; the other 57 are network entries. Networks can overlap.
+and two are legacy names (EVC, now ROAM Charging; and ZeroNet); the other 59 are
+network entries. Networks can overlap.
 
 | Outcome | Entries | Interpretation |
 | --- | ---: | --- |
-| `open-and-working` | 9 | Anonymous HTTP 200 with exactly one recognizable Location; no completeness claim |
-| `needs-key` | 19 | Key, login, or access-request route; actual credential type can remain unknown |
-| `basic-auth` | 1 | Osprey: Basic access reported by OSM; not independently authenticated |
-| `published-but-failing` | 1 | MFG: request timed out on this check |
-| `not-published` | 32 | No verified statutory feed URL found within reviewed sources |
-| `published-not-sampled` | 3 | Publication exists, but the bounded check cannot establish a usable sample |
-| **Total** | **65** | |
+| `open-and-working` | 19 | Anonymous HTTP 200 with working UK Location observations; no completeness claim |
+| `needs-key` | 24 | Key, login, or access-request route; includes active authenticated feeds and pending requests |
+| `basic-auth` | 1 | Osprey: Basic authentication verified and collecting in production |
+| `published-but-failing` | 0 | MFG EV Power recovered on 27 December 2026 |
+| `not-published` | 21 | No verified statutory feed URL found within reviewed sources |
+| `published-not-sampled` | 3 | Publication exists, but format or bulk delivery prevents OCPI ingestion without bespoke support |
+| **Total** | **68** | |
 
-The sixth category prevents bulk-only publications, skipped oversized responses
-and unresolved publication links from being misleadingly called failed APIs.
+The sixth category prevents bulk-only publications, non-OCPI schemas and
+unresolved publication links from being misleadingly called failed APIs.
 
-- **Working samples:** 3ti / Papilio (one published site), Arnold Clark Charge, char.gy, ChargePlace Scotland, Evolt
-  Network, GeniePoint, Monta, PoGo Charge and Urban Fox.
-- **Key/access requests:** Allego, Believ, Blink, BP Pulse, ChargePoint CMS, Evology, EVYVE,
-  Fastned, GRIDSERVE, InstaVolt, IONITY, Lidl, RAW Charging, EVPoint,
-  Sainsbury's Smart Charge, Shell Recharge /
-  ubitricity, Source EV, Weev and Zest. Osprey is separately Basic. Wenea also gets
-  a draft asking for a paginated API; its publicly linked ZIP was not downloaded.
-- **Published but not sampled:** Clenergy EV and EV Dot returned HTTP 200 with
-  Content-Length above 64 KiB; their bodies were skipped, so this does **not** prove
-  they ignore pagination. Wenea exposes a bulk ZIP.
+- **Working anonymous samples (19):** 3ti / Papilio (five active Fuuse sites), Amey EV Charging (Trafford, Manchester and Walsall), Arnold Clark Charge, BrightGreen, char.gy, ChargePlace Scotland, Clenergy EV, EV Dot (BMM Networks), Evolt Network (SWARCO E.Connect), GeniePoint (Equans — reachable from a residential IP; HTTP 403 from the collector host), Go Zero, Mer, MFG EV Power, Monta, Park & Recharge, PoGo Charge, ROAM Charging (formerly EVC), ScottishPower Recharge and Urban Fox.
+- **Key/access routes (24):** Active authenticated production feeds: Allego, Blink, ChargePoint CMS, Evology, EVYVE, Fastned, GRIDSERVE, IONITY, Shell Recharge (now consolidating ubitricity) and Source EV (plus Osprey via Basic auth). Retired duplicate token: ubitricity (HTTP 401 after Eco-Movement merged its estate into Shell Recharge). Onboarding in progress: InstaVolt (OCPI 2.1.1 credentials handshake complete / Token C stored; awaiting missing `x-api-key`). Pending requests/access routes: Believ, BP Pulse, Connected Kerb, ESB Energy / ecars, EVPoint, EZO (EasyGo), Lidl, Pod (Pod Point), RAW Charging, Sainsbury's Smart Charge, Weev and Zest.
+- **Published but not sampled (3):** JOLT (Reference Data API uses a query-string `apiKey` and omits top-level location IDs), Qwello (custom non-OCPI `groupsFull`/`groupsStatus` schema) and Wenea (bulk ZIP; support escalated the paginated API request on 12 November 2026).
 
 ## Register
 
@@ -113,60 +107,62 @@ not deduplicated physical sites; Be.EV's 600 is its published lower bound.
 <!-- register:start -->
 | Operator | Open-data page | Feed base URL | Format / OCPI | Modules (documented) | EVSE status | kWh tariffs | Auth | Terms | Sites approx | Checked / result | Sources |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| [3ti / Papilio](https://3ti.co.uk/) | [Page](https://3ti.co.uk/3ti-public-charge-points/) | [https://api.fuuse.io/opendata/](https://api.fuuse.io/opendata/) | OCPI-shaped JSON (site-specific) / unknown | locations, tariffs | observed | not-observed (separate tariff sample); location references-only | none | Not found | 7 | 2026-10-13: open-and-working; Anonymous site-specific Location HTTP 200; EVSE status and tariff references; X-Total-Count 1; no Link | [1](https://3ti.co.uk/) [2](https://3ti.co.uk/3ti-public-charge-points/) |
+| [3ti / Papilio](https://3ti.co.uk/) | [Page](https://3ti.co.uk/3ti-public-charge-points/) | [https://api.fuuse.io/opendata/](https://api.fuuse.io/opendata/) | OCPI-shaped JSON (site-specific) / unknown | locations, tariffs | observed | not-observed (separate tariff sample); location references-only | none | Not found | 6 | 2026-12-27: open-and-working; Replaced retired site UUID (HTTP 204) with 5 active Fuuse site endpoints published on operator page; Raigmore, Riverbridge and Salford verified HTTP 200 | [1](https://3ti.co.uk/) [2](https://3ti.co.uk/3ti-public-charge-points/) |
 | [Allego](https://www.allego.eu/) | [Page](https://www.allego.eu/charge-point-data/) | [https://open-chargepoints.com/api/ocpi/cpo/2.2.1/](https://open-chargepoints.com/api/ocpi/cpo/2.2.1/) | OCPI JSON / 2.2.1 (URL; guide calls it 2.2) | locations, tariffs, statuses | unknown | unknown | emailed-key | Request form and UK GDPR notice | unknown | 2026-10-19: needs-key; Eco-Movement issued an access token 2026-10-19 by 1Password share; credential loaded, not yet sampled | [1](https://www.allego.eu/charge-point-data/) |
+| [Amey EV Charging](https://evc.amey.co.uk/charging) | [Page](https://evc.amey.co.uk/open-data-access) | [https://api.fuuse.io/opendata/](https://api.fuuse.io/opendata/) | OCPI-shaped JSON / unknown | locations, tariffs | observed | references-only | none | No feed-specific acceptance shown on publication page | 47 | 2026-12-27: open-and-working; Published Fuuse links for Trafford (HTTP 200, X-Total-Count 47 from collector host), Manchester and Walsall | [1](https://evc.amey.co.uk/charging) [2](https://evc.amey.co.uk/open-data-access) |
 | [APCOA Charging](https://www.apcoa.co.uk/ev-charging/) | — | — | unknown / unknown | unknown | unknown | unknown | unknown | Not found | unknown | 2026-10-11: not-published; No statutory feed URL found in reviewed sources; no feed request | [1](https://www.apcoa.co.uk/ev-charging/) |
 | [Applegreen Electric](https://www.applegreenfastcharge.com/) | — | — | unknown / unknown | unknown | unknown | unknown | unknown | Not found | unknown | 2026-10-11: not-published; No statutory feed URL found in reviewed sources; no feed request | [1](https://www.applegreenfastcharge.com/) |
 | [Arnold Clark Charge](https://www.arnoldclark.com/charge) | [Page](https://www.arnoldclark.com/charge) | [https://api.fuuse.io/opendata/e6397b95-1624-49cd-824d-ab2f9dfe7294/](https://api.fuuse.io/opendata/e6397b95-1624-49cd-824d-ab2f9dfe7294/) | OCPI-shaped JSON / unknown | locations, tariffs | observed | not-observed | none | No feed-specific acceptance shown on publication page | 126 | 2026-10-11: open-and-working; HTTP 200; one-location-observed; X-Total-Count 126; Link present | [1](https://www.arnoldclark.com/charge) |
-| [Be.EV](https://be-ev.co.uk/) | [Page](https://be-ev.co.uk/public-charge-point-regulations/) | — | unknown / unknown | unknown | unknown | unknown | unknown | Not found | 600 | 2026-10-11: not-published; No statutory feed URL found in reviewed sources; no feed request | [1](https://be-ev.co.uk/) [2](https://be-ev.co.uk/public-charge-point-regulations/) |
+| [Be.EV](https://be-ev.co.uk/) | [Page](https://be-ev.co.uk/public-charge-point-regulations/) | — | unknown / unknown | unknown | unknown | unknown | unknown | Not found | 680 | 2026-12-27: not-published; No statutory feed URL found in reviewed sources; runs on Fuuse and acquired Mer UK public network in Feb 2026 | [1](https://be-ev.co.uk/) [2](https://be-ev.co.uk/public-charge-point-regulations/) [3](https://fuuse.io/be-ev) [4](https://be-ev.co.uk/about-us/news/beev-triples-footprint-with-acquisition-of-mer-s-uk-public-charging-network/) |
 | [Believ (Liberty Charge)](https://www.believ.com/) | [Page](https://www.believ.com/open-data/) | [https://api.believ.com/](https://api.believ.com/) | Custom JSON EVSE lookup / unknown | evses (embedded location and tariffs) | observed (authenticated single EVSE) | observed (numeric ENERGY price; single EVSE) | token | Developer portal registration/login; larger-data request form | unknown | 2026-10-16: needs-key; Account verified 2026-10-16; credentials not generated because the API cannot enumerate the network | [1](https://www.believ.com/open-data/) [2](https://api.believ.com/) [3](https://www.believ.com/press-releases/liberty-charge-rebrands-to-believ/) [4](https://api.believ.com/register) [5](https://api.believ.com/doc) |
 | [Blink (EB Charging / Electric Blue)](https://blinkcharging.com/en-gb) | [Page](https://blinkcharging.com/en-gb/getintouch/blink-open-data-request) | [https://open-chargepoints.com/api/ocpi/cpo/2.2.1/](https://open-chargepoints.com/api/ocpi/cpo/2.2.1/) | OCPI JSON / 2.2.1 (URL; guide calls it 2.2) | locations, tariffs, statuses | unknown | unknown | emailed-key | Request form; sharing personal data with Eco-Movement disclosed | unknown | 2026-10-16: needs-key; Eco-Movement issued an access token 2026-10-12 by 1Password share; credential not yet loaded or sampled | [1](https://blinkcharging.com/en-gb/getintouch/blink-open-data-request) [2](https://developers.eco-movement.com/docs/eco-movement-pcpr-api-user-guide) [3](https://developers.eco-movement.com/reference/get-all-locations-pcpr-api) [4](https://ir.blinkcharging.com/sec-filings/all-sec-filings/content/0001493152-22-011169/0001493152-22-011169.pdf) [5](https://developers.eco-movement.com/reference/getting-started-data-api) [6](https://developers.eco-movement.com/reference/get-tariffs-pcpr-api) [7](https://developers.eco-movement.com/reference/get-statuses-pcpr-api) |
 | [BP Pulse](https://www.bppulse.co.uk/) | [Page](https://www.bppulse.co.uk/help-centre/charging/faq/public-charge-point-regulations) | [https://open-chargepoints.com/api/ocpi/cpo/2.2.1/](https://open-chargepoints.com/api/ocpi/cpo/2.2.1/) | OCPI JSON / 2.2.1 (URL; guide calls it 2.2) | locations, tariffs, statuses | unknown | unknown | emailed-key | Not found | unknown | 2026-10-11: needs-key; HTTP 307/401; http-error | [1](https://www.bppulse.co.uk/help-centre/charging/faq/public-charge-point-regulations) [2](https://developers.eco-movement.com/docs/eco-movement-pcpr-api-user-guide) [3](https://developers.eco-movement.com/reference/get-all-locations-pcpr-api) [4](https://wiki.openstreetmap.org/wiki/EV_charge_points_in_the_United_Kingdom) [5](https://www.bppulse.com/en-gb/help-and-support/contact) [6](https://developers.eco-movement.com/reference/getting-started-data-api) [7](https://developers.eco-movement.com/reference/get-tariffs-pcpr-api) [8](https://developers.eco-movement.com/reference/get-statuses-pcpr-api) |
+| [BrightGreen](https://bright.green/) | [Page](https://bright.green/open-data/) | [https://connect.bright.green/ocpp/](https://connect.bright.green/ocpp/) | OCPI-shaped JSON / unknown | locations, tariffs | not-observed | observed | none | No feed-specific acceptance shown on publication page | 8 | 2026-12-27: open-and-working; HTTP 200 from collector host; 15 locations (8 UK normalizable) and 12 tariffs (11 unconditional GBP ENERGY with explicit 20% VAT) | [1](https://bright.green/open-data/) |
 | [char.gy](https://char.gy/) | [Page](https://help.char.gy/support/solutions/articles/77000576948-public-charge-point-regulations-2023) | [https://char.gy/open-ocpi/](https://char.gy/open-ocpi/) | OCPI-shaped JSON / unknown | locations, tariffs | not-observed | observed | none | No feed-specific acceptance shown on publication page | 5962 | 2026-10-11: open-and-working; HTTP 200; one-location-observed; X-Total-Count 5962; Link present | [1](https://help.char.gy/support/solutions/articles/77000576948-public-charge-point-regulations-2023) |
 | [ChargeMyStreet](https://chargemystreet.co.uk/) | — | — | unknown / unknown | unknown | unknown | unknown | unknown | Not found | unknown | 2026-10-11: not-published; No statutory feed URL found in reviewed sources; no feed request | [1](https://chargemystreet.co.uk/) |
 | [ChargePlace Scotland](https://chargeplacescotland.org/) | [Page](https://chargeplacescotland.org/network-performance-2/) | [https://info.smartcharging.uk/public_feed/locations/2463](https://info.smartcharging.uk/public_feed/locations/2463) | OCPI-shaped JSON / unknown | locations, tariffs | observed | observed | none | No feed-specific acceptance shown on publication page | 1479 | 2026-10-11: open-and-working; HTTP 200; one-location-observed; X-Total-Count 1479 | [1](https://chargeplacescotland.org/network-performance-2/) |
 | [ChargePoint CMS (platform networks)](https://www.chargepoint.com/en-gb) | [Page](https://www.chargepoint.com/en-gb/blog/navigating-uk-public-charging-regulations-guide-charge-point-operators) | [https://open-chargepoints.com/api/ocpi/cpo/2.2.1/](https://open-chargepoints.com/api/ocpi/cpo/2.2.1/) | OCPI JSON / 2.2.1 (URL; guide calls it 2.2) | locations, tariffs, statuses | observed | references-only | emailed-key | Not found | 327 | 2026-10-16: needs-key; Eco-Movement issued an access token 2026-10-12 by 1Password share; credential not yet loaded or sampled | [1](https://www.chargepoint.com/en-gb/blog/navigating-uk-public-charging-regulations-guide-charge-point-operators) [2](https://docs.google.com/forms/d/e/1FAIpQLSeJ9Z3dyMdsBjaQ3pj9F3aOAXE4jstoHFBxwVq3wxs5lU5JLg/viewform) [3](https://developers.eco-movement.com/reference/getting-started-data-api) [4](https://developers.eco-movement.com/reference/get-tariffs-pcpr-api) [5](https://developers.eco-movement.com/reference/get-statuses-pcpr-api) |
 | [CityEV / EVopencard (platform networks)](https://cityev.net/) | — | — | unknown / unknown | unknown | unknown | unknown | unknown | Not found | unknown | 2026-10-11: not-published; No statutory feed URL found in reviewed sources; no feed request | [1](https://cityev.net/faqs/) [2](https://cityev.net/evopencard-app/) |
-| [Clenergy EV](https://www.clenergy-ev.com/) | [Page](https://www.clenergy-ev.com/open-data/) | [https://api.clenergy.online/development/pcpr/](https://api.clenergy.online/development/pcpr/) | OCPI-shaped JSON / unknown | locations, tariffs | unknown | unknown | none | No feed-specific acceptance shown on publication page | unknown | 2026-10-11: published-not-sampled; HTTP 200; oversize-body-skipped | [1](https://www.clenergy-ev.com/open-data/) |
-| [Connected Kerb](https://connectedkerb.com/) | — | — | unknown / unknown | unknown | unknown | unknown | unknown | Not found | unknown | 2026-10-11: not-published; No statutory feed URL found in reviewed sources; no feed request | [1](https://connectedkerb.com/) [2](https://wiki.openstreetmap.org/wiki/EV_charge_points_in_the_United_Kingdom) |
+| [Clenergy EV](https://www.clenergy-ev.com/) | [Page](https://www.clenergy-ev.com/open-data/) | [https://api.clenergy.online/development/pcpr/](https://api.clenergy.online/development/pcpr/) | OCPI-shaped JSON / unknown | locations, tariffs | observed | references-only | none | No feed-specific acceptance shown on publication page | 1401 | 2026-12-27: open-and-working; HTTP 200 unpaged 2.24 MB from collector host; 1411 locations (1401 UK normalizable) with EVSE status and tariff refs; 130 tariffs without VAT field | [1](https://www.clenergy-ev.com/open-data/) |
+| [Connected Kerb](https://connectedkerb.com/) | [Page](https://api.cpms.connectedkerb.co.uk/api-docs) | [https://api.cpms.connectedkerb.co.uk/](https://api.cpms.connectedkerb.co.uk/) | OCPI-like JSON (charging-pools and tariffs) / 2.2.1 (path) | locations, tariffs | unknown | unknown | emailed-key | Not found | unknown | 2026-12-27: needs-key; Emailed access request yields token for api.cpms.connectedkerb.co.uk charging-pools and tariffs API; request pending | [1](https://connectedkerb.com/) [2](https://api.cpms.connectedkerb.co.uk/api-docs) [3](https://wiki.openstreetmap.org/wiki/EV_charge_points_in_the_United_Kingdom) |
 | [Dragon Charging](https://dragoncharging.co.uk/) | — | — | unknown / unknown | unknown | unknown | unknown | unknown | Not found | unknown | 2026-10-11: not-published; No statutory feed URL found in reviewed sources; no feed request | [1](https://dragoncharging.co.uk/) |
 | [E.ON Drive](https://www.eonenergy.com/electric-vehicle-charging.html) | — | — | unknown / unknown | unknown | unknown | unknown | unknown | Not found | unknown | 2026-10-11: not-published; No statutory feed URL found in reviewed sources; no feed request | [1](https://www.eonenergy.com/electric-vehicle-charging.html) |
-| [ESB Energy / ESB ecars (UK and NI)](https://www.esbenergy.co.uk/ev) | — | — | unknown / unknown | unknown | unknown | unknown | unknown | Not found | unknown | 2026-10-11: not-published; No statutory feed URL found in reviewed sources; no feed request | [1](https://www.esbenergy.co.uk/ev) [2](https://data.gov.ie/en_GB/dataset/esb-ev-public-charging-network) |
-| [EV Dot (BMM Networks)](https://www.bmmnetworks.co.uk/) | [Page](https://www.bmmnetworks.co.uk/open-data/) | [https://api.evdot.clenergy.online/development/pcpr/](https://api.evdot.clenergy.online/development/pcpr/) | OCPI-shaped JSON / unknown | locations, tariffs | unknown | unknown | none | No feed-specific acceptance shown on publication page | unknown | 2026-10-11: published-not-sampled; HTTP 200; oversize-body-skipped | [1](https://www.bmmnetworks.co.uk/open-data/) |
-| [EVC](https://www.evc.co.uk/) | — | — | unknown / unknown | unknown | unknown | unknown | unknown | Not found | unknown | 2026-10-11: not-published; No statutory feed URL found in reviewed sources; no feed request | [1](https://www.evc.co.uk/) |
+| [ESB Energy / ESB ecars (UK and NI)](https://www.esbenergy.co.uk/ev) | [Page](https://www.esbenergy.co.uk/ev) | [https://open-chargepoints.com/api/ocpi/cpo/2.2.1/](https://open-chargepoints.com/api/ocpi/cpo/2.2.1/) | OCPI JSON / 2.2.1 (URL; guide calls it 2.2) | locations, tariffs, statuses | unknown | unknown | emailed-key | Request form; sharing personal data with Eco-Movement disclosed | unknown | 2026-12-27: needs-key; Verified PCPR Data Request Google Form on esbenergy.co.uk/ev routes to Eco-Movement; token not yet requested | [1](https://www.esbenergy.co.uk/ev) [2](https://docs.google.com/forms/d/e/1FAIpQLSfAe5GBI7djZfhpr-yq1QBpb6oSs2dF1rG4SxIYK7rj9AVnHw/viewform) |
+| [EV Dot (BMM Networks)](https://www.bmmnetworks.co.uk/) | [Page](https://www.bmmnetworks.co.uk/open-data/) | [https://api.evdot.clenergy.online/development/pcpr/](https://api.evdot.clenergy.online/development/pcpr/) | OCPI-shaped JSON / unknown | locations, tariffs | observed | references-only | none | No feed-specific acceptance shown on publication page | 118 | 2026-12-27: open-and-working; HTTP 200 unpaged 208 KB from collector host; 118 UK normalizable locations with EVSE status and tariff refs; 10 tariffs without VAT field | [1](https://www.bmmnetworks.co.uk/open-data/) |
+| [EVC](https://www.evc.co.uk/) | — | — | unknown / unknown | unknown | unknown | unknown | unknown | Not found | unknown | 2026-12-27: not-published; Rebranded to ROAM Charging (covered by roam feed at data.evc.ninja) | [1](https://www.evc.co.uk/) [2](https://www.roamcharging.com/news/evc-is-now-roam) |
 | [Evology](https://evologyparking.com/) | [Page](https://evologyparking.com/open-data/) | [https://opendata.evologyparking.com/evcharging/](https://opendata.evologyparking.com/evcharging/) | OCPI-shaped JSON / unknown | locations | observed | references-only | emailed-key | Submission accepts Privacy Policy and Terms and Conditions and processing for the enquiry | 15 | 2026-10-28: needs-key; Issued token verified: HTTP 200; 15 UK Location objects with EVSE status and tariff references; 110051 bytes; no total-count or pagination header | [1](https://evologyparking.com/open-data/) |
 | [Evolt Network (SWARCO E.Connect)](https://evoltnetwork.co.uk/) | [Page](https://evoltnetwork.co.uk/faqs/) | [https://info.smartcharging.uk/public_feed/locations/3666](https://info.smartcharging.uk/public_feed/locations/3666) | OCPI-shaped JSON / unknown | locations, tariffs | observed | observed | none | No feed-specific acceptance shown on publication page | 710 | 2026-10-11: open-and-working; HTTP 200; one-location-observed; X-Total-Count 710 | [1](https://evoltnetwork.co.uk/faqs/) |
 | [EVPoint / EG on the move](https://www.eg-otm.com/ev-charging/) | [Page](https://www.chargepoint.com/en-gb/blog/navigating-uk-public-charging-regulations-guide-charge-point-operators) | — | unknown / unknown | unknown | unknown | unknown | unknown | Request form; access and reuse conditions not verified | unknown | 2026-10-11: needs-key; ChargePoint request form explicitly lists this network; endpoint and credentials pending | [1](https://www.eg-otm.com/ev-charging/) [2](https://www.chargepoint.com/en-gb/blog/navigating-uk-public-charging-regulations-guide-charge-point-operators) [3](https://docs.google.com/forms/d/e/1FAIpQLSeJ9Z3dyMdsBjaQ3pj9F3aOAXE4jstoHFBxwVq3wxs5lU5JLg/viewform) |
 | [EVYVE](https://evyve.co.uk/) | [Page](https://evyve.co.uk/) | [https://open-chargepoints.com/api/ocpi/cpo/2.2.1/](https://open-chargepoints.com/api/ocpi/cpo/2.2.1/) | OCPI JSON / 2.2.1 (URL; guide calls it 2.2) | locations, tariffs, statuses | observed | numeric ENERGY observed (separate sample; not joined) | emailed-key | Request form; data-use conditions not stated on homepage | 223 | 2026-10-15: needs-key; Location/status verified 13 October; tariff sample 15 October HTTP 307 then 200; numeric GBP ENERGY price with explicit VAT; tariff count 15; connector join not verified | [1](https://evyve.co.uk/) [2](https://developers.eco-movement.com/docs/eco-movement-pcpr-api-user-guide) [3](https://developers.eco-movement.com/reference/get-all-locations-pcpr-api) [4](https://developers.eco-movement.com/reference/getting-started-data-api) [5](https://developers.eco-movement.com/reference/get-tariffs-pcpr-api) [6](https://developers.eco-movement.com/reference/get-statuses-pcpr-api) |
-| [EZO (EasyGo)](https://ezo.co.uk/) | — | — | unknown / unknown | unknown | unknown | unknown | unknown | Not found | unknown | 2026-10-11: not-published; No statutory feed URL found in reviewed sources; no feed request | [1](https://ezo.co.uk/news/ezo-begins-rollout-in-scotland/) [2](https://scotlandchargers.ezo.co.uk/infrastructure-faqs) [3](https://ezo.co.uk/support/) |
+| [EZO (EasyGo)](https://ezo.co.uk/) | [Page](https://ezo.co.uk/regulations-compliance/) | [https://open-chargepoints.com/api/ocpi/cpo/2.2.1/](https://open-chargepoints.com/api/ocpi/cpo/2.2.1/) | OCPI JSON / 2.2.1 (URL; guide calls it 2.2) | locations, tariffs, statuses | unknown | unknown | emailed-key | Request form; sharing personal data with Eco-Movement disclosed | unknown | 2026-12-27: needs-key; Verified PCPR Data Request Google Form on ezo.co.uk/regulations-compliance/ routes to Eco-Movement; token not yet requested | [1](https://ezo.co.uk/news/ezo-begins-rollout-in-scotland/) [2](https://scotlandchargers.ezo.co.uk/infrastructure-faqs) [3](https://ezo.co.uk/regulations-compliance/) [4](https://docs.google.com/forms/d/e/1FAIpQLSepF9L_17D1xBib2vG3KTekh95PFWQQhr6QTA9E9T87pjr4dQ/viewform) |
 | [Fastned](https://www.fastnedcharging.com/en-gb) | [Page](https://www.fastnedcharging.com/en-gb/uk-open-data) | [https://uk-public.api.fastned.nl/uk-public/ocpi/cpo/2.2.1/](https://uk-public.api.fastned.nl/uk-public/ocpi/cpo/2.2.1/) | OCPI JSON / 2.2.1d2 (access email) | locations, tariffs | observed | observed (separate tariff sample; not location-matched) | emailed-key | Fair-use policy: attribution, adapted-data notice, revocable licence, indemnity; access implies agreement | 42 | 2026-10-11: needs-key; Authenticated locations and tariffs HTTP 200; one Location with status and tariff IDs; separate numeric ENERGY tariff; Location count 42 and Link present | [1](https://www.fastnedcharging.com/en-gb/uk-open-data) [2](https://form.typeform.com/to/y9Adcjqe) |
 | [FOR EV](https://forev.co.uk/) | — | — | unknown / unknown | unknown | unknown | unknown | unknown | Not found | unknown | 2026-10-11: not-published; No statutory feed URL found in reviewed sources; no feed request | [1](https://forev.co.uk/) |
 | [Fuuse (platform networks)](https://fuuse.io/) | [Page](https://fuuse.io/blog/public-charge-point-regulations) | — | OCPI-shaped JSON (tenant dependent) / unknown | locations, tariffs | unknown | unknown | unknown | Not found | unknown | 2026-10-11: not-published; No statutory feed URL found in reviewed sources; no feed request | [1](https://fuuse.io/blog/public-charge-point-regulations) [2](https://content.fuuse.io/hubfs/User%20Guides%20and%20Onboarding%20Support/Customer%20Journeys%20-%20F-MK-0066-V2.pdf) [3](https://content.fuuse.io/hubfs/User%20Guides%20and%20Onboarding%20Support/Customer%20Journeys%20-%20F-MK-0066-V2.pdf) |
 | [GeniePoint (Equans)](https://www.equans.co.uk/drivers-geniepoint) | [Page](https://www.equans.co.uk/drivers-geniepoint/open-data) | [https://opendata.geniepoint.co.uk/](https://opendata.geniepoint.co.uk/) | OCPI-shaped JSON / unknown | locations, tariffs | observed | references-only | none | No feed-specific acceptance shown on publication page | 306 | 2026-10-11: open-and-working; HTTP 200; one Location with EVSE status and tariff IDs | [1](https://www.equans.co.uk/drivers-geniepoint/open-data) [2](https://drivers.geniepoint.co.uk/open-data) |
-| [Go Zero](https://www.gozerocharge.com/) | [Page](https://gozerocharge.com/public-charge-point-open-data/) | — | unknown / unknown | unknown | unknown | unknown | unknown | Not found | unknown | 2026-10-11: not-published; No statutory feed URL found in reviewed sources; no feed request | [1](https://www.gozerocharge.com/) [2](https://gozerocharge.com/public-charge-point-open-data/) [3](https://wiki.openstreetmap.org/wiki/EV_charge_points_in_the_United_Kingdom) [4](https://www.gozerocharge.com/public-charge-point-open-data) |
+| [Go Zero](https://www.gozerocharge.com/) | [Page](https://cpo-data.gozerocharge.network/) | [https://ocpi.gozerocharge.com/api/v1/ocpi/](https://ocpi.gozerocharge.com/api/v1/ocpi/) | OCPI JSON / 2.2.1 (locations path) | locations, tariffs | observed | references-only | none | No feed-specific acceptance shown on publication page | 55 | 2026-12-27: open-and-working; HTTP 200 from collector host; X-Total-Count 55 with Link pagination; EVSE status and time-restricted tariffs observed | [1](https://www.gozerocharge.com/) [2](https://cpo-data.gozerocharge.network/) |
 | [GRIDSERVE (Electric Highway)](https://www.gridserve.com/) | [Page](https://www.gridserve.com/open-data/) | [https://api.gridserve.com/ocpi/v1/](https://api.gridserve.com/ocpi/v1/) | OCPI 2.2.1 Location objects as a bare JSON array (no envelope) / unknown | locations | documented | documented | emailed-key | API/fair-use acceptance required; terms assert data IP/confidentiality and restrictions; clarify statutory reuse rights | unknown | 2026-10-16: needs-key; Authenticated HTTP 200; whole network in one 2.0 MB bare array (237 locations, 2710 EVSEs, tariff_ids on every connector); limit/offset ignored; collecting ok in production 2026-10-16 | [1](https://www.gridserve.com/open-data/) [2](https://www.gridserve.com/wp-content/uploads/2024/11/GRIDSERVE-PCPR-API-Developer-Documentation.pdf) [3](https://www.gridserve.com/wp-content/uploads/2024/11/GRIDSERVE-PCPR-Open-Data-Onboarding-Information.pdf) [4](https://www.gridserve.com/ecotricity-completes-electric-highway-sale-to-gridserve/) [5](https://www.gridserve.com/legal-area/open-data-api-terms-and-conditions/) |
-| [InstaVolt](https://instavolt.co.uk/) | [Page](https://instavolt.co.uk/public-charge-point-regulation-data/) | — | OCPI (documented) / 2.1.1 (agreement; not negotiated) | locations | unknown | unknown | emailed-key | Page requires a signed Open Data Agreement before credentials | unknown | 2026-10-11: needs-key; Access requested; agreement received 2026-10-14; unsigned; no endpoint or credentials issued | [1](https://instavolt.co.uk/public-charge-point-regulation-data/) |
+| [InstaVolt](https://instavolt.co.uk/) | [Page](https://instavolt.co.uk/public-charge-point-regulation-data/) | [https://emsp-data-aggregator.prod.emsp.instavolt.co.uk/data-aggregator/emsp/](https://emsp-data-aggregator.prod.emsp.instavolt.co.uk/data-aggregator/emsp/) | OCPI JSON / 2.1.1 (negotiated via /versions) | locations, credentials | unknown | unknown | emailed-key | Signed Open Data Agreement (12-month term); OGL reuse for Open Data | unknown | 2026-12-27: needs-key; Signed agreement returned 2026-10-16; Token A received 2026-11-02; OCPI 2.1.1 /versions, /2.1.1 and POST /credentials succeeded (Token C stored), but /2.1.1/locations returns HTTP 401 pending missing x-api-key header from InstaVolt | [1](https://instavolt.co.uk/public-charge-point-regulation-data/) |
 | [IONITY](https://www.ionity.eu/) | [Page](https://www.ionity.eu/open-data-request) | [https://open-chargepoints.com/api/ocpi/cpo/2.2.1/](https://open-chargepoints.com/api/ocpi/cpo/2.2.1/) | OCPI JSON / 2.2.1 (URL; guide calls it 2.2) | locations, tariffs, statuses | observed | numeric ENERGY observed (separate sample; not joined) | emailed-key | Request form and personal-data processing notice | 83 | 2026-10-15: needs-key; Location/status verified 13 October; tariff sample 15 October HTTP 307 then 200; numeric GBP ENERGY price with explicit VAT; tariff count 4; connector join not verified | [1](https://www.ionity.eu/open-data-request) [2](https://developers.eco-movement.com/docs/eco-movement-pcpr-api-user-guide) [3](https://developers.eco-movement.com/reference/get-all-locations-pcpr-api) [4](https://developers.eco-movement.com/reference/getting-started-data-api) [5](https://developers.eco-movement.com/reference/get-tariffs-pcpr-api) [6](https://developers.eco-movement.com/reference/get-statuses-pcpr-api) |
 | [Joju Charging](https://www.jojusolar.co.uk/) | — | — | unknown / unknown | unknown | unknown | unknown | unknown | Not found | unknown | 2026-10-11: not-published; No statutory feed URL found in reviewed sources; no feed request | [1](https://www.jojusolar.co.uk/a-10-million-kwh-milestone-joju-and-mer-ev-charging/) [2](https://play.google.com/store/apps/details?id=com.jojucharging) |
-| [JOLT](https://joltcharge.com/uk/) | — | — | unknown / unknown | unknown | unknown | unknown | unknown | Not found | unknown | 2026-10-11: not-published; No statutory feed URL found in reviewed sources; no feed request | [1](https://joltcharge.com/uk/) |
+| [JOLT](https://joltcharge.com/uk/) | [Page](https://support.joltcharge.com/hc/en-gb/articles/27955558493207-UK-Public-Charge-Point-Regulations-Open-Data-Request) | [https://api.joltcharge.com/v1/uk/public/](https://api.joltcharge.com/v1/uk/public/) | Custom OCPI-like JSON (locations array; lowercase status; query apiKey) / unknown | locations, tariffs | observed | references-only | token | Public Reference Data API article; extended open data by email request | 65 | 2026-12-27: published-not-sampled; Published help article exposes Reference Data API (65 UK locations, 104 KB) via query apiKey; omits top-level location id and uses lowercase status | [1](https://joltcharge.com/uk/) [2](https://support.joltcharge.com/hc/en-gb/articles/27955558493207-UK-Public-Charge-Point-Regulations-Open-Data-Request) |
 | [Lidl](https://www.lidl.co.uk/c/electric-vehicle-charging/s10022527) | [Page](https://www.chargepoint.com/en-gb/blog/navigating-uk-public-charging-regulations-guide-charge-point-operators) | — | unknown / unknown | unknown | unknown | unknown | unknown | Request form; access and reuse conditions not verified | unknown | 2026-10-11: needs-key; ChargePoint request form explicitly lists this network; endpoint and credentials pending | [1](https://www.lidl.co.uk/c/electric-vehicle-charging/s10022527) [2](https://www.chargepoint.com/en-gb/blog/navigating-uk-public-charging-regulations-guide-charge-point-operators) [3](https://docs.google.com/forms/d/e/1FAIpQLSeJ9Z3dyMdsBjaQ3pj9F3aOAXE4jstoHFBxwVq3wxs5lU5JLg/viewform) |
-| [Mer](https://uk.mer.eco/) | — | — | unknown / unknown | unknown | unknown | unknown | unknown | Not found | unknown | 2026-10-11: not-published; No statutory feed URL found in reviewed sources; no feed request | [1](https://uk.mer.eco/) |
-| [MFG EV Power](https://www.motorfuelgroup.com/) | [Page](https://www.motorfuelgroup.com/ev-power/) | [https://opendata.motorfuelgroup.net/](https://opendata.motorfuelgroup.net/) | OCPI-shaped JSON / unknown | locations, tariffs | unknown | unknown | none | No feed-specific acceptance shown on publication page | unknown | 2026-10-11: published-but-failing; HTTP no response; timeout | [1](https://www.motorfuelgroup.com/ev-power/) |
-| [Monta (platform networks)](https://monta.com/uk/) | [Page](https://docs.public-api.monta.com/reference/get-open-data-locations) | [https://public-api.monta.com/api/v1/open-data/](https://public-api.monta.com/api/v1/open-data/) | OCPI JSON / 2.2.1 (documented) | locations | observed | references-only | none | Bearer UI shown in API docs, but one location returned anonymously; feed-specific terms unverified | unknown | 2026-10-11: open-and-working; HTTP 200; one-location-observed | [1](https://docs.public-api.monta.com/reference/get-open-data-locations) |
+| [Mer](https://uk.mer.eco/) | [Page](https://uk.mer.eco/live-charge-point-data/) | [https://uk.mer.eco/wp-json/ozev/v1/](https://uk.mer.eco/wp-json/ozev/v1/) | Nested OCPI 2.2.1 JSON (data.locations and data.tariffs) / 2.2.1 | locations, tariffs | observed | references-only | none | No feed-specific acceptance shown on publication page | 180 | 2026-12-27: open-and-working; HTTP 200 from collector host; 764 KB combined envelope with 180 UK normalizable locations and 61 tariffs | [1](https://uk.mer.eco/) [2](https://uk.mer.eco/live-charge-point-data/) |
+| [MFG EV Power](https://www.motorfuelgroup.com/) | [Page](https://www.motorfuelgroup.com/ev-power/) | [https://opendata.motorfuelgroup.net/](https://opendata.motorfuelgroup.net/) | OCPI-shaped JSON / unknown | locations, tariffs | observed | observed | none | No feed-specific acceptance shown on publication page | 608 | 2026-12-27: open-and-working; HTTP 200 unpaged 2.05 MB from collector host; 608 UK normalizable locations with EVSE status and tariff refs; 3 GBP ENERGY tariffs with explicit 20% VAT | [1](https://www.motorfuelgroup.com/ev-power/) |
+| [Monta (platform networks)](https://monta.com/uk/) | [Page](https://docs.public-api.monta.com/reference/get-open-data-locations) | [https://public-api.monta.com/api/v1/open-data/](https://public-api.monta.com/api/v1/open-data/) | OCPI JSON / 2.2.1 (documented) | locations | observed | references-only | none | Bearer UI shown in API docs, but locations returned anonymously; feed-specific terms unverified | unknown | 2026-12-27: open-and-working; HTTP 200; cursor pagination via meta.pagination.after and has_more verified (previous page= parameter was ignored and repeated page 1) | [1](https://docs.public-api.monta.com/reference/get-open-data-locations) |
 | [Osprey](https://www.ospreycharging.co.uk/) | [Page](https://www.ospreycharging.co.uk/post/consumer-charge-point-regulations) | [https://apigw.ospreycharging.co.uk/portal/backend/opendata/](https://apigw.ospreycharging.co.uk/portal/backend/opendata/) | Object with OCPI 2.2.1 locations[] and a non-OCPI camelCase tariffs[] / unknown | locations | unknown | unknown | basic | Not found | unknown | 2026-10-16: basic-auth; Authenticated HTTP 200; whole network in one 1.8 MB object (409 locations, 2813 EVSEs); limit/offset ignored; tariffs not OCPI so not priced; collecting ok in production 2026-10-16 | [1](https://www.ospreycharging.co.uk/post/consumer-charge-point-regulations) [2](https://wiki.openstreetmap.org/wiki/EV_charge_points_in_the_United_Kingdom) |
-| [Park & Recharge](https://parkrecharge.com/) | [Page](https://parkrecharge.com/public-charging/) | — | unknown / unknown | unknown | unknown | unknown | unknown | Not found | unknown | 2026-10-11: not-published; No statutory feed URL found in reviewed sources; no feed request | [1](https://parkrecharge.com/public-charging/) |
+| [Park & Recharge](https://parkrecharge.com/) | [Page](https://parkrecharge.com/public-charging/) | [https://ocpi.hubeleon.net/ocpi/public/2.2.1/](https://ocpi.hubeleon.net/ocpi/public/2.2.1/) | OCPI JSON / 2.2.1 (URL) | locations, tariffs | observed | observed | none | No registration required per operator page | 304 | 2026-12-27: open-and-working; HTTP 200 from collector host; X-Total-Count 304 locations and 351 tariffs with Link pagination and explicit 20% VAT | [1](https://parkrecharge.com/public-charging/) |
 | [Plug-N-Go](https://plug-n-go.com/) | — | — | unknown / unknown | unknown | unknown | unknown | unknown | Not found | unknown | 2026-10-11: not-published; No statutory feed URL found in reviewed sources; no feed request | [1](https://plug-n-go.com/) |
-| [Pod (Pod Point)](https://podenergy.com/) | — | — | unknown / unknown | unknown | unknown | unknown | unknown | Not found | unknown | 2026-10-11: not-published; No statutory feed URL found in reviewed sources; no feed request | [1](https://podenergy.com/) |
+| [Pod (Pod Point)](https://podenergy.com/) | [Page](https://podenergy.com/contact-us) | [https://open-chargepoints.com/api/ocpi/cpo/2.2.1/](https://open-chargepoints.com/api/ocpi/cpo/2.2.1/) | OCPI JSON / 2.2.1 (URL; guide calls it 2.2) | locations, tariffs, statuses | unknown | unknown | emailed-key | Request form; sharing personal data with Eco-Movement disclosed | unknown | 2026-12-27: needs-key; Verified PCPR Data Request Google Form on podenergy.com/contact-us routes to Eco-Movement; token not yet requested | [1](https://podenergy.com/) [2](https://podenergy.com/contact-us) [3](https://docs.google.com/forms/d/e/1FAIpQLScNZ1BAAvtnlg407DU3Xaxqsrvg7kJ5XPsBX9DPQWJMQKTSWA/viewform) |
 | [PoGo Charge](https://pogocharge.com/) | [Page](https://pogocharge.com/faqs/) | [https://info.smartcharging.uk/public_feed/locations/4009](https://info.smartcharging.uk/public_feed/locations/4009) | OCPI-shaped JSON / unknown | locations, tariffs | observed | observed | none | No feed-specific acceptance shown on publication page | 161 | 2026-10-11: open-and-working; HTTP 200; one-location-observed; X-Total-Count 161 | [1](https://pogocharge.com/faqs/) |
 | [Project EV (platform networks)](https://www.projectev.co.uk/) | — | — | unknown / unknown | unknown | unknown | unknown | unknown | Not found | unknown | 2026-10-11: not-published; No statutory feed URL found in reviewed sources; no feed request | [1](https://www.projectev.co.uk/) |
-| [Qwello](https://qwello.uk/) | — | — | unknown / unknown | unknown | unknown | unknown | unknown | Not found | unknown | 2026-10-11: not-published; No statutory feed URL found in reviewed sources; no feed request | [1](https://qwello.uk/) |
+| [Qwello](https://qwello.uk/) | — | [https://api.qwello.eu/springspinne/v1/](https://api.qwello.eu/springspinne/v1/) | Custom JSON (groupsFull and groupsStatus) / unknown | locations | observed | not-observed | none | Not found | 106 | 2026-12-27: published-not-sampled; HTTP 200 (366 KB) from collector host on custom non-OCPI groupsFull/groupsStatus format; requires custom adapter | [1](https://qwello.uk/) |
 | [RAW Charging](https://rawcharging.com/) | [Page](https://www.chargepoint.com/en-gb/blog/navigating-uk-public-charging-regulations-guide-charge-point-operators) | — | unknown / unknown | unknown | unknown | unknown | unknown | Request form; access and reuse conditions not verified | unknown | 2026-10-11: needs-key; ChargePoint request form explicitly lists this network; endpoint and credentials pending | [1](https://rawcharging.com/) [2](https://www.chargepoint.com/en-gb/blog/navigating-uk-public-charging-regulations-guide-charge-point-operators) [3](https://docs.google.com/forms/d/e/1FAIpQLSeJ9Z3dyMdsBjaQ3pj9F3aOAXE4jstoHFBxwVq3wxs5lU5JLg/viewform) |
 | [Revive (West of England)](https://travelwest.info/electric-vehicles/charging-points/) | — | — | unknown / unknown | unknown | unknown | unknown | unknown | Not found | unknown | 2026-10-11: not-published; No statutory feed URL found in reviewed sources; no feed request | [1](https://travelwest.info/electric-vehicles/charging-points/) |
-| [ROAM Charging](https://www.roamcharging.com/) | — | — | unknown / unknown | unknown | unknown | unknown | unknown | Not found | unknown | 2026-10-11: not-published; No statutory feed URL found in reviewed sources; no feed request | [1](https://www.roamcharging.com/) |
+| [ROAM Charging](https://www.roamcharging.com/) | [Page](https://www.roamcharging.com/news/evc-is-now-roam) | [https://data.evc.ninja/public/v1/](https://data.evc.ninja/public/v1/) | OCPI JSON / 2.2.1 | locations, tariffs | observed | references-only | none | No feed-specific acceptance shown | 402 | 2026-12-27: open-and-working; HTTP 200 unpaged 1.27 MB from collector host; 402 UK normalizable locations with EVSE status and tariff refs; 736 tariffs without VAT field | [1](https://www.roamcharging.com/) [2](https://www.roamcharging.com/news/evc-is-now-roam) |
 | [Sainsbury's Smart Charge](https://smartcharge.co.uk/) | [Page](https://smartcharge.co.uk/faq) | — | unknown / unknown | unknown | unknown | unknown | unknown | Not found | unknown | 2026-10-11: needs-key; Endpoint supplied on request; authentication mechanism unknown | [1](https://smartcharge.co.uk/faq) |
-| [ScottishPower Recharge](https://www.scottishpower.co.uk/electric-vehicle-charging) | — | — | unknown / unknown | unknown | unknown | unknown | unknown | Not found | unknown | 2026-10-11: not-published; No statutory feed URL found in reviewed sources; no feed request | [1](https://www.scottishpower.co.uk/electric-vehicle-charging) |
-| [Shell Recharge / ubitricity](https://www.shell.co.uk/electric-vehicle-charging.html) | [Page](https://www.shell.co.uk/electric-vehicle-charging/shell-recharge-open-data-request.html) | [https://open-chargepoints.com/api/ocpi/cpo/2.2.1/](https://open-chargepoints.com/api/ocpi/cpo/2.2.1/) | OCPI JSON / 2.2.1 (URL; guide calls it 2.2) | locations, tariffs, statuses | unknown | unknown | emailed-key | Contact-details form; data-use terms not displayed in readable page | unknown | 2026-10-16: needs-key; Eco-Movement issued a Shell Recharge token 2026-10-16 by 1Password share (ubitricity has its own); credential loaded, not yet sampled | [1](https://www.shell.co.uk/electric-vehicle-charging/shell-recharge-open-data-request.html) [2](https://developers.eco-movement.com/docs/eco-movement-pcpr-api-user-guide) [3](https://developers.eco-movement.com/reference/get-all-locations-pcpr-api) [4](https://wiki.openstreetmap.org/wiki/EV_charge_points_in_the_United_Kingdom) [5](https://developers.eco-movement.com/reference/getting-started-data-api) [6](https://developers.eco-movement.com/reference/get-tariffs-pcpr-api) [7](https://developers.eco-movement.com/reference/get-statuses-pcpr-api) |
-| [ubitricity (Shell group)](https://www.shell.co.uk/electric-vehicle-charging.html) | [Page](https://www.shell.co.uk/electric-vehicle-charging/shell-recharge-open-data-request.html) | [https://open-chargepoints.com/api/ocpi/cpo/2.2.1/](https://open-chargepoints.com/api/ocpi/cpo/2.2.1/) | OCPI JSON / 2.2.1 (URL; guide calls it 2.2) | locations, tariffs, statuses | unknown | unknown | emailed-key | Contact-details form; data-use terms not displayed in readable page | unknown | 2026-10-16: needs-key; Eco-Movement issued a separate ubitricity token alongside Shell 2026-10-16 by 1Password share; credential loaded, not yet sampled | [1](https://www.shell.co.uk/electric-vehicle-charging/shell-recharge-open-data-request.html) [2](https://developers.eco-movement.com/docs/eco-movement-pcpr-api-user-guide) [3](https://developers.eco-movement.com/reference/get-all-locations-pcpr-api) [4](https://wiki.openstreetmap.org/wiki/EV_charge_points_in_the_United_Kingdom) [5](https://developers.eco-movement.com/reference/getting-started-data-api) [6](https://developers.eco-movement.com/reference/get-tariffs-pcpr-api) [7](https://developers.eco-movement.com/reference/get-statuses-pcpr-api) |
+| [ScottishPower Recharge](https://www.scottishpower.co.uk/electric-vehicle-charging) | [Page](https://www.scottishpower.co.uk/electric-vehicle-charging) | [https://api.fuuse.io/opendata/e11a667d-c56a-468f-b8d3-a50b41628292/](https://api.fuuse.io/opendata/e11a667d-c56a-468f-b8d3-a50b41628292/) | OCPI-shaped JSON / unknown | locations, tariffs | observed | references-only | none | No feed-specific acceptance shown on publication page | 65 | 2026-12-27: open-and-working; HTTP 200 from collector host; X-Total-Count 65 locations with Link pagination and EVSE status | [1](https://www.scottishpower.co.uk/electric-vehicle-charging) |
+| [Shell Recharge / ubitricity](https://www.shell.co.uk/electric-vehicle-charging.html) | [Page](https://www.shell.co.uk/electric-vehicle-charging/shell-recharge-open-data-request.html) | [https://open-chargepoints.com/api/ocpi/cpo/2.2.1/](https://open-chargepoints.com/api/ocpi/cpo/2.2.1/) | OCPI JSON / 2.2.1 (URL; guide calls it 2.2) | locations, tariffs, statuses | observed | references-only | emailed-key | Contact-details form; data-use terms not displayed in readable page | 12900 | 2026-12-27: needs-key; Authenticated HTTP 200 from collector host; X-Total-Count 12900 (now includes consolidated ubitricity estate) | [1](https://www.shell.co.uk/electric-vehicle-charging/shell-recharge-open-data-request.html) [2](https://developers.eco-movement.com/docs/eco-movement-pcpr-api-user-guide) [3](https://developers.eco-movement.com/reference/get-all-locations-pcpr-api) [4](https://wiki.openstreetmap.org/wiki/EV_charge_points_in_the_United_Kingdom) [5](https://developers.eco-movement.com/reference/getting-started-data-api) [6](https://developers.eco-movement.com/reference/get-tariffs-pcpr-api) [7](https://developers.eco-movement.com/reference/get-statuses-pcpr-api) |
+| [ubitricity (Shell group)](https://www.shell.co.uk/electric-vehicle-charging.html) | [Page](https://www.shell.co.uk/electric-vehicle-charging/shell-recharge-open-data-request.html) | [https://open-chargepoints.com/api/ocpi/cpo/2.2.1/](https://open-chargepoints.com/api/ocpi/cpo/2.2.1/) | OCPI JSON / 2.2.1 (URL; guide calls it 2.2) | locations, tariffs, statuses | unknown | unknown | emailed-key | Contact-details form; data-use terms not displayed in readable page | unknown | 2026-12-27: needs-key; Separate ubitricity token returns HTTP 401 since ~2026-12-23 after Eco-Movement merged ubitricity into Shell Recharge (X-Total-Count 12900); removed from collection.toml | [1](https://www.shell.co.uk/electric-vehicle-charging/shell-recharge-open-data-request.html) [2](https://developers.eco-movement.com/docs/eco-movement-pcpr-api-user-guide) [3](https://developers.eco-movement.com/reference/get-all-locations-pcpr-api) [4](https://wiki.openstreetmap.org/wiki/EV_charge_points_in_the_United_Kingdom) [5](https://developers.eco-movement.com/reference/getting-started-data-api) [6](https://developers.eco-movement.com/reference/get-tariffs-pcpr-api) [7](https://developers.eco-movement.com/reference/get-statuses-pcpr-api) |
 | [Source EV](https://source-ev.com/) | [Page](https://source-ev.com/legal/request-compliance-data) | [https://open-chargepoints.com/api/ocpi/cpo/2.2.1/](https://open-chargepoints.com/api/ocpi/cpo/2.2.1/) | OCPI JSON / 2.2.1 (URL; guide calls it 2.2) | locations, tariffs, statuses | observed | numeric ENERGY observed (separate sample; not joined) | emailed-key | Form asks for signed agreement and acceptance; OGL-equivalent reuse with attribution | 37 | 2026-10-15: needs-key; Location/status verified 13 October; tariff sample 15 October HTTP 307 then 200; numeric GBP ENERGY price with explicit VAT; tariff count 2; connector join not verified | [1](https://source-ev.com/legal/request-compliance-data) [2](https://developers.eco-movement.com/docs/eco-movement-pcpr-api-user-guide) [3](https://developers.eco-movement.com/reference/get-all-locations-pcpr-api) [4](https://developers.eco-movement.com/reference/getting-started-data-api) [5](https://developers.eco-movement.com/reference/get-tariffs-pcpr-api) [6](https://developers.eco-movement.com/reference/get-statuses-pcpr-api) |
 | [SureCharge (FM Conway)](https://www.fmconway.co.uk/our-services/surecharge) | — | — | unknown / unknown | unknown | unknown | unknown | unknown | Not found | unknown | 2026-10-11: not-published; No statutory feed URL found in reviewed sources; no feed request | [1](https://www.fmconway.co.uk/our-services/surecharge) |
 | [Tesla Supercharger](https://www.tesla.com/en_gb/supercharger) | — | — | unknown / unknown | unknown | unknown | unknown | unknown | Not found | unknown | 2026-10-11: not-published; No statutory feed URL found in reviewed sources; no feed request | [1](https://www.tesla.com/en_gb/support/charging/supercharging-other-evs) [2](https://wiki.openstreetmap.org/wiki/EV_charge_points_in_the_United_Kingdom) |
@@ -176,7 +172,7 @@ not deduplicated physical sites; Be.EV's 600 is its published lower bound.
 | [VendElectric (Rolec platform)](https://www.rolecserv.com/vendelectric) | — | — | unknown / unknown | unknown | unknown | unknown | unknown | Not found | unknown | 2026-10-11: not-published; No statutory feed URL found in reviewed sources; no feed request | [1](https://www.rolecserv.com/vendelectric) |
 | [Wattif EV](https://www.wattifev.com/) | — | — | unknown / unknown | unknown | unknown | unknown | unknown | Not found | unknown | 2026-10-11: not-published; No statutory feed URL found in reviewed sources; no feed request | [1](https://www.wattifev.com/) |
 | [Weev](https://weev.ie/) | [Page](https://api.weev.ie/) | [https://api.weev.ie/](https://api.weev.ie/) | unknown / unknown | unknown | unknown | unknown | token | Free account required for documentation and credential generation; detailed terms not verified | unknown | 2026-10-16: needs-key; Account registered and verified 2026-10-16; documentation read; credentials not generated because no network listing exists | [1](https://weev.ie/open-data) [2](https://api.weev.ie/) |
-| [Wenea](https://wenea.com/uk/) | [Page](https://wenea.com/uk/open-data/) | [https://wenea.com/apilocation/data.zip](https://wenea.com/apilocation/data.zip) | ZIP (contents not downloaded) / unknown | locations, tariffs | documented | documented | none | Open-data policy: attribution, no misrepresentation, access controls; request form | unknown | 2026-10-11: published-not-sampled; Bulk ZIP on linked confirmation page; deliberately not downloaded | [1](https://wenea.com/uk/open-data/) [2](https://wenea.com/uk/thanks-page-open-data/) |
+| [Wenea](https://wenea.com/uk/) | [Page](https://wenea.com/uk/open-data/) | [https://wenea.com/apilocation/data.zip](https://wenea.com/apilocation/data.zip) | ZIP (contents not downloaded) / unknown | locations, tariffs | documented | documented | none | Open-data policy: attribution, no misrepresentation, access controls; request form | unknown | 2026-12-27: published-not-sampled; Support reply 2026-11-12 (found in Spam) confirmed open-data page works and escalated paginated API request to technical team; no follow-up credentials yet | [1](https://wenea.com/uk/open-data/) [2](https://wenea.com/uk/thanks-page-open-data/) |
 | [ZeroNet (Zero Carbon World)](https://zerocarbonworld.org/zero-net/) | — | — | unknown / unknown | unknown | unknown | unknown | unknown | Not found | unknown | 2026-10-11: not-published; No statutory feed URL found in reviewed sources; no feed request | [1](https://zerocarbonworld.org/zero-net/) |
 | [Zest](https://www.zest.uk.com/) | [Page](https://www.zest.uk.com/charge-point-open-data) | — | unknown / unknown | unknown | unknown | unknown | unknown | CC BY 4.0 stated; form accepts privacy policy | unknown | 2026-10-11: needs-key; Data request form; credential mechanism unknown | [1](https://www.zest.uk.com/charge-point-open-data) |
 <!-- register:end -->
@@ -450,6 +446,77 @@ The deployed audit found 18 of 20 sources returning data, two failing sources
 the failure boundaries and rollout status. Earlier survey counts and dates
 remain historical observations.
 
+## Correspondence, live audit and gap closure — 27 December 2026
+
+A full audit of all project and operator mailboxes (including Junk/Spam and
+Archive folders) located two charger-access replies that arrived after the
+28 October review:
+
+- **Wenea (12 November 2026, landed in Spam):** Support confirmed
+  `https://wenea.com/uk/open-data/` is operational and escalated the request for
+  a paginated API (rather than the bulk ZIP) to Wenea's technical team. No API
+  key has been issued yet.
+- **InstaVolt (2 November 2026, Archive):** Following the signed agreement sent
+  on 16 October, InstaVolt supplied the OCPI 2.1.1 Version URL
+  (`https://emsp-data-aggregator.prod.emsp.instavolt.co.uk/data-aggregator/emsp/versions`),
+  `GB` / `HFC` identifiers and Token A, omitting the `x-api-key` header
+  documented in InstaVolt's setup PDF. On 27 December, live checks verified
+  `/versions` (offering `2.1.1` and `1.0`) and `/2.1.1` (`locations`,
+  `credentials`) and completed the OCPI 2.1.1 `POST /2.1.1/credentials`
+  handshake, obtaining `GB` / `INS` Token C (stored privately outside this
+  repository and staged on the collector host). Direct `GET /2.1.1/locations`
+  still returns HTTP 401 `UnauthorizedException` from AWS API Gateway until
+  InstaVolt issues `x-api-key`. InstaVolt's `versions_url`, `locations_url`,
+  `Authorization: Token` header format and `api_key_env` are now recorded in
+  `feeds.toml`, while InstaVolt stays out of `collection.toml` until `x-api-key`
+  arrives and a live locations sample succeeds.
+
+Auditing the running collector on `oracle-relay` (13,994 fresh locations across
+21 configured sources) diagnosed four production defects and led to ten newly
+verified open UK feeds:
+
+- **Monta pagination fix:** `collector.py` previously sent `page=N`, which Monta
+  ignores (repeating the first 92 UK locations indefinitely). Switching Monta to
+  `pagination = "cursor"` (`per_page=100&after=<meta.pagination.after>` when
+  `meta.pagination.has_more` is true, with strict cursor validation and loop
+  guards) advances cleanly through the dataset.
+- **3ti active Fuuse sites:** The previously recorded single Fuuse UUID now
+  returns HTTP 204. The operator page currently publishes six site UUIDs; the
+  five active sites (Raigmore Hospital, Riverbridge House, University of Surrey,
+  East Staffordshire Borough Council, Salford Royal Hospital) are configured as a
+  multi-URL single-source sweep.
+- **ubitricity consolidated into Shell Recharge:** The separate ubitricity token
+  has returned HTTP 401 since ~23 December 2026 while Shell Recharge's feed grew
+  to `X-Total-Count: 12900`. `ubitricity` is removed from `collection.toml` so it
+  no longer consumes shared Eco-Movement origin budget.
+- **GeniePoint collector-host block:** GeniePoint continues to return HTTP 403
+  from the collector host (`Server: awselb/2.0`) while returning HTTP 200
+  (`X-Total-Count: 283`) from a residential IP. It remains an upstream IP/WAF
+  block rather than a parser defect.
+- **Ten newly verified open UK feeds added to `collection.toml`** (each verified
+  HTTP 200 directly from the collector host): **MFG EV Power** (608 UK locations,
+  2.05 MB unpaged, 3 explicit-VAT GBP ENERGY tariffs), **Clenergy EV** (1,401 UK
+  locations, 2.24 MB unpaged, zero overlap with EV Dot), **EV Dot / BMM
+  Networks** (118 UK locations, 208 KB unpaged), **ROAM Charging** (formerly EVC;
+  402 UK locations, 1.27 MB unpaged, spaced 900 s / 1800 s for its `5;w=3600`
+  policy), **Park & Recharge** (304 locations and 351 explicit-VAT tariffs on
+  Hubeleon, with zero-priced placeholder components), **Mer UK** (180 UK
+  locations and 61 tariffs in one 764 KB `by-module` JSON response),
+  **ScottishPower Recharge** (65 locations on Fuuse), **Go Zero** (55 locations
+  and 55 tariffs), **Amey EV Charging** (Trafford 47 verified plus Manchester and
+  Walsall on Fuuse), and **BrightGreen** (8 UK locations and 11 explicit-VAT GBP
+  ENERGY tariffs).
+- **Newly documented key-gated and custom-format routes:** First-party PCPR
+  request forms on **Pod (Pod Point)**, **ESB Energy / ecars** and **EZO
+  (EasyGo)** route to Eco-Movement (`open-chargepoints.com`); **Connected Kerb**
+  issues emailed tokens for `api.cpms.connectedkerb.co.uk`; **Be.EV** runs on
+  Fuuse and acquired Mer UK's public charging network in February 2026; **JOLT**
+  and **Qwello** publish non-OCPI / query-key endpoints recorded as
+  `published-not-sampled` pending bespoke adapter evaluation.
+
+See [the collector audit](charging-collector.md#deployed-audit--27-december-2026)
+for rollout configuration and verification details.
+
 ## Unsent access-request drafts
 
 All drafts below are **from testing@tailendcharlie.app**, for the app operator to
@@ -673,20 +740,111 @@ endpoint URLs, pagination, rate limits and update frequency. Please supply the e
 Thank you,\
 Tail End Charlie
 
-### InstaVolt
+### InstaVolt (x-api-key follow-up)
 
 To: opendata@instavolt.com ([published route](https://instavolt.co.uk/public-charge-point-regulation-data/))\
 From: testing@tailendcharlie.app\
-Subject: PCPR regulation 10 — read-only UK open-data access
+Subject: Re: Technical Support – signed InstaVolt API Licence Agreement (Holt Racing Limited / Tail End Charlie)
 
 Hello InstaVolt open-data team,
 
+Thank you for sending our OCPI 2.1.1 onboarding credentials on 2 November 2026.
+We have completed the OCPI 2.1.1 credentials exchange against your `/versions`,
+`/2.1.1` and `POST /2.1.1/credentials` endpoints and stored our exchanged token.
+
+However, `GET /data-aggregator/emsp/2.1.1/locations` currently returns HTTP 401
+(`UnauthorizedException`) because the `x-api-key` header documented in the
+InstaVolt Open Data Request Process guide was not included in the onboarding
+email. Could you please supply our `x-api-key` privately to
+testing@tailendcharlie.app so we can complete our read-only integration?
+
+Thank you,\
+Tail End Charlie
+
+### Pod (Pod Point) — Eco-Movement request form
+
+To: [Pod Point PCPR Data Request form](https://docs.google.com/forms/d/e/1FAIpQLScNZ1BAAvtnlg407DU3Xaxqsrvg7kJ5XPsBX9DPQWJMQKTSWA/viewform) (linked from [podenergy.com/contact-us](https://podenergy.com/contact-us))\
+From: testing@tailendcharlie.app\
+Subject: PCPR regulation 10 — read-only UK open-data access
+
 Please provide free read-only access under Public Charge Point Regulations 2023
 [regulation 10](https://www.legislation.gov.uk/uksi/2023/1168/regulation/10/made)
-to your public UK locations, connectors, payment methods, EVSE status and tariffs
-(including price per kWh) for Tail End Charlie, a free motorcycle group-riding app
-([tailendcharlie.app](https://tailendcharlie.app)). Please include the OCPI version,
-endpoint URLs, pagination, rate limits and update frequency. Please share the Open Data Agreement for review and identify the feed URLs, supported version and tariff module.
+to Pod Point's public UK locations, connectors, payment methods, EVSE status and
+tariffs (including price per kWh) for Tail End Charlie, a free motorcycle
+group-riding app (https://tailendcharlie.app). Please confirm the Eco-Movement
+OCPI 2.2.1 token scope and supply credentials privately to
+testing@tailendcharlie.app.
+
+Thank you,\
+Tail End Charlie
+
+### ESB Energy / ESB ecars — Eco-Movement request form
+
+To: [ESB PCPR Data Request form](https://docs.google.com/forms/d/e/1FAIpQLSfAe5GBI7djZfhpr-yq1QBpb6oSs2dF1rG4SxIYK7rj9AVnHw/viewform) (linked from [esbenergy.co.uk/ev](https://www.esbenergy.co.uk/ev))\
+From: testing@tailendcharlie.app\
+Subject: PCPR regulation 10 — read-only UK open-data access
+
+Please provide free read-only access under Public Charge Point Regulations 2023
+[regulation 10](https://www.legislation.gov.uk/uksi/2023/1168/regulation/10/made)
+to ESB Energy / ESB ecars public UK locations (GB and Northern Ireland),
+connectors, payment methods, EVSE status and tariffs for Tail End Charlie, a
+free motorcycle group-riding app (https://tailendcharlie.app). Please confirm
+whether GB and Northern Ireland use one token or separate scopes and supply
+credentials privately to testing@tailendcharlie.app.
+
+Thank you,\
+Tail End Charlie
+
+### EZO (EasyGo) — Eco-Movement request form
+
+To: [EZO PCPR Data Request form](https://docs.google.com/forms/d/e/1FAIpQLSepF9L_17D1xBib2vG3KTekh95PFWQQhr6QTA9E9T87pjr4dQ/viewform) (linked from [ezo.co.uk/regulations-compliance/](https://ezo.co.uk/regulations-compliance/))\
+From: testing@tailendcharlie.app\
+Subject: PCPR regulation 10 — read-only UK open-data access
+
+Please provide free read-only access under Public Charge Point Regulations 2023
+[regulation 10](https://www.legislation.gov.uk/uksi/2023/1168/regulation/10/made)
+to EZO's public UK locations (including migrated Scottish sites), connectors,
+payment methods, EVSE status and tariffs for Tail End Charlie, a free motorcycle
+group-riding app (https://tailendcharlie.app). Please supply Eco-Movement OCPI
+2.2.1 credentials privately to testing@tailendcharlie.app.
+
+Thank you,\
+Tail End Charlie
+
+### Connected Kerb
+
+To: Connected Kerb open-data contact ([API documentation](https://api.cpms.connectedkerb.co.uk/api-docs); [website](https://connectedkerb.com/))\
+From: testing@tailendcharlie.app\
+Subject: PCPR regulation 10 — read-only UK open-data access
+
+Hello Connected Kerb open-data team,
+
+Please provide free read-only access under Public Charge Point Regulations 2023
+[regulation 10](https://www.legislation.gov.uk/uksi/2023/1168/regulation/10/made)
+to your public UK locations, connectors, EVSE status and tariffs via
+`https://api.cpms.connectedkerb.co.uk/api/2.2.1/v1/` (`charging-pools` and
+`tariffs`) for Tail End Charlie, a free motorcycle group-riding app
+([tailendcharlie.app](https://tailendcharlie.app)). Please include the required
+header format, pagination limits and rate limits, and supply the token privately
+to testing@tailendcharlie.app.
+
+Thank you,\
+Tail End Charlie
+
+### Be.EV
+
+To: Be.EV support / open-data contact ([compliance page](https://be-ev.co.uk/public-charge-point-regulations/))\
+From: testing@tailendcharlie.app\
+Subject: PCPR regulation 10 — read-only UK open-data access (Fuuse ODA links)
+
+Hello Be.EV open-data team,
+
+Please provide free read-only access under Public Charge Point Regulations 2023
+[regulation 10](https://www.legislation.gov.uk/uksi/2023/1168/regulation/10/made)
+to your public UK locations, connectors, EVSE status and tariffs — including
+the Fuuse Organisation > Open Data Access location and tariff URLs and any
+migrated former Mer UK public sites — for Tail End Charlie, a free motorcycle
+group-riding app ([tailendcharlie.app](https://tailendcharlie.app)).
 
 Thank you,\
 Tail End Charlie
@@ -799,20 +957,19 @@ endpoint URLs, pagination, rate limits and update frequency. Please identify the
 Thank you,\
 Tail End Charlie
 
-### Wenea
+### Wenea (technical-team follow-up)
 
-To: info@wenea.com ([published route](https://wenea.com/uk/open-data/))\
+To: customer@wenea.com ([published route](https://wenea.com/uk/open-data/))\
 From: testing@tailendcharlie.app\
-Subject: PCPR regulation 10 — read-only UK open-data access
+Subject: Re: Open data API access request (Public Charge Point Regulations 2023) – Tail End Charlie
 
 Hello Wenea open-data team,
 
-Please provide free read-only access under Public Charge Point Regulations 2023
-[regulation 10](https://www.legislation.gov.uk/uksi/2023/1168/regulation/10/made)
-to your public UK locations, connectors, payment methods, EVSE status and tariffs
-(including price per kWh) for Tail End Charlie, a free motorcycle group-riding app
-([tailendcharlie.app](https://tailendcharlie.app)). Please include the OCPI version,
-endpoint URLs, pagination, rate limits and update frequency. Your publication links a bulk ZIP. Please provide a paginated read-only API and any required key so we can request one Location without downloading the archive.
+Thank you for your reply of 12 November 2026 escalating our request for a
+paginated read-only API (instead of the bulk ZIP at `wenea.com/uk/open-data/`)
+to your technical team. Could you please share an update on whether a paginated
+OCPI locations and tariffs API endpoint and credentials are available for Tail
+End Charlie ([tailendcharlie.app](https://tailendcharlie.app))?
 
 Thank you,\
 Tail End Charlie
@@ -895,8 +1052,9 @@ variable holds `username:password`; for a documented API-key scheme it holds
 only the key. `auth_header` and `auth_scheme` describe a reviewed header format.
 For a feed requiring both OCPI Authorization and `X-API-Key`, `api_key_env`
 names the second secret. Both must be present and newline-free; partial credentials
-are rejected before any request. This option is not enabled for InstaVolt until
-its endpoint and exact Authorization scheme have been confirmed.
+are rejected before any request. InstaVolt is configured with both
+`credential_env` and `api_key_env` in `feeds.toml`, and stays excluded from
+`collection.toml` until its `x-api-key` arrives and a live sample succeeds.
 If the format is unknown, the tool will not guess how to send a credential.
 A reserved environment-variable name on an unknown row is not evidence that
 access requires a key. Keep credentials in a local secret manager/environment;
