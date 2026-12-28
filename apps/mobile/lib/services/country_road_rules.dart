@@ -22,7 +22,7 @@ enum SpeedSignStyle { viennaCircle, mutcdRectangle, japanCircle }
 /// restriction can apply even where the local law has yet to be reviewed.
 enum EnforcementAlertPolicy { allowed, fixedCamerasOnly, prohibited }
 
-enum TollSystem { none, barrierOrElectronic, vignette, mixed }
+enum TollSystem { none, barrierOrElectronic, vignette, mixed, unknown }
 
 /// Reference limits in the country's sign units for ordinary motorcycles.
 /// A null value means no single default is safe. It never means unlimited.
@@ -59,12 +59,14 @@ class CountryRoadProfile {
     this.speedUnit = SpeedUnit.kilometresPerHour,
     this.speedSignStyle = SpeedSignStyle.viennaCircle,
     required this.acceptedSpeedLimits,
-    required this.defaultMotorcycleLimits,
-    required this.enforcementPolicy,
+    this.defaultMotorcycleLimits = const CountryDefaultSpeedLimits(),
+    this.enforcementPolicy = EnforcementAlertPolicy.prohibited,
     this.enforcementLegalNote,
-    required this.tollSystem,
+    this.tollSystem = TollSystem.unknown,
     required this.currencyCode,
-    required this.standardPetrolGrade,
+    this.standardPetrolGrade = '',
+    this.motorwaysProhibitedForMotorcycles = false,
+    this.motorwayMinimumCc,
     required this.motorcycleAdvisories,
     this.supportsLiveFuelPrices = false,
     this.fuelSourceNote,
@@ -90,10 +92,68 @@ class CountryRoadProfile {
   /// Relay grade key, independent of octane. Empty if no grade is established.
   final String standardPetrolGrade;
   final List<String> motorcycleAdvisories;
+  final bool motorwaysProhibitedForMotorcycles;
+
+  /// Statutory displacement boundary, not sufficient evidence of access.
+  /// Japan, Portugal and South Africa exclude the boundary itself. Other
+  /// countries also restrict rider, vehicle class, route or time of day.
+  final int? motorwayMinimumCc;
 
   /// A relay integration exists. Availability still depends on its operator.
   final bool supportsLiveFuelPrices;
   final String? fuelSourceNote;
+}
+
+class UsStateMotorcycleRule {
+  const UsStateMotorcycleRule({
+    this.laneSplittingAllowed = false,
+    this.filteringConditions,
+    this.rightTurnOnRedNote,
+  });
+
+  final bool laneSplittingAllowed;
+  final String? filteringConditions;
+  final String? rightTurnOnRedNote;
+
+  bool get laneFilteringAllowed =>
+      laneSplittingAllowed || filteringConditions != null;
+}
+
+/// Only reviewed exceptions. A missing entry gives no permission to filter.
+abstract final class UsStateMotorcycleRules {
+  static const hovNote =
+      '23 U.S.C. 166(b)(2) permits motorcycles in HOV lanes unless the authority certifies a safety exception.';
+
+  static UsStateMotorcycleRule? lookup(String? stateCode) =>
+      _rules[stateCode?.trim().toUpperCase()];
+
+  static const _rules = {
+    'CA': UsStateMotorcycleRule(laneSplittingAllowed: true),
+    'UT': UsStateMotorcycleRule(
+      filteringConditions:
+          'Stopped traffic only, at most 15 mph. At least two lanes in your direction, posted at most 45 mph. No freeways or on-ramps.',
+    ),
+    'MT': UsStateMotorcycleRule(
+      filteringConditions:
+          'Pass at most 20 mph in a sufficiently wide lane when traffic is stopped or moving below 10 mph.',
+    ),
+    'CO': UsStateMotorcycleRule(
+      filteringConditions:
+          'Pass stopped traffic on the left at most 15 mph if space permits. Stay out of opposing lanes and rejoin as traffic moves.',
+    ),
+    'MN': UsStateMotorcycleRule(
+      filteringConditions:
+          'At most 25 mph and no more than 15 mph faster than traffic. Check restrictions in work zones, school zones and roundabouts.',
+    ),
+    'AZ': UsStateMotorcycleRule(
+      filteringConditions:
+          'Two-wheelers may pass stopped vehicles at most 15 mph on surface roads posted at most 45 mph with two or more lanes in your direction.',
+    ),
+    'NY': UsStateMotorcycleRule(
+      rightTurnOnRedNote:
+          'New York City prohibits right turns on red unless a sign expressly permits the turn.',
+    ),
+  };
 }
 
 abstract final class CountryRoadRulesRegistry {
@@ -101,7 +161,7 @@ abstract final class CountryRoadRulesRegistry {
       profiles[countryCode?.trim().toUpperCase()];
 
   static CountryRoadProfile fallbackFor(RoadJurisdiction road) {
-    final code = road.countryCode.toUpperCase();
+    final code = road.countryCode.trim().toUpperCase();
     return lookup(code) ??
         CountryRoadProfile(
           countryCode: code,
@@ -114,7 +174,6 @@ abstract final class CountryRoadRulesRegistry {
               ? SpeedUnit.milesPerHour
               : SpeedUnit.kilometresPerHour,
           speedSignStyle: switch (code) {
-            'JP' => SpeedSignStyle.japanCircle,
             'PR' => SpeedSignStyle.mutcdRectangle,
             _ => SpeedSignStyle.viennaCircle,
           },
@@ -122,7 +181,7 @@ abstract final class CountryRoadRulesRegistry {
           defaultMotorcycleLimits: const CountryDefaultSpeedLimits(),
           enforcementPolicy: EnforcementAlertPolicy.prohibited,
           enforcementLegalNote: 'Alerts disabled pending local review.',
-          tollSystem: TollSystem.none,
+          tollSystem: TollSystem.unknown,
           currencyCode: 'XXX',
           standardPetrolGrade: '',
           motorcycleAdvisories: const [
@@ -151,24 +210,20 @@ abstract final class CountryRoadRulesRegistry {
     'VG',
   };
   static final _regions = <String, CountryRegion>{
-    for (final code
-        in 'AL AT BA BG BY CY CZ DK EE FI GR HR HU IS LI LT LV MC MD ME MK MT NO PL RO RS RU SE SI SK SM UA XK'
-            .split(' '))
+    for (final code in 'BY FO MD RU UA VA XK'.split(' '))
       code: CountryRegion.europe,
-    for (final code in 'BS BZ CR CU DO GL GT HN HT JM MX NI PA PR SV TT'.split(
-      ' ',
-    ))
+    for (final code in 'BS BZ CU DO GL GT HN HT JM NI PR SV TT'.split(' '))
       code: CountryRegion.northAmerica,
-    for (final code in 'AR BO BR CL CO EC FK GY PE PY SR UY VE'.split(' '))
+    for (final code in 'BO FK GY PY SR VE'.split(' '))
       code: CountryRegion.southAmerica,
-    for (final code in 'AU FJ NC NZ PG SB VU WS'.split(' '))
+    for (final code in 'FJ NC PG SB VU WS'.split(' '))
       code: CountryRegion.oceania,
     for (final code
-        in 'AE AF AM AZ BD BN BT CN GE ID IL IN IQ IR JO JP KG KH KP KR KW KZ LA LB LK MM MN MY NP OM PH PK PS QA SA SY TH TJ TL TM TR TW UZ VN YE'
+        in 'AF AM AZ BD BH BN BT CN GE IL IQ IR JO KG KH KP KW KZ LA LB LK MM MN MO NP PH PK PS QA SA SY TJ TL TM UZ YE'
             .split(' '))
       code: CountryRegion.asia,
     for (final code
-        in 'AO BF BI BJ BW CD CF CG CI CM DJ DZ EG EH ER ET GA GH GM GN GQ GW KE LR LS LY MA MG ML MR MW MZ NA NE NG RW SD SL SN SO SS SZ TD TF TG TN TZ UG ZA ZM ZW'
+        in 'AO BF BI BJ BW CD CF CG CI CM DJ DZ EG EH ER ET GA GH GM GN GQ GW KE LR LS LY MG ML MR MW MZ NE NG RW SD SL SN SO SS SZ TD TF TG TN TZ UG ZM ZW'
             .split(' '))
       code: CountryRegion.africa,
   };
@@ -183,6 +238,7 @@ abstract final class CountryRoadRulesRegistry {
     // Reglamento General de Circulación arts. 38, 48–50 and Ley 18/2021.
     'ES': CountryRoadProfile(
       countryCode: 'ES',
+      motorwayMinimumCc: 50,
       name: 'Spain',
       acceptedSpeedLimits: {20, 30, 40, 50, 60, 70, 80, 90, 100, 110, 120},
       defaultMotorcycleLimits: CountryDefaultSpeedLimits(
@@ -213,6 +269,7 @@ abstract final class CountryRoadRulesRegistry {
     ),
     'GB': CountryRoadProfile(
       countryCode: 'GB',
+      motorwayMinimumCc: 50,
       name: 'United Kingdom',
       drivingSide: RoadDrivingSide.left,
       distanceUnit: DistanceUnit.miles,
@@ -328,6 +385,7 @@ abstract final class CountryRoadRulesRegistry {
     ),
     'PT': CountryRoadProfile(
       countryCode: 'PT',
+      motorwayMinimumCc: 50,
       name: 'Portugal',
       acceptedSpeedLimits: _metric120,
       defaultMotorcycleLimits: CountryDefaultSpeedLimits(
@@ -364,7 +422,7 @@ abstract final class CountryRoadRulesRegistry {
       currencyCode: 'EUR',
       standardPetrolGrade: 'e5',
       motorcycleAdvisories: [
-        'Check snow restrictions at Port d’Envalira and the toll for the Envalira tunnel.',
+        'Wear a helmet and gloves. Check snow restrictions at Port d’Envalira and the toll for the Envalira tunnel.',
       ],
     ),
     'GI': CountryRoadProfile(
@@ -422,7 +480,7 @@ abstract final class CountryRoadRulesRegistry {
       currencyCode: 'CHF',
       standardPetrolGrade: 'e5',
       motorcycleAdvisories: [
-        'Motorcycles need a vignette on designated motorways and expressways.',
+        'Motorcycles need a CHF 40 annual vignette on designated motorways and expressways.',
         'Check seasonal Alpine pass closures.',
       ],
     ),
@@ -434,16 +492,18 @@ abstract final class CountryRoadRulesRegistry {
         motorway: 130,
         rural: 100,
         urban: 50,
-        legalNotes: 'Observe signed IG-L environmental limits.',
+        legalNotes:
+            'Observe signed IG-L limits and 110 km/h night restrictions on the A10, A12, A13 and A14.',
       ),
-      enforcementPolicy: EnforcementAlertPolicy.prohibited,
-      enforcementLegalNote: _unreviewed,
+      enforcementPolicy: EnforcementAlertPolicy.allowed,
+      enforcementLegalNote:
+          'GPS location warnings are allowed. Jammers are prohibited.',
       tollSystem: TollSystem.vignette,
       currencyCode: 'EUR',
       standardPetrolGrade: 'e10',
       motorcycleAdvisories: [
         'Check motorcycle vignette coverage and separate section tolls.',
-        'Selected Tirol roads seasonally ban motorcycles with registered stationary noise above 95 dB(A).',
+        'From 15 April to 31 October, selected Tirol roads ban motorcycles with registered stationary noise above 95 dB(A). Check weekend diversion closures.',
       ],
     ),
     'IT': CountryRoadProfile(
@@ -456,17 +516,21 @@ abstract final class CountryRoadRulesRegistry {
         rural: 90,
         urban: 50,
         legalNotes:
-            'Dry limits. Rain reduces autostrada and main extraurban limits.',
+            'Rain reduces autostrada limits to 110 km/h and main extraurban limits to 90 km/h.',
       ),
-      enforcementPolicy: EnforcementAlertPolicy.prohibited,
-      enforcementLegalNote: _unreviewed,
+      enforcementPolicy: EnforcementAlertPolicy.fixedCamerasOnly,
+      enforcementLegalNote:
+          'Use published fixed camera locations only. Radar detectors are prohibited.',
       tollSystem: TollSystem.barrierOrElectronic,
       currencyCode: 'EUR',
       standardPetrolGrade: 'e5',
       motorcycleAdvisories: [
         'Check local ZTL permits before entering historic centres.',
-        'Check rider age and motorcycle eligibility before joining an autostrada.',
+        'Check rider age and motorcycle eligibility, autostrada tolls and Tutor average-speed controls.',
       ],
+      supportsLiveFuelPrices: true,
+      fuelSourceNote:
+          'MIMIT Osservaprezzi Carburanti, daily prices under IODL 2.0.',
     ),
     'IE': CountryRoadProfile(
       countryCode: 'IE',
@@ -477,7 +541,7 @@ abstract final class CountryRoadRulesRegistry {
         motorway: 120,
         urban: 50,
         legalNotes:
-            'Rural local roads generally 60, regional roads 80. Follow signs on national roads.',
+            'Since February 2025 rural local roads generally have a 60 km/h limit. Regional roads are generally 80 and national roads 100. Follow local signs.',
       ),
       enforcementPolicy: EnforcementAlertPolicy.prohibited,
       enforcementLegalNote: _unreviewed,
@@ -503,7 +567,7 @@ abstract final class CountryRoadRulesRegistry {
       currencyCode: 'EUR',
       standardPetrolGrade: 'e10',
       motorcycleAdvisories: [
-        'Check local low-emission zone rules for motorcycles and foreign registrations.',
+        'The Brussels LEZ includes motorcycles from 2026. Check eligibility and register foreign plates where required.',
       ],
     ),
     'NL': CountryRoadProfile(
@@ -515,7 +579,7 @@ abstract final class CountryRoadRulesRegistry {
         rural: 80,
         urban: 50,
         legalNotes:
-            'Motorway limits vary by section and time of day. Check overhead signs and time plates.',
+            'The statutory motorway maximum is 130 km/h. Most sections are limited to 100 km/h from 06:00 to 19:00. Check overhead signs and time plates.',
       ),
       enforcementPolicy: EnforcementAlertPolicy.prohibited,
       enforcementLegalNote: _unreviewed,
@@ -523,6 +587,7 @@ abstract final class CountryRoadRulesRegistry {
       currencyCode: 'EUR',
       standardPetrolGrade: 'e10',
       motorcycleAdvisories: [
+        'Filtering is allowed in congestion. Follow the Dutch motorcycle filtering code.',
         'Check local motorcycle restrictions on dike roads and electronic tolls on the A24.',
       ],
     ),
@@ -543,6 +608,433 @@ abstract final class CountryRoadRulesRegistry {
       standardPetrolGrade: 'e10',
       motorcycleAdvisories: [
         'Watch for changing wet-weather speed limits on motorways.',
+      ],
+    ),
+    'MC': CountryRoadProfile(
+      countryCode: 'MC',
+      name: 'Monaco',
+      acceptedSpeedLimits: {10, 20, 30, 40, 50, 60, 70},
+      defaultMotorcycleLimits: CountryDefaultSpeedLimits(urban: 50),
+      enforcementLegalNote: _unreviewed,
+      tollSystem: TollSystem.none,
+      currencyCode: 'EUR',
+      motorcycleAdvisories: [
+        'No motorway. Follow signed 30 and 70 km/h sections in the urban network.',
+      ],
+    ),
+    'SM': CountryRoadProfile(
+      countryCode: 'SM',
+      name: 'San Marino',
+      acceptedSpeedLimits: {10, 20, 30, 40, 50, 60, 70},
+      defaultMotorcycleLimits: CountryDefaultSpeedLimits(rural: 70),
+      enforcementLegalNote: _unreviewed,
+      tollSystem: TollSystem.none,
+      currencyCode: 'EUR',
+      motorcycleAdvisories: [
+        'The network maximum is 70 km/h unless signed lower. There is no motorway.',
+      ],
+    ),
+    'LI': CountryRoadProfile(
+      countryCode: 'LI',
+      name: 'Liechtenstein',
+      acceptedSpeedLimits: _metric120,
+      defaultMotorcycleLimits: CountryDefaultSpeedLimits(
+        expressway: 100,
+        rural: 80,
+        urban: 50,
+      ),
+      enforcementLegalNote: _unreviewed,
+      tollSystem: TollSystem.none,
+      currencyCode: 'CHF',
+      motorcycleAdvisories: [
+        'No domestic motorway. Check Swiss vignette requirements before crossing the border.',
+      ],
+    ),
+    'MT': CountryRoadProfile(
+      countryCode: 'MT',
+      name: 'Malta',
+      drivingSide: RoadDrivingSide.left,
+      acceptedSpeedLimits: {},
+      enforcementLegalNote: _unreviewed,
+      tollSystem: TollSystem.none,
+      currencyCode: 'EUR',
+      motorcycleAdvisories: [
+        'Keep left on Malta and Gozo. There is no motorway. Follow posted limits.',
+      ],
+    ),
+    'NO': CountryRoadProfile(
+      countryCode: 'NO',
+      name: 'Norway',
+      acceptedSpeedLimits: _metric120,
+      defaultMotorcycleLimits: CountryDefaultSpeedLimits(
+        motorway: 100,
+        rural: 80,
+        urban: 50,
+        legalNotes: 'Some motorway sections are signed 110 km/h.',
+      ),
+      enforcementLegalNote: _unreviewed,
+      currencyCode: 'NOK',
+      motorcycleAdvisories: [
+        'Use daytime lights and keep a reflective vest within reach.',
+      ],
+    ),
+    'SE': CountryRoadProfile(
+      countryCode: 'SE',
+      name: 'Sweden',
+      acceptedSpeedLimits: _metric120,
+      defaultMotorcycleLimits: CountryDefaultSpeedLimits(
+        rural: 70,
+        urban: 50,
+        legalNotes: 'Motorway limits of 110 or 120 km/h depend on signs.',
+      ),
+      enforcementLegalNote: _unreviewed,
+      tollSystem: TollSystem.barrierOrElectronic,
+      currencyCode: 'SEK',
+      motorcycleAdvisories: [
+        'Check congestion charge exemptions and the Öresund bridge toll.',
+      ],
+    ),
+    'DK': CountryRoadProfile(
+      countryCode: 'DK',
+      name: 'Denmark',
+      acceptedSpeedLimits: _metric130,
+      defaultMotorcycleLimits: CountryDefaultSpeedLimits(
+        motorway: 130,
+        rural: 80,
+        urban: 50,
+      ),
+      enforcementLegalNote: _unreviewed,
+      tollSystem: TollSystem.barrierOrElectronic,
+      currencyCode: 'DKK',
+      motorcycleAdvisories: [
+        'Do not filter between lanes in a traffic jam. Check bridge tolls.',
+      ],
+    ),
+    'FI': CountryRoadProfile(
+      countryCode: 'FI',
+      name: 'Finland',
+      acceptedSpeedLimits: _metric120,
+      defaultMotorcycleLimits: CountryDefaultSpeedLimits(
+        rural: 80,
+        urban: 50,
+        legalNotes:
+            'Motorways can be signed 120 km/h in summer and 100 km/h in winter.',
+      ),
+      enforcementLegalNote: _unreviewed,
+      currencyCode: 'EUR',
+      motorcycleAdvisories: [
+        'Do not filter in traffic. Check seasonal speed signs.',
+      ],
+    ),
+    'IS': CountryRoadProfile(
+      countryCode: 'IS',
+      name: 'Iceland',
+      acceptedSpeedLimits: _metric120,
+      defaultMotorcycleLimits: CountryDefaultSpeedLimits(
+        urban: 50,
+        legalNotes:
+            'No motorway. Outside towns the maximum is 90 km/h on paved roads and 80 on gravel.',
+      ),
+      enforcementLegalNote: _unreviewed,
+      currencyCode: 'ISK',
+      motorcycleAdvisories: [
+        'Check gravel surfaces, weather and closures before departure.',
+      ],
+    ),
+    'PL': CountryRoadProfile(
+      countryCode: 'PL',
+      name: 'Poland',
+      acceptedSpeedLimits: {..._metric130, 140},
+      defaultMotorcycleLimits: CountryDefaultSpeedLimits(
+        motorway: 140,
+        rural: 90,
+        urban: 50,
+      ),
+      enforcementLegalNote: _unreviewed,
+      tollSystem: TollSystem.barrierOrElectronic,
+      currencyCode: 'PLN',
+      motorcycleAdvisories: [
+        'Check motorway toll sections and local bus-lane permissions.',
+      ],
+    ),
+    'CZ': CountryRoadProfile(
+      countryCode: 'CZ',
+      name: 'Czechia',
+      acceptedSpeedLimits: _metric130,
+      defaultMotorcycleLimits: CountryDefaultSpeedLimits(
+        motorway: 130,
+        rural: 90,
+        urban: 50,
+      ),
+      enforcementLegalNote: _unreviewed,
+      tollSystem: TollSystem.none,
+      currencyCode: 'CZK',
+      motorcycleAdvisories: [
+        'Motorcycles are exempt from the motorway vignette.',
+      ],
+    ),
+    'SK': CountryRoadProfile(
+      countryCode: 'SK',
+      name: 'Slovakia',
+      acceptedSpeedLimits: _metric130,
+      defaultMotorcycleLimits: CountryDefaultSpeedLimits(
+        motorway: 130,
+        rural: 90,
+        urban: 50,
+      ),
+      enforcementLegalNote: _unreviewed,
+      tollSystem: TollSystem.none,
+      currencyCode: 'EUR',
+      motorcycleAdvisories: [
+        'Motorcycles are exempt from the motorway vignette. Check vehicle classification for combinations.',
+      ],
+    ),
+    'HU': CountryRoadProfile(
+      countryCode: 'HU',
+      name: 'Hungary',
+      acceptedSpeedLimits: _metric130,
+      defaultMotorcycleLimits: CountryDefaultSpeedLimits(
+        motorway: 130,
+        rural: 90,
+        urban: 50,
+      ),
+      enforcementLegalNote: _unreviewed,
+      tollSystem: TollSystem.vignette,
+      currencyCode: 'HUF',
+      motorcycleAdvisories: [
+        'Check the D1M motorcycle e-vignette before using toll roads. Filter only where permitted in stationary queues.',
+      ],
+    ),
+    'SI': CountryRoadProfile(
+      countryCode: 'SI',
+      name: 'Slovenia',
+      acceptedSpeedLimits: _metric130,
+      defaultMotorcycleLimits: CountryDefaultSpeedLimits(
+        motorway: 130,
+        rural: 90,
+        urban: 50,
+      ),
+      enforcementLegalNote: _unreviewed,
+      tollSystem: TollSystem.vignette,
+      currencyCode: 'EUR',
+      motorcycleAdvisories: [
+        'Buy a motorcycle e-vignette before entering designated motorways or expressways.',
+      ],
+    ),
+    'HR': CountryRoadProfile(
+      countryCode: 'HR',
+      name: 'Croatia',
+      acceptedSpeedLimits: _metric130,
+      defaultMotorcycleLimits: CountryDefaultSpeedLimits(
+        motorway: 130,
+        rural: 90,
+        urban: 50,
+      ),
+      enforcementLegalNote: _unreviewed,
+      tollSystem: TollSystem.barrierOrElectronic,
+      currencyCode: 'EUR',
+      motorcycleAdvisories: ['Allow for distance-based motorway tolls.'],
+    ),
+    'GR': CountryRoadProfile(
+      countryCode: 'GR',
+      name: 'Greece',
+      acceptedSpeedLimits: _metric130,
+      defaultMotorcycleLimits: CountryDefaultSpeedLimits(
+        motorway: 130,
+        rural: 90,
+        urban: 50,
+      ),
+      enforcementLegalNote: _unreviewed,
+      tollSystem: TollSystem.barrierOrElectronic,
+      currencyCode: 'EUR',
+      motorcycleAdvisories: [
+        'Allow for motorway tolls. Check lower limits for motorcycles up to 125 cc and the rider alcohol limit of 0.2 g/L.',
+      ],
+    ),
+    'CY': CountryRoadProfile(
+      countryCode: 'CY',
+      name: 'Cyprus',
+      drivingSide: RoadDrivingSide.left,
+      acceptedSpeedLimits: _metric120,
+      defaultMotorcycleLimits: CountryDefaultSpeedLimits(
+        motorway: 100,
+        rural: 80,
+        urban: 50,
+      ),
+      enforcementLegalNote: _unreviewed,
+      currencyCode: 'EUR',
+      motorcycleAdvisories: [
+        'Keep left and read speed signs in km/h. Enforcement alerts are disabled.',
+      ],
+    ),
+    'RO': CountryRoadProfile(
+      countryCode: 'RO',
+      name: 'Romania',
+      acceptedSpeedLimits: _metric130,
+      defaultMotorcycleLimits: CountryDefaultSpeedLimits(
+        motorway: 130,
+        rural: 90,
+        urban: 50,
+        legalNotes: 'European routes can have a 100 km/h limit.',
+      ),
+      enforcementLegalNote: _unreviewed,
+      tollSystem: TollSystem.none,
+      currencyCode: 'RON',
+      motorcycleAdvisories: ['Motorcycles are exempt from the rovinieta.'],
+    ),
+    'BG': CountryRoadProfile(
+      countryCode: 'BG',
+      name: 'Bulgaria',
+      acceptedSpeedLimits: {..._metric130, 140},
+      defaultMotorcycleLimits: CountryDefaultSpeedLimits(
+        motorway: 140,
+        rural: 90,
+        urban: 50,
+        legalNotes:
+            'Road Traffic Act art. 21 (DV 64/2025, from 7 September 2025) sets 140 km/h for A and A2 motorcycles on motorways. Do not infer a posted limit.',
+      ),
+      enforcementLegalNote: _unreviewed,
+      tollSystem: TollSystem.none,
+      currencyCode: 'EUR',
+      motorcycleAdvisories: [
+        'Motorcycles are exempt from the vignette. Check the licence category and signs before joining a motorway.',
+      ],
+    ),
+    'RS': CountryRoadProfile(
+      countryCode: 'RS',
+      name: 'Serbia',
+      acceptedSpeedLimits: _metric120,
+      defaultMotorcycleLimits: CountryDefaultSpeedLimits(rural: 80, urban: 50),
+      enforcementLegalNote: _unreviewed,
+      tollSystem: TollSystem.barrierOrElectronic,
+      currencyCode: 'RSD',
+      motorcycleAdvisories: [
+        'Motorcycles have a zero alcohol limit. Check posted motorway speeds and tolls.',
+      ],
+    ),
+    'BA': CountryRoadProfile(
+      countryCode: 'BA',
+      name: 'Bosnia and Herzegovina',
+      acceptedSpeedLimits: _metric130,
+      defaultMotorcycleLimits: CountryDefaultSpeedLimits(
+        motorway: 130,
+        rural: 80,
+        urban: 50,
+      ),
+      enforcementLegalNote: _unreviewed,
+      tollSystem: TollSystem.barrierOrElectronic,
+      currencyCode: 'BAM',
+      motorcycleAdvisories: [
+        'Check motorway toll sections. Enforcement alerts are disabled.',
+      ],
+    ),
+    'ME': CountryRoadProfile(
+      countryCode: 'ME',
+      name: 'Montenegro',
+      acceptedSpeedLimits: _metric130,
+      defaultMotorcycleLimits: CountryDefaultSpeedLimits(
+        motorway: 130,
+        rural: 80,
+        urban: 50,
+      ),
+      enforcementLegalNote: _unreviewed,
+      tollSystem: TollSystem.barrierOrElectronic,
+      currencyCode: 'EUR',
+      motorcycleAdvisories: [
+        'Check tunnel and motorway tolls and lower signed limits.',
+      ],
+    ),
+    'AL': CountryRoadProfile(
+      countryCode: 'AL',
+      name: 'Albania',
+      acceptedSpeedLimits: _metric120,
+      defaultMotorcycleLimits: CountryDefaultSpeedLimits(
+        motorway: 110,
+        rural: 80,
+        urban: 40,
+      ),
+      enforcementLegalNote: _unreviewed,
+      currencyCode: 'ALL',
+      motorcycleAdvisories: [
+        'Watch for lower signed limits when entering towns.',
+      ],
+    ),
+    'MK': CountryRoadProfile(
+      countryCode: 'MK',
+      name: 'North Macedonia',
+      acceptedSpeedLimits: _metric130,
+      defaultMotorcycleLimits: CountryDefaultSpeedLimits(
+        motorway: 130,
+        rural: 90,
+        urban: 50,
+      ),
+      enforcementLegalNote: _unreviewed,
+      tollSystem: TollSystem.barrierOrElectronic,
+      currencyCode: 'MKD',
+      motorcycleAdvisories: [
+        'Allow for motorway toll sections. Enforcement alerts are disabled.',
+      ],
+    ),
+    'EE': CountryRoadProfile(
+      countryCode: 'EE',
+      name: 'Estonia',
+      acceptedSpeedLimits: _metric120,
+      defaultMotorcycleLimits: CountryDefaultSpeedLimits(
+        rural: 90,
+        urban: 50,
+        legalNotes:
+            'Some dual carriageways are signed up to 110 km/h in summer.',
+      ),
+      enforcementLegalNote: _unreviewed,
+      currencyCode: 'EUR',
+      motorcycleAdvisories: [
+        'Check seasonal dual carriageway signs before increasing speed.',
+      ],
+    ),
+    'LV': CountryRoadProfile(
+      countryCode: 'LV',
+      name: 'Latvia',
+      acceptedSpeedLimits: _metric120,
+      defaultMotorcycleLimits: CountryDefaultSpeedLimits(rural: 90, urban: 50),
+      enforcementLegalNote: _unreviewed,
+      currencyCode: 'EUR',
+      motorcycleAdvisories: [
+        'Follow posted limits on main roads. There is no general motorway limit.',
+      ],
+    ),
+    'LT': CountryRoadProfile(
+      countryCode: 'LT',
+      name: 'Lithuania',
+      acceptedSpeedLimits: _metric130,
+      defaultMotorcycleLimits: CountryDefaultSpeedLimits(
+        rural: 90,
+        urban: 50,
+        legalNotes: 'Motorways 130 km/h in summer and 110 in winter.',
+      ),
+      enforcementLegalNote: _unreviewed,
+      currencyCode: 'EUR',
+      motorcycleAdvisories: [
+        'Check winter motorway limits and weather restrictions.',
+      ],
+    ),
+    'TR': CountryRoadProfile(
+      countryCode: 'TR',
+      name: 'Türkiye',
+      region: CountryRegion.asia,
+      acceptedSpeedLimits: _metric120,
+      defaultMotorcycleLimits: CountryDefaultSpeedLimits(
+        motorway: 100,
+        expressway: 90,
+        rural: 80,
+        urban: 50,
+        legalNotes:
+            'KGM L3 motorcycle limits. Divided roads 90 and motorways 100 km/h. Other motorcycle classes have lower limits.',
+      ),
+      enforcementLegalNote: _unreviewed,
+      tollSystem: TollSystem.barrierOrElectronic,
+      currencyCode: 'TRY',
+      motorcycleAdvisories: [
+        'Register foreign plates for HGS electronic tolls before using toll roads.',
       ],
     ),
     'US': CountryRoadProfile(
@@ -580,7 +1072,9 @@ abstract final class CountryRoadRulesRegistry {
       currencyCode: 'USD',
       standardPetrolGrade: 'e10',
       motorcycleAdvisories: [
-        'Check state helmet and lane filtering laws.',
+        UsStateMotorcycleRules.hovNote,
+        'Check state helmet and lane filtering laws. Check E-ZPass or regional toll arrangements.',
+        'New York City prohibits right turns on red unless expressly signed.',
         'Pumps show AKI octane and prices per US gallon. Check ethanol content separately.',
       ],
     ),
@@ -600,7 +1094,405 @@ abstract final class CountryRoadRulesRegistry {
       currencyCode: 'CAD',
       standardPetrolGrade: 'e10',
       motorcycleAdvisories: [
+        'Do not turn right on red on the island of Montréal or where signs prohibit it.',
         'Read MAXIMUM signs in km/h. Check seasonal highway closures and provincial motorcycle rules.',
+      ],
+    ),
+    'MX': CountryRoadProfile(
+      countryCode: 'MX',
+      name: 'Mexico',
+      region: CountryRegion.northAmerica,
+      acceptedSpeedLimits: {5, ..._metric120},
+      defaultMotorcycleLimits: CountryDefaultSpeedLimits(
+        urban: 50,
+        legalNotes:
+            'Federal highways can be signed up to 110 km/h. Unsigned carreteras are 100 by day and 90 at night. Check local rules.',
+      ),
+      enforcementLegalNote: _unreviewed,
+      tollSystem: TollSystem.barrierOrElectronic,
+      currencyCode: 'MXN',
+      motorcycleAdvisories: [
+        'Check cuota tolls and libre alternatives. Cross topes at no more than 5 km/h.',
+      ],
+    ),
+    'AU': CountryRoadProfile(
+      countryCode: 'AU',
+      name: 'Australia',
+      region: CountryRegion.oceania,
+      drivingSide: RoadDrivingSide.left,
+      acceptedSpeedLimits: {..._metric130, 25},
+      defaultMotorcycleLimits: CountryDefaultSpeedLimits(
+        legalNotes:
+            'Common limits are 50 km/h urban and 100 open, with 110 on signed sections. Limits vary by state.',
+      ),
+      enforcementLegalNote: _unreviewed,
+      currencyCode: 'AUD',
+      motorcycleAdvisories: [
+        'Keep left. Check state or territory rules, especially learner and provisional licence caps.',
+      ],
+    ),
+    'NZ': CountryRoadProfile(
+      countryCode: 'NZ',
+      name: 'New Zealand',
+      region: CountryRegion.oceania,
+      drivingSide: RoadDrivingSide.left,
+      acceptedSpeedLimits: _metric120,
+      defaultMotorcycleLimits: CountryDefaultSpeedLimits(rural: 100, urban: 50),
+      enforcementLegalNote: _unreviewed,
+      currencyCode: 'NZD',
+      motorcycleAdvisories: [
+        'Keep left. Follow lower town and school-zone signs.',
+      ],
+    ),
+    'JP': CountryRoadProfile(
+      countryCode: 'JP',
+      name: 'Japan',
+      region: CountryRegion.asia,
+      drivingSide: RoadDrivingSide.left,
+      speedSignStyle: SpeedSignStyle.japanCircle,
+      motorwayMinimumCc: 125,
+      acceptedSpeedLimits: _metric120,
+      defaultMotorcycleLimits: CountryDefaultSpeedLimits(
+        motorway: 100,
+        rural: 60,
+        urban: 30,
+        legalNotes:
+            '60 km/h on ordinary roads with a centre line. The 30 km/h rule applies to qualifying unmarked residential roads.',
+      ),
+      enforcementLegalNote: _unreviewed,
+      currencyCode: 'JPY',
+      motorcycleAdvisories: [
+        'Motorcycles of 125 cc or less cannot use expressways.',
+        'Ordinary mopeds (typically up to 50 cc) use two-stage right turns at signed or qualifying signalised junctions with three or more lanes.',
+      ],
+    ),
+    'KR': CountryRoadProfile(
+      countryCode: 'KR',
+      name: 'South Korea',
+      region: CountryRegion.asia,
+      motorwaysProhibitedForMotorcycles: true,
+      acceptedSpeedLimits: _metric120,
+      defaultMotorcycleLimits: CountryDefaultSpeedLimits(
+        urban: 50,
+        legalNotes:
+            'Rural limits vary between 60 and 80 km/h. Watch for 30 km/h side streets.',
+      ),
+      enforcementLegalNote: _unreviewed,
+      currencyCode: 'KRW',
+      motorcycleAdvisories: [
+        'Road Traffic Act Art. 63 bans all ordinary motorcycles from expressways and car-only roads, regardless of displacement. Only emergency motorcycles are excepted.',
+      ],
+    ),
+    'TW': CountryRoadProfile(
+      countryCode: 'TW',
+      name: 'Taiwan',
+      region: CountryRegion.asia,
+      motorwayMinimumCc: 550,
+      acceptedSpeedLimits: _metric120,
+      enforcementLegalNote: _unreviewed,
+      currencyCode: 'TWD',
+      motorcycleAdvisories: [
+        'Green plates up to 50 cc, white above 50 through 250, yellow above 250 and below 550, red from 550 cc.',
+        'Only eligible red plates may use national freeways on officially announced sections and hours. No passengers or same-lane overtaking. Check separate expressway restrictions.',
+      ],
+    ),
+    'SG': CountryRoadProfile(
+      countryCode: 'SG',
+      name: 'Singapore',
+      region: CountryRegion.asia,
+      drivingSide: RoadDrivingSide.left,
+      acceptedSpeedLimits: _metric120,
+      enforcementLegalNote: _unreviewed,
+      tollSystem: TollSystem.barrierOrElectronic,
+      currencyCode: 'SGD',
+      motorcycleAdvisories: [
+        'Keep left and check Electronic Road Pricing requirements before riding.',
+      ],
+    ),
+    'HK': CountryRoadProfile(
+      countryCode: 'HK',
+      name: 'Hong Kong',
+      region: CountryRegion.asia,
+      drivingSide: RoadDrivingSide.left,
+      acceptedSpeedLimits: _metric120,
+      enforcementLegalNote: _unreviewed,
+      tollSystem: TollSystem.barrierOrElectronic,
+      currencyCode: 'HKD',
+      motorcycleAdvisories: [
+        'Keep left. Check cross-border permits and tunnel tolls.',
+      ],
+    ),
+    'TH': CountryRoadProfile(
+      countryCode: 'TH',
+      name: 'Thailand',
+      region: CountryRegion.asia,
+      drivingSide: RoadDrivingSide.left,
+      acceptedSpeedLimits: _metric120,
+      defaultMotorcycleLimits: CountryDefaultSpeedLimits(
+        expressway: 80,
+        rural: 70,
+        urban: 60,
+        legalNotes: 'Ordinary motorcycle limit on divided roads is 80 km/h.',
+      ),
+      enforcementLegalNote: _unreviewed,
+      currencyCode: 'THB',
+      motorcycleAdvisories: [
+        'Check motorcycle access before using a motorway. High-power motorcycle rules differ.',
+      ],
+    ),
+    'VN': CountryRoadProfile(
+      countryCode: 'VN',
+      name: 'Vietnam',
+      region: CountryRegion.asia,
+      acceptedSpeedLimits: _metric120,
+      enforcementLegalNote: _unreviewed,
+      currencyCode: 'VND',
+      motorcycleAdvisories: [
+        'Check motorcycle restrictions in cities and on expressways. Follow posted limits for your vehicle class.',
+      ],
+    ),
+    'MY': CountryRoadProfile(
+      countryCode: 'MY',
+      name: 'Malaysia',
+      region: CountryRegion.asia,
+      drivingSide: RoadDrivingSide.left,
+      acceptedSpeedLimits: _metric120,
+      defaultMotorcycleLimits: CountryDefaultSpeedLimits(
+        motorway: 110,
+        legalNotes:
+            'Rural limits vary from 70 to 90 km/h and urban limits from 50 to 80.',
+      ),
+      enforcementLegalNote: _unreviewed,
+      currencyCode: 'MYR',
+      motorcycleAdvisories: [
+        'Keep left and check route-specific motorcycle lanes and restrictions.',
+      ],
+    ),
+    'ID': CountryRoadProfile(
+      countryCode: 'ID',
+      name: 'Indonesia',
+      region: CountryRegion.asia,
+      drivingSide: RoadDrivingSide.left,
+      acceptedSpeedLimits: _metric120,
+      defaultMotorcycleLimits: CountryDefaultSpeedLimits(
+        motorway: 100,
+        rural: 80,
+        urban: 50,
+      ),
+      enforcementLegalNote: _unreviewed,
+      currencyCode: 'IDR',
+      motorcycleAdvisories: [
+        'Keep left and check motorcycle access before using toll roads.',
+      ],
+    ),
+    'IN': CountryRoadProfile(
+      countryCode: 'IN',
+      name: 'India',
+      region: CountryRegion.asia,
+      drivingSide: RoadDrivingSide.left,
+      acceptedSpeedLimits: _metric120,
+      defaultMotorcycleLimits: CountryDefaultSpeedLimits(
+        motorway: 80,
+        expressway: 80,
+        urban: 60,
+        legalNotes:
+            '80 km/h on divided roads and expressways only where motorcycles are permitted.',
+      ),
+      enforcementLegalNote: _unreviewed,
+      currencyCode: 'INR',
+      motorcycleAdvisories: [
+        'Many access-controlled roads ban motorcycles. Confirm permission for the specific corridor first.',
+      ],
+    ),
+    'AE': CountryRoadProfile(
+      countryCode: 'AE',
+      name: 'United Arab Emirates',
+      region: CountryRegion.asia,
+      acceptedSpeedLimits: {},
+      enforcementLegalNote: _unreviewed,
+      tollSystem: TollSystem.barrierOrElectronic,
+      currencyCode: 'AED',
+      motorcycleAdvisories: [
+        'Check emirate-specific lane restrictions and electronic tolls.',
+      ],
+    ),
+    'OM': CountryRoadProfile(
+      countryCode: 'OM',
+      name: 'Oman',
+      region: CountryRegion.asia,
+      acceptedSpeedLimits: {},
+      enforcementLegalNote: _unreviewed,
+      currencyCode: 'OMR',
+      motorcycleAdvisories: [
+        'Check road access and weather before crossing wadis.',
+      ],
+    ),
+    'ZA': CountryRoadProfile(
+      countryCode: 'ZA',
+      name: 'South Africa',
+      region: CountryRegion.africa,
+      drivingSide: RoadDrivingSide.left,
+      motorwayMinimumCc: 50,
+      acceptedSpeedLimits: _metric120,
+      defaultMotorcycleLimits: CountryDefaultSpeedLimits(
+        motorway: 120,
+        rural: 100,
+        urban: 60,
+      ),
+      enforcementLegalNote: _unreviewed,
+      tollSystem: TollSystem.barrierOrElectronic,
+      currencyCode: 'ZAR',
+      motorcycleAdvisories: [
+        'Freeways exclude motorcycles of 50 cc or less and electric motorcycles.',
+      ],
+    ),
+    'MA': CountryRoadProfile(
+      countryCode: 'MA',
+      name: 'Morocco',
+      region: CountryRegion.africa,
+      acceptedSpeedLimits: _metric120,
+      defaultMotorcycleLimits: CountryDefaultSpeedLimits(
+        motorway: 120,
+        rural: 100,
+        urban: 60,
+      ),
+      enforcementLegalNote: _unreviewed,
+      tollSystem: TollSystem.barrierOrElectronic,
+      currencyCode: 'MAD',
+      motorcycleAdvisories: [
+        'Allow for autoroute tolls and border formalities at the Ceuta and Melilla crossings.',
+      ],
+    ),
+    'NA': CountryRoadProfile(
+      countryCode: 'NA',
+      name: 'Namibia',
+      region: CountryRegion.africa,
+      drivingSide: RoadDrivingSide.left,
+      acceptedSpeedLimits: {},
+      enforcementLegalNote: _unreviewed,
+      currencyCode: 'NAD',
+      motorcycleAdvisories: [
+        'Keep left. Check surface conditions and posted limits on gravel roads.',
+      ],
+    ),
+    'AR': CountryRoadProfile(
+      countryCode: 'AR',
+      name: 'Argentina',
+      region: CountryRegion.southAmerica,
+      acceptedSpeedLimits: _metric130,
+      defaultMotorcycleLimits: CountryDefaultSpeedLimits(
+        motorway: 130,
+        rural: 110,
+        legalNotes: 'Urban streets 40 km/h and avenues 60.',
+      ),
+      enforcementLegalNote: _unreviewed,
+      currencyCode: 'ARS',
+      motorcycleAdvisories: [
+        'Check urban street and avenue limits separately.',
+      ],
+    ),
+    'CL': CountryRoadProfile(
+      countryCode: 'CL',
+      name: 'Chile',
+      region: CountryRegion.southAmerica,
+      acceptedSpeedLimits: _metric120,
+      defaultMotorcycleLimits: CountryDefaultSpeedLimits(
+        expressway: 120,
+        rural: 100,
+        urban: 50,
+        legalNotes: '120 km/h applies to qualifying multi-lane rural roads.',
+      ),
+      enforcementLegalNote: _unreviewed,
+      currencyCode: 'CLP',
+      motorcycleAdvisories: ['Check signed limits on multi-lane rural roads.'],
+    ),
+    'BR': CountryRoadProfile(
+      countryCode: 'BR',
+      name: 'Brazil',
+      region: CountryRegion.southAmerica,
+      acceptedSpeedLimits: _metric120,
+      defaultMotorcycleLimits: CountryDefaultSpeedLimits(
+        expressway: 110,
+        rural: 100,
+        legalNotes:
+            'Dual rural highways 110 km/h, single carriageways 100. Urban limits vary from 30 to 80.',
+      ),
+      enforcementLegalNote: _unreviewed,
+      currencyCode: 'BRL',
+      motorcycleAdvisories: [
+        'Wear a helmet and protective clothing. Check urban road classifications.',
+      ],
+    ),
+    'CO': CountryRoadProfile(
+      countryCode: 'CO',
+      name: 'Colombia',
+      region: CountryRegion.southAmerica,
+      acceptedSpeedLimits: _metric120,
+      defaultMotorcycleLimits: CountryDefaultSpeedLimits(
+        expressway: 120,
+        rural: 90,
+        urban: 50,
+        legalNotes: 'Up to 120 km/h on qualifying dual carriageways only.',
+      ),
+      enforcementLegalNote: _unreviewed,
+      currencyCode: 'COP',
+      motorcycleAdvisories: [
+        'Check local pico y placa restrictions for motorcycles. Watch for 30 km/h school and residential zones.',
+      ],
+    ),
+    'PE': CountryRoadProfile(
+      countryCode: 'PE',
+      name: 'Peru',
+      region: CountryRegion.southAmerica,
+      acceptedSpeedLimits: {},
+      enforcementLegalNote: _unreviewed,
+      currencyCode: 'PEN',
+      motorcycleAdvisories: [
+        'Check local signs, tolls and motorcycle access restrictions.',
+      ],
+    ),
+    'UY': CountryRoadProfile(
+      countryCode: 'UY',
+      name: 'Uruguay',
+      region: CountryRegion.southAmerica,
+      acceptedSpeedLimits: {},
+      enforcementLegalNote: _unreviewed,
+      currencyCode: 'UYU',
+      motorcycleAdvisories: [
+        'Check local signs, tolls and motorcycle access restrictions.',
+      ],
+    ),
+    'EC': CountryRoadProfile(
+      countryCode: 'EC',
+      name: 'Ecuador',
+      region: CountryRegion.southAmerica,
+      acceptedSpeedLimits: {},
+      enforcementLegalNote: _unreviewed,
+      currencyCode: 'USD',
+      motorcycleAdvisories: [
+        'Check local signs, tolls and motorcycle access restrictions.',
+      ],
+    ),
+    'CR': CountryRoadProfile(
+      countryCode: 'CR',
+      name: 'Costa Rica',
+      region: CountryRegion.northAmerica,
+      acceptedSpeedLimits: {},
+      enforcementLegalNote: _unreviewed,
+      currencyCode: 'CRC',
+      motorcycleAdvisories: [
+        'Check local signs, tolls and motorcycle access restrictions.',
+      ],
+    ),
+    'PA': CountryRoadProfile(
+      countryCode: 'PA',
+      name: 'Panama',
+      region: CountryRegion.northAmerica,
+      acceptedSpeedLimits: {},
+      enforcementLegalNote: _unreviewed,
+      currencyCode: 'USD',
+      motorcycleAdvisories: [
+        'Check local signs, tolls and motorcycle access restrictions.',
       ],
     ),
   };

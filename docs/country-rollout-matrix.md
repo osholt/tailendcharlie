@@ -171,7 +171,7 @@ figure is unsafe without the sign.
 | `GR` | R | km | km/h / Vienna | 130 / 90 / 50; ≤125 cm³ reported at 80 — Verify | Verify | Distance tolls; 0.2 g/l alcohol for riders | Verify |
 | `CY` | L | km | km/h / Vienna | 100 / 80 / 50 | Verify | Left-hand traffic | Verify |
 | `RO` | R | km | km/h / Vienna | 130 / 90 (100 on E-roads) / 50 | Verify | Motorcycles exempt from the rovinieta | Verify |
-| `BG` | R | km | km/h / Vienna | Motorcycle 100 / 80 / 50 (cars higher) | Verify | Motorcycles exempt from the vignette | Verify |
+| `BG` | R | km | km/h / Vienna | 140 / 90 / 50 (A/A2 motorcycles, DV 64/2025 from 7 Sep 2025) | Verify | Motorcycles exempt from the vignette | Verify |
 | `RS` | R | km | km/h / Vienna | 120 or 130 — sources disagree, Verify / 80 / 50 | Verify | Motorway tolls; 0.00 alcohol for motorcycles | Verify |
 | `BA` | R | km | km/h / Vienna | 130 / 80 / 50 | Verify | Toll sections | Verify |
 | `ME` | R | km | km/h / Vienna | 130 / 80 / 50 | Verify | Toll sections | Verify |
@@ -194,8 +194,10 @@ Treat every Wave 3 camera cell marked Verify as Prohibited until the
 statute is read: several of these states ban detectors even where this
 pass did not open the article.
 
-Bulgaria and Turkey are the Wave 3 cases where motorcycle motorway
-limits are lower than car limits. The app must not show the car figure.
+Turkey is the Wave 3 case where L3 motorcycle motorway limits (100 km/h)
+are lower than car limits. The app must not show the car figure. (Bulgaria
+raised A/A2 motorcycle motorway limits from 100 to 140 km/h under DV 64/2025
+from 7 September 2025.)
 
 ---
 

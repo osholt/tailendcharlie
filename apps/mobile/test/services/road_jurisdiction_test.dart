@@ -95,6 +95,31 @@ void main() {
         ('IE', 53.3498, -6.2603, left, km),
         ('US', 40.7128, -74.006, right, miles),
         ('CA', 43.6532, -79.3832, right, km),
+        ('PT', 37.7412, -25.6756, right, km), // Ponta Delgada
+        ('PT', 32.6669, -16.9241, right, km), // Funchal
+        ('PT', 38.536, -28.63, right, km), // Horta
+        ('IT', 38.1157, 13.3615, right, km), // Palermo
+        ('IT', 39.2238, 9.1217, right, km), // Cagliari
+        ('IT', 37.5079, 15.083, right, km), // Catania
+        ('US', 21.3069, -157.8583, right, miles), // Honolulu
+        ('US', 19.7241, -155.0868, right, miles), // Hilo
+        ('PR', 18.4655, -66.1057, right, km), // San Juan
+        ('SG', 1.3521, 103.8198, left, km), // Singapore
+        ('HK', 22.3193, 114.1694, left, km), // Hong Kong
+        ('HK', 22.2819, 114.1589, left, km), // Central
+        ('MO', 22.1987, 113.5439, left, km), // Macau
+        ('BH', 26.2235, 50.5876, right, km), // Manama
+        ('JP', 26.2124, 127.6809, left, km), // Naha
+        ('AU', -42.8821, 147.3272, left, km), // Hobart
+        ('VA', 41.9029, 12.4534, right, km), // Vatican City
+        ('FO', 62.0079, -6.79, right, km), // Torshavn
+        ('JP', 35.6762, 139.6503, left, km), // Tokyo
+        ('KR', 37.5665, 126.978, right, km), // Seoul
+        ('AU', -33.8688, 151.2093, left, km), // Sydney
+        ('NZ', -36.8485, 174.7633, left, km), // Auckland
+        ('ZA', -33.9249, 18.4241, left, km), // Cape Town
+        ('AR', -34.6037, -58.3816, right, km), // Buenos Aires
+        ('CL', -33.4489, -70.6693, right, km), // Santiago
         ('JP', 35.6895, 139.6917, left, km),
       ]) {
         final road = catalogue.resolve(latitude: lat, longitude: lon);

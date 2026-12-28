@@ -28,7 +28,7 @@ export '../services/country_road_rules.dart' show EnforcementAlertPolicy;
 /// [SituationalAwarenessController.enforcementPolicyAt]).
 EnforcementAlertPolicy enforcementPolicyForCountry(String? countryCode) =>
     switch (countryCode?.trim().toUpperCase()) {
-      // DE: § 23 Abs. 1c StVO. CH: Art. 57b SVG.
+      // DE: § 23 Abs. 1c StVO. CH: Art. 98a SVG (formerly Art. 57b).
       'FR' ||
       'DE' ||
       'CH' ||

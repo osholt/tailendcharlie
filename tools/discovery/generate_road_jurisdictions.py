@@ -3,7 +3,7 @@
 
 Use Natural Earth 5.1.2 Admin 0 countries GeoJSON at 1:110m (--source) and
 1:10m (--detail-source). The finer layer supplies missing small jurisdictions
-and detached Spanish territories. Strip the cartographic properties and keep:
+and detached touring islands. Strip the cartographic properties and keep:
 
 * which side of the road traffic uses; and
 * whether rider-facing journey distances conventionally use miles or km.
@@ -25,7 +25,24 @@ NATURAL_EARTH_SOURCE = (
     "tree/v5.1.2/geojson/ne_110m_admin_0_countries.geojson"
 )
 DETAIL_SOURCE = NATURAL_EARTH_SOURCE.replace("ne_110m_", "ne_10m_")
-SMALL_JURISDICTIONS = {"AD", "GI", "MC", "SM", "LI", "IM", "JE", "GG", "MT"}
+SMALL_JURISDICTIONS = {
+    "AD",
+    "BH",
+    "FO",
+    "GG",
+    "GI",
+    "HK",
+    "IM",
+    "JE",
+    "LI",
+    "MC",
+    "MO",
+    "MT",
+    "PR",
+    "SG",
+    "SM",
+    "VA",
+}
 ATTRIBUTION = "Made with Natural Earth (public domain)"
 
 # Sovereign states and territories whose roads use left-hand traffic. Natural
@@ -163,11 +180,78 @@ def _features(source: Mapping[str, object]) -> dict[str, dict]:
                 "countryCode": code,
                 "name": str(name),
                 "drivingSide": "left" if code in LEFT_HAND_TRAFFIC else "right",
-                "distanceUnit": "miles" if code in MILE_DISTANCE_COUNTRIES else "kilometres",
+                "distanceUnit": "miles"
+                if code in MILE_DISTANCE_COUNTRIES
+                else "kilometres",
             },
             "geometry": geometry,
         }
     return features
+
+
+def _parts(feature: dict) -> list:
+    geometry = feature["geometry"]
+    coordinates = geometry["coordinates"]
+    return coordinates if geometry["type"] == "MultiPolygon" else [coordinates]
+
+
+def _longitude_span(polygon: list) -> float:
+    longitudes = [point[0] for point in polygon[0]]
+    return max(longitudes) - min(longitudes)
+
+
+def _supplement_islands(features: dict, detail: dict) -> None:
+    # Keep coarse shared land borders. Replace detached rings, rather than
+    # covering the same island twice. Coarse Sicily clips Palermo, for example.
+    for code in ("ES", "PT", "IT"):
+        if code not in features:
+            continue
+        mainland = max(_parts(features[code]), key=_longitude_span)
+        parts = _parts(detail[code])
+        continent = max(parts, key=_longitude_span)
+        detached = [polygon for polygon in parts if polygon is not continent]
+        if not detached or (
+            code == "ES" and (_longitude_span(continent) < 10 or len(detached) < 13)
+        ):
+            raise ValueError(f"Missing mainland or detached territories for {code}")
+        features[code]["geometry"] = {
+            "type": "MultiPolygon",
+            "coordinates": [mainland, *detached],
+        }
+
+    # Select whole source polygons south of the main islands (Japan) or
+    # continental US. Includes Okinawa and the smaller Hawaiian islands.
+    for code, latitude in (("JP", 30), ("US", 24)):
+        if code not in features:
+            continue
+        retained = [
+            p for p in _parts(features[code]) if max(y for _, y in p[0]) >= latitude
+        ]
+        islands = [
+            p for p in _parts(detail[code]) if max(y for _, y in p[0]) < latitude
+        ]
+        if not islands:
+            raise ValueError(f"Missing island polygons for {code}")
+        features[code]["geometry"] = {
+            "type": "MultiPolygon",
+            "coordinates": [*retained, *islands],
+        }
+
+
+def _harbour_edges(feature: dict, edges: dict) -> None:
+    # Even 1:10m straight coastline segments can cut across waterfront roads.
+    # Refine the specified Natural Earth vertices along the harbour edge.
+    geometry = feature["geometry"]
+    parts = []
+    for outer, *holes in _parts(feature):
+        ring = []
+        for point in outer:
+            ring.extend(edges.get(tuple(point), [point]))
+        parts.append([ring, *holes])
+    feature["geometry"] = {
+        "type": geometry["type"],
+        "coordinates": parts if geometry["type"] == "MultiPolygon" else parts[0],
+    }
 
 
 def build_collection(
@@ -179,50 +263,50 @@ def build_collection(
     features = _features(source)
     if detail_source is not None:
         detail = _features(detail_source)
-        missing = (SMALL_JURISDICTIONS | {"ES"}) - detail.keys()
+        missing = (
+            SMALL_JURISDICTIONS | {"ES"} | ({"IT", "PT", "JP", "US"} & features.keys())
+        ) - detail.keys()
         if missing or "ES" not in features:
             raise ValueError("Incomplete Natural Earth country layers")
         for code in SMALL_JURISDICTIONS:
             features[code] = detail[code]
             features[code]["properties"]["priority"] = 1
 
-        # At this scale a straight coastline clips St Helier town centre and
-        # ferry access. Follow the harbour edge between the two source vertices.
-        jersey = features["JE"]["geometry"]["coordinates"][0]
-        harbour = jersey.index([-2.096995, 49.183661]) + 1
-        features["JE"]["geometry"] = {
-            "type": "Polygon",
-            "coordinates": [
-                [
-                    *jersey[:harbour],
+        _supplement_islands(features, detail)
+        _harbour_edges(
+            features["JE"],
+            {  # St Helier
+                (-2.096995, 49.183661): [
+                    [-2.096995, 49.183661],
                     [-2.108, 49.178],
                     [-2.119, 49.18],
                     [-2.121, 49.19],
-                    *jersey[harbour:],
-                ]
-            ],
-        }
-
-        # Preserve the shared mainland border with the coarse French/Portuguese
-        # polygons. Only the detached parts come from the fine layer. The
-        # continental ring has by far the largest east-west extent.
-        mainland = features["ES"]["geometry"]
-        if mainland["type"] != "Polygon" or detail["ES"]["geometry"]["type"] != "MultiPolygon":
-            raise ValueError("Unexpected Natural Earth Spain geometry")
-        parts = detail["ES"]["geometry"]["coordinates"]
-
-        def longitude_span(polygon: list) -> float:
-            longitudes = [point[0] for point in polygon[0]]
-            return max(longitudes) - min(longitudes)
-
-        continent = max(parts, key=longitude_span)
-        detached = [polygon for polygon in parts if polygon is not continent]
-        if longitude_span(continent) < 10 or len(detached) < 13:
-            raise ValueError("Missing Spanish mainland or detached territories")
-        features["ES"]["geometry"] = {
-            "type": "MultiPolygon",
-            "coordinates": [mainland["coordinates"], *detached],
-        }
+                ],
+            },
+        )
+        _harbour_edges(
+            features["HK"],
+            {  # Central and Admiralty
+                (114.157074, 22.281684): [[114.158, 22.288], [114.165, 22.284]],
+            },
+        )
+        if "PT" in features:
+            _harbour_edges(
+                features["PT"],
+                {
+                    # Ponta Delgada (São Miguel) and Horta (Faial).
+                    (-25.615549, 37.740912): [
+                        [-25.615549, 37.740912],
+                        [-25.666, 37.737],
+                        [-25.685, 37.735],
+                    ],
+                    (-28.603017, 38.5515): [
+                        [-28.603017, 38.5515],
+                        [-28.624, 38.538],
+                        [-28.627, 38.53],
+                    ],
+                },
+            )
 
     # Small surfaces override overlapping low-resolution neighbours. Keep a
     # stable alphabetical tie-breaker, including for unsupplemented collections.

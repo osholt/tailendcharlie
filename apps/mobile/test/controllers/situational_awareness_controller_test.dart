@@ -713,6 +713,148 @@ void main() {
       await germany.initialize(restoredEvents: sightings);
       expect(germany.activeHazards, isEmpty);
     });
+
+    test('switches enforcement rules cleanly across Germany, Switzerland, '
+        'Austria, France and Spain borders', () async {
+      final borders = RoadJurisdictionCatalogue.parse('''
+{
+  "type":"FeatureCollection",
+  "features":[
+    {
+      "type":"Feature",
+      "properties":{"countryCode":"DE","name":"Germany","drivingSide":"right","distanceUnit":"kilometres"},
+      "geometry":{"type":"Polygon","coordinates":[[[7.5,47.5],[10.0,47.5],[10.0,50.0],[7.5,50.0],[7.5,47.5]]]}
+    },
+    {
+      "type":"Feature",
+      "properties":{"countryCode":"CH","name":"Switzerland","drivingSide":"right","distanceUnit":"kilometres"},
+      "geometry":{"type":"Polygon","coordinates":[[[7.5,46.0],[10.0,46.0],[10.0,47.5],[7.5,47.5],[7.5,46.0]]]}
+    },
+    {
+      "type":"Feature",
+      "properties":{"countryCode":"AT","name":"Austria","drivingSide":"right","distanceUnit":"kilometres"},
+      "geometry":{"type":"Polygon","coordinates":[[[10.0,46.0],[12.0,46.0],[12.0,47.5],[10.0,47.5],[10.0,46.0]]]}
+    },
+    {
+      "type":"Feature",
+      "properties":{"countryCode":"FR","name":"France","drivingSide":"right","distanceUnit":"kilometres"},
+      "geometry":{"type":"Polygon","coordinates":[[[0.0,43.0],[7.5,43.0],[7.5,47.5],[0.0,47.5],[0.0,43.0]]]}
+    },
+    {
+      "type":"Feature",
+      "properties":{"countryCode":"ES","name":"Spain","drivingSide":"right","distanceUnit":"kilometres"},
+      "geometry":{"type":"Polygon","coordinates":[[[0.0,40.0],[7.5,40.0],[7.5,43.0],[0.0,43.0],[0.0,40.0]]]}
+    }
+  ]
+}
+''');
+      const inGermany = GeoPoint(latitude: 48.5, longitude: 8.2);
+      const inSwitzerland = GeoPoint(latitude: 46.8, longitude: 8.2);
+      const inAustria = GeoPoint(latitude: 47.0, longitude: 11.0);
+      const inFrance = GeoPoint(latitude: 45.0, longitude: 2.0);
+      const inSpain = GeoPoint(latitude: 41.5, longitude: 2.0);
+
+      final crossBorder = under(borders);
+      await crossBorder.initialize(
+        restoredEvents: [
+          for (final (tag, point) in const [
+            ('de', inGermany),
+            ('ch', inSwitzerland),
+            ('at', inAustria),
+            ('fr', inFrance),
+            ('es', inSpain),
+          ]) ...[
+            _legacyEnforcementEvent(
+              HazardType.policeActivity,
+              id: 'police-$tag',
+              now: now,
+              position: point,
+            ),
+            SituationEventFactory(
+              session: _session,
+              clock: () => now,
+              idFactory: () => 'cam-$tag',
+            ).create(
+              type: RideEventType.hazardReported,
+              payload: {
+                'hazard': HazardReport(
+                  id: 'osm-cam-$tag',
+                  rideId: _session.rideId,
+                  type: HazardType.speedCamera,
+                  severity: HazardSeverity.caution,
+                  position: point,
+                  reportedAt: now,
+                  updatedAt: now,
+                  expiresAt: now.add(const Duration(days: 30)),
+                  reporterId: osmFixedCameraProviderId,
+                  reporterName: 'Fixed cameras',
+                  source: HazardSource.externalProvider,
+                  providerId: osmFixedCameraProviderId,
+                ).toJson(),
+              },
+            ),
+          ],
+        ],
+      );
+
+      expect(
+        crossBorder.enforcementPolicyAt(inAustria),
+        EnforcementAlertPolicy.allowed,
+      );
+      expect(
+        crossBorder.enforcementPolicyAt(inGermany),
+        EnforcementAlertPolicy.prohibited,
+      );
+      expect(
+        crossBorder.enforcementPolicyAt(inSwitzerland),
+        EnforcementAlertPolicy.prohibited,
+      );
+      expect(
+        crossBorder.enforcementPolicyAt(inFrance),
+        EnforcementAlertPolicy.prohibited,
+      );
+      expect(
+        crossBorder.enforcementPolicyAt(inSpain),
+        EnforcementAlertPolicy.fixedCamerasOnly,
+      );
+
+      // Visible enforcement hazards: Austria keeps both rider & fixed camera;
+      // Spain keeps fixed camera only; Germany, Switzerland and France hide all.
+      expect(
+        crossBorder.activeHazards.map((hazard) => hazard.id).toSet(),
+        {'hazard-police-at', 'osm-cam-at', 'osm-cam-es'},
+      );
+
+      // Rider alert succeeds in Austria, is refused in DE/CH/FR/ES with
+      // country-specific messaging.
+      expect(await crossBorder.reportAlert(position: inAustria), isNotNull);
+      await expectLater(
+        crossBorder.reportAlert(position: inGermany),
+        refusal('Alerts are disabled in Germany.'),
+      );
+      await expectLater(
+        crossBorder.reportAlert(position: inSwitzerland),
+        refusal('Alerts are disabled in Switzerland.'),
+      );
+      await expectLater(
+        crossBorder.reportAlert(position: inSpain),
+        refusal(
+          'Rider alerts are disabled in Spain. Fixed cameras are still shown.',
+        ),
+      );
+
+      // Ordinary road hazards remain reportable on every side of the border.
+      final swissDebris = await crossBorder.reportHazard(
+        type: HazardType.debris,
+        severity: HazardSeverity.caution,
+        position: inSwitzerland,
+      );
+      expect(swissDebris, isNotNull);
+      expect(
+        crossBorder.activeHazards.any((hazard) => hazard.id == swissDebris!.id),
+        isTrue,
+      );
+    });
   });
 
   test('event replay restores active hazards and acknowledgements', () async {

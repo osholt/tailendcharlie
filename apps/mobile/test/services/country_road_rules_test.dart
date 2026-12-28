@@ -15,7 +15,12 @@ void main() {
     expect(
       profiles.keys,
       unorderedEquals(
-        'ES GB IM JE GG FR PT AD GI DE CH AT IT IE BE NL LU US CA'.split(' '),
+        ('GB IM JE GG FR ES PT AD GI '
+                'DE CH AT IT BE NL LU IE MC SM LI MT '
+                'NO SE DK FI IS PL CZ SK HU SI HR GR CY RO BG RS BA ME AL MK EE LV LT TR '
+                'US CA MX AU NZ JP KR TW SG HK TH VN MY ID IN AE OM ZA MA NA '
+                'AR CL BR CO PE UY EC CR PA')
+            .split(' '),
       ),
     );
     expect(
@@ -123,11 +128,12 @@ void main() {
         final p = entry.value;
         expect(p.countryCode, entry.key);
         expect(p.currencyCode, matches(RegExp(r'^[A-Z]{3}$')));
-        expect(p.standardPetrolGrade, isIn(['e5', 'e10']));
+        expect(p.standardPetrolGrade, isIn(['', 'e5', 'e10']));
+        if (p.supportsLiveFuelPrices) expect(p.standardPetrolGrade, isNotEmpty);
         expect(p.motorcycleAdvisories, isNotEmpty);
         expect(
           p.supportsLiveFuelPrices,
-          {'GB', 'FR', 'ES'}.contains(entry.key),
+          {'GB', 'FR', 'ES', 'IT'}.contains(entry.key),
         );
         expect(p.fuelSourceNote != null, p.supportsLiveFuelPrices);
         final limits = p.defaultMotorcycleLimits;
@@ -164,16 +170,161 @@ void main() {
     }
   });
 
+  test('only reviewed policies enable alerts or fixed sites', () {
+    for (final entry in profiles.entries) {
+      final expected = switch (entry.key) {
+        'GB' || 'AT' => EnforcementAlertPolicy.allowed,
+        'ES' || 'IT' => EnforcementAlertPolicy.fixedCamerasOnly,
+        _ => EnforcementAlertPolicy.prohibited,
+      };
+      expect(entry.value.enforcementPolicy, expected, reason: entry.key);
+    }
+    expect(profiles['DE']!.enforcementLegalNote, contains('§23'));
+    expect(profiles['CH']!.enforcementLegalNote, contains('57b'));
+    expect(profiles['CH']!.motorcycleAdvisories.join(), contains('CHF 40'));
+    expect(profiles['BE']!.motorcycleAdvisories.join(), contains('2026'));
+    expect(profiles['IT']!.fuelSourceNote, contains('MIMIT'));
+    expect(profiles['IT']!.standardPetrolGrade, 'e5');
+    expect(profiles['IT']!.motorcycleAdvisories.join(), contains('Tutor'));
+  });
+
+  test('metric left-hand markets and local sign styles', () {
+    for (final code in 'IE MT CY AU NZ JP SG HK TH MY ID IN ZA NA'.split(' ')) {
+      final p = profiles[code]!;
+      expect(p.drivingSide, RoadDrivingSide.left, reason: code);
+      expect(p.distanceUnit, DistanceUnit.kilometres, reason: code);
+      expect(p.speedUnit, SpeedUnit.kilometresPerHour, reason: code);
+    }
+    expect(profiles['JP']!.speedSignStyle, SpeedSignStyle.japanCircle);
+    expect(profiles['IE']!.defaultMotorcycleLimits.rural, isNull);
+    expect(
+      profiles['IE']!.defaultMotorcycleLimits.legalNotes,
+      contains('60 km/h'),
+    );
+    expect(
+      profiles['NL']!.defaultMotorcycleLimits.legalNotes,
+      contains('06:00'),
+    );
+    expect(profiles['CA']!.motorcycleAdvisories.join(), contains('Montréal'));
+    expect(profiles['MX']!.motorcycleAdvisories.join(), contains('topes'));
+    expect(profiles['MX']!.distanceUnit, DistanceUnit.kilometres);
+    expect(profiles['US']!.distanceUnit, DistanceUnit.miles);
+  });
+
+  test('motorcycle-specific caps, seasonal limits and vignettes', () {
+    for (final (code, limit) in [
+      ('PL', 140),
+      ('BG', 140),
+      ('TR', 100),
+      ('CY', 100),
+      ('IN', 80),
+    ]) {
+      expect(
+        profiles[code]!.defaultMotorcycleLimits.motorway,
+        limit,
+        reason: code,
+      );
+    }
+    expect(profiles['BG']!.defaultMotorcycleLimits.legalNotes, contains('A2'));
+    expect(profiles['TR']!.motorcycleAdvisories.join(), contains('HGS'));
+    expect(profiles['ZA']!.defaultMotorcycleLimits.urban, 60);
+    for (final code in ['CZ', 'SK', 'RO', 'BG']) {
+      expect(profiles[code]!.tollSystem, TollSystem.none);
+      expect(profiles[code]!.motorcycleAdvisories.join(), contains('exempt'));
+    }
+    for (final code in ['HU', 'SI']) {
+      expect(profiles[code]!.tollSystem, TollSystem.vignette);
+    }
+    expect(profiles['HU']!.motorcycleAdvisories.join(), contains('D1M'));
+    for (final code in ['FI', 'LT']) {
+      expect(
+        profiles[code]!.defaultMotorcycleLimits.legalNotes,
+        contains('winter'),
+      );
+    }
+  });
+
+  test(
+    'blanket bans are distinct from displacement and plate restrictions',
+    () {
+      final kr = profiles['KR']!;
+      expect(kr.motorwaysProhibitedForMotorcycles, isTrue);
+      expect(kr.defaultMotorcycleLimits.motorway, isNull);
+      expect(kr.motorwayMinimumCc, isNull);
+      expect(kr.motorcycleAdvisories.join(), contains('car-only'));
+      for (final (code, threshold) in [
+        ('GB', 50),
+        ('ES', 50),
+        ('PT', 50),
+        ('ZA', 50),
+        ('JP', 125),
+        ('TW', 550),
+      ]) {
+        expect(profiles[code]!.motorwaysProhibitedForMotorcycles, isFalse);
+        expect(profiles[code]!.motorwayMinimumCc, threshold, reason: code);
+      }
+      expect(
+        profiles['JP']!.motorcycleAdvisories.join(),
+        contains('125 cc or less'),
+      );
+      expect(
+        profiles['JP']!.motorcycleAdvisories.join(),
+        contains('two-stage'),
+      );
+      for (final plate in ['green', 'white', 'yellow', 'red']) {
+        expect(
+          profiles['TW']!.motorcycleAdvisories.join().toLowerCase(),
+          contains(plate),
+        );
+      }
+      expect(profiles['MA']!.motorcycleAdvisories.join(), contains('Melilla'));
+    },
+  );
+
+  test('US state exceptions distinguish splitting from limited filtering', () {
+    expect(UsStateMotorcycleRules.lookup(' ca ')!.laneSplittingAllowed, isTrue);
+    for (final code in ['UT', 'MT', 'CO', 'MN', 'AZ']) {
+      final rule = UsStateMotorcycleRules.lookup(code)!;
+      expect(rule.laneSplittingAllowed, isFalse, reason: code);
+      expect(rule.laneFilteringAllowed, isTrue, reason: code);
+      expect(rule.filteringConditions, contains('mph'));
+    }
+    expect(
+      UsStateMotorcycleRules.lookup('NY')!.rightTurnOnRedNote,
+      contains('New York City'),
+    );
+    expect(UsStateMotorcycleRules.lookup('NY')!.laneFilteringAllowed, isFalse);
+    expect(UsStateMotorcycleRules.lookup(null), isNull);
+    expect(UsStateMotorcycleRules.lookup('XX'), isNull);
+    expect(UsStateMotorcycleRules.hovNote, contains('23 U.S.C. 166(b)(2)'));
+    expect(
+      profiles['US']!.motorcycleAdvisories,
+      contains(UsStateMotorcycleRules.hovNote),
+    );
+  });
+
+  test('currencies stay local across the Americas, Asia, Oceania and Africa', () {
+    for (final market
+        in ('US:USD CA:CAD MX:MXN AU:AUD NZ:NZD JP:JPY KR:KRW TW:TWD '
+                'SG:SGD HK:HKD TH:THB VN:VND MY:MYR ID:IDR IN:INR AE:AED OM:OMR '
+                'ZA:ZAR MA:MAD NA:NAD AR:ARS CL:CLP BR:BRL CO:COP PE:PEN UY:UYU '
+                'EC:USD CR:CRC PA:USD')
+            .split(' ')) {
+      final parts = market.split(':');
+      expect(profiles[parts.first]!.currencyCode, parts.last, reason: market);
+    }
+  });
+
   test(
     'every bundled road has offline conventions without invented limits',
     () async {
       final roads = (await RoadJurisdictionCatalogue.load()).jurisdictions;
-      expect(roads.length, greaterThanOrEqualTo(184));
+      expect(roads.length, greaterThanOrEqualTo(190));
       final seen = <String>{};
       for (final road in roads) {
         final p = CountryRoadRulesRegistry.fallbackFor(road);
         final code = road.countryCode;
-        seen.add(code);
+        expect(seen.add(code), isTrue, reason: code);
         expect(p.countryCode, code);
         expect(p.drivingSide, road.drivingSide, reason: code);
         expect(p.distanceUnit, road.distanceUnit, reason: code);
@@ -187,11 +338,9 @@ void main() {
         expect(p.defaultMotorcycleLimits.allowsUnlimited, isFalse);
         expect(p.defaultMotorcycleLimits.rural, isNull);
         expect(p.supportsLiveFuelPrices, isFalse);
-        if (code == 'JP') {
-          expect(p.speedSignStyle, SpeedSignStyle.japanCircle);
-          expect(p.speedUnit, SpeedUnit.kilometresPerHour);
-          expect(p.region, CountryRegion.asia);
-        }
+        expect(p.motorwayMinimumCc, isNull);
+        expect(p.motorwaysProhibitedForMotorcycles, isFalse);
+        expect(p.standardPetrolGrade, isEmpty);
         if (code == 'PR') {
           expect(p.distanceUnit, DistanceUnit.kilometres);
           expect(p.speedUnit, SpeedUnit.milesPerHour);

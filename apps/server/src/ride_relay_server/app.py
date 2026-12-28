@@ -264,8 +264,8 @@ def create_app(
     async def lifespan(_: FastAPI):
         if settings.auto_create_schema:
             initialize_schema(engine)
-        # One capability serves UK Fuel Finder, French prix-carburants and
-        # Spanish MITECO. Each enabled feed refreshes on its own schedule.
+        # One capability serves UK Fuel Finder, French prix-carburants,
+        # Spanish MITECO and Italian MIMIT, each on its own schedule.
         fuel_price_service.start()
         yield
         push_dispatcher.close()

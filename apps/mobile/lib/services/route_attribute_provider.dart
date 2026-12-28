@@ -31,6 +31,9 @@ class RouteTrace {
 
   double get coveredMeters =>
       edges.fold(0.0, (total, edge) => total + edge.lengthMeters);
+
+  /// Ordered unique ISO 3166-1 alpha-2 country codes crossed by [edges].
+  List<String> get countryCodes => routeCountryCodes(edges);
 }
 
 /// The lookup could not be made or its answer could not be read.
@@ -118,6 +121,8 @@ class ValhallaRouteAttributeProvider implements RouteAttributeProvider {
     'edge.traversability',
     'edge.begin_shape_index',
     'edge.end_shape_index',
+    'admin.country_code',
+    'node.admin_index',
     'matched.type',
     'shape',
   ];
@@ -211,12 +216,25 @@ class ValhallaRouteAttributeProvider implements RouteAttributeProvider {
     } on FormatException {
       throw const RouteAttributeException('Route check shape is invalid.');
     }
+    final admins = decoded['admins'] is List ? decoded['admins'] as List : null;
     final edges = <RouteEdge>[];
     for (final raw in decoded['edges'] as List) {
       if (raw is! Map || raw['length'] is! num) continue;
       final length = (raw['length'] as num).toDouble() * factor;
       if (!length.isFinite || length < 0) continue;
       final names = raw['names'];
+      final endNode = raw['end_node'];
+      final adminIndex = endNode is Map ? endNode['admin_index'] : null;
+      String? countryCode;
+      if (admins != null && adminIndex is num) {
+        final index = adminIndex.toInt();
+        if (index >= 0 && index < admins.length && admins[index] is Map) {
+          final rawCode = (admins[index] as Map)['country_code'];
+          if (rawCode is String && rawCode.trim().isNotEmpty) {
+            countryCode = rawCode.trim().toUpperCase();
+          }
+        }
+      }
       edges.add(
         RouteEdge(
           lengthMeters: length,
@@ -239,6 +257,7 @@ class ValhallaRouteAttributeProvider implements RouteAttributeProvider {
             final String value => value,
             _ => null,
           },
+          countryCode: countryCode,
           names: names is List
               ? List.unmodifiable(names.whereType<String>())
               : const [],

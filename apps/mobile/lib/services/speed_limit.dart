@@ -158,7 +158,12 @@ class StatutorySpeedLimit {
 /// 50. French rural roads are 80 or 90 by département, less in rain
 /// (`docs/france-speed-limit-findings.md`). An unsigned autobahn has an
 /// advisory speed, not a limit. Irish local roads fell to 60 km/h in February
-/// 2025, and `unclassified` does not say which roads those are.
+/// 2025, and `unclassified` does not say which roads those are. Belgian rural
+/// roads split by region (Flanders 70 vs Wallonia 90), Dutch motorways split
+/// by time of day (100 daytime / 130 night), and US/CA/AU vary by state or
+/// province. Turkey sets lower motorway limits for L3 motorcycles (100 km/h)
+/// than for cars; Bulgaria raised A/A2 motorcycle motorway limits to 140 km/h
+/// from 7 September 2025 (DV 64/2025).
 StatutorySpeedLimit? statutoryMotorcycleSpeedLimit({
   required String countryCode,
   required String roadClass,
@@ -174,6 +179,19 @@ StatutorySpeedLimit? statutoryMotorcycleSpeedLimit({
       'AT' => (130, 'Austrian statutory default (Autobahn)'),
       'CH' => (120, 'Swiss statutory default (Autobahn)'),
       'IE' => (120, 'Irish statutory default (motorway)'),
+      'BE' => (120, 'Belgian statutory default (motorway)'),
+      'DK' => (130, 'Danish statutory default (motorvej)'),
+      'PL' => (140, 'Polish statutory default (autostrada)'),
+      'CZ' => (130, 'Czech statutory default (dálnice)'),
+      'SK' => (130, 'Slovak statutory default (diaľnica)'),
+      'HU' => (130, 'Hungarian statutory default (autópálya)'),
+      'SI' => (130, 'Slovenian statutory default (avtocesta)'),
+      'HR' => (130, 'Croatian statutory default (autocesta)'),
+      'BG' => (140, 'Bulgarian statutory default (A/A2 motorcycle motorway)'),
+      'TR' => (100, 'Turkish statutory default (L3 motorcycle motorway limit)'),
+      'JP' => (100, 'Japanese statutory default (expressway)'),
+      'ZA' => (120, 'South African statutory default (freeway)'),
+      'MA' => (120, 'Moroccan statutory default (autoroute)'),
       _ => null,
     };
   } else if (isUrban) {
@@ -182,6 +200,21 @@ StatutorySpeedLimit? statutoryMotorcycleSpeedLimit({
       'IT' => (50, 'Italian statutory default (built-up area)'),
       'AT' => (50, 'Austrian statutory default (built-up area)'),
       'CH' => (50, 'Swiss statutory default (built-up area)'),
+      'BE' => (50, 'Belgian statutory default (built-up area)'),
+      'NL' => (50, 'Dutch statutory default (built-up area)'),
+      'NO' => (50, 'Norwegian statutory default (built-up area)'),
+      'DK' => (50, 'Danish statutory default (built-up area)'),
+      'PL' => (50, 'Polish statutory default (built-up area)'),
+      'CZ' => (50, 'Czech statutory default (built-up area)'),
+      'SK' => (50, 'Slovak statutory default (built-up area)'),
+      'HU' => (50, 'Hungarian statutory default (built-up area)'),
+      'SI' => (50, 'Slovenian statutory default (built-up area)'),
+      'HR' => (50, 'Croatian statutory default (built-up area)'),
+      'BG' => (50, 'Bulgarian statutory default (built-up area)'),
+      'TR' => (50, 'Turkish statutory default (built-up area)'),
+      'NZ' => (50, 'New Zealand statutory default (urban road)'),
+      'ZA' => (60, 'South African statutory default (urban road)'),
+      'MA' => (60, 'Moroccan statutory default (built-up area)'),
       _ => null,
     };
   } else {
@@ -212,6 +245,20 @@ StatutorySpeedLimit? statutoryMotorcycleSpeedLimit({
           'IT' => (90, 'Italian statutory default (outside built-up areas)'),
           'AT' => (100, 'Austrian statutory default (outside built-up areas)'),
           'CH' => (80, 'Swiss statutory default (outside built-up areas)'),
+          'NL' => (80, 'Dutch statutory default (outside built-up areas)'),
+          'NO' => (80, 'Norwegian statutory default (outside built-up areas)'),
+          'DK' => (80, 'Danish statutory default (outside built-up areas)'),
+          'PL' => (90, 'Polish statutory default (outside built-up areas)'),
+          'CZ' => (90, 'Czech statutory default (outside built-up areas)'),
+          'SK' => (90, 'Slovak statutory default (outside built-up areas)'),
+          'HU' => (90, 'Hungarian statutory default (outside built-up areas)'),
+          'SI' => (90, 'Slovenian statutory default (outside built-up areas)'),
+          'HR' => (90, 'Croatian statutory default (outside built-up areas)'),
+          'BG' => (90, 'Bulgarian statutory default (outside built-up areas)'),
+          'NZ' => (100, 'New Zealand statutory default (open road)'),
+          'JP' => (60, 'Japanese statutory default (general road)'),
+          'ZA' => (100, 'South African statutory default (rural road)'),
+          'MA' => (100, 'Moroccan statutory default (outside built-up areas)'),
           _ => null,
         },
       _ => null,

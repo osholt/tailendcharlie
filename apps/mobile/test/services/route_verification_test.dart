@@ -503,6 +503,8 @@ void main() {
           'edge.drive_on_right',
           'edge.country_crossing',
           'edge.traversability',
+          'admin.country_code',
+          'node.admin_index',
         ]),
       );
       RouteEdge read(Map<String, Object?> extra) =>
@@ -540,6 +542,147 @@ void main() {
       expect(bare.countryCrossing, isFalse);
       expect(bare.traversability, isNull);
       expect(bare.motorcycleAccess, isNull);
+      expect(bare.countryCode, isNull);
+    });
+
+    test('parses admin country codes onto edges and trace', () {
+      final parsed = ValhallaRouteAttributeProvider.parseRouteTrace(
+        {
+          ...routeVerificationFixture('trace_track_approach.json'),
+          'admins': [
+            {'country_code': 'de'},
+            {'country_code': 'CH'},
+          ],
+          'edges': [
+            {
+              'length': 1,
+              'end_node': {'admin_index': 0},
+            },
+            {
+              'length': 1,
+              'end_node': {'admin_index': 1},
+            },
+            {
+              'length': 1,
+              'end_node': {'admin_index': 0},
+            },
+            {
+              'length': 1,
+              'end_node': {'admin_index': 99},
+            },
+          ],
+        },
+        submittedMeters: 4000,
+        routeMeters: 4000,
+      );
+
+      expect(
+        parsed.edges.map((edge) => edge.countryCode),
+        ['DE', 'CH', 'DE', null],
+      );
+      expect(parsed.countryCodes, ['DE', 'CH']);
+    });
+
+    test('South Korea expressways are a hard motorcycle restriction even when '
+        'avoid motorways is off', () {
+      const krMotorway = RouteEdge(
+        lengthMeters: 2400,
+        beginShapeIndex: 0,
+        endShapeIndex: 1,
+        use: 'road',
+        roadClass: 'motorway',
+        names: ['Gyeongbu Expressway'],
+        countryCode: 'KR',
+      );
+      const krPrimary = RouteEdge(
+        lengthMeters: 1200,
+        beginShapeIndex: 0,
+        endShapeIndex: 1,
+        use: 'road',
+        roadClass: 'primary',
+        names: ['3'],
+        countryCode: 'KR',
+      );
+
+      final restricted = verified(const [krMotorway]);
+      expect(restricted.concerns, hasLength(1));
+      expect(
+        restricted.concerns.single.kind,
+        RouteConcernKind.motorcycleRestricted,
+      );
+      expect(restricted.concerns.single.isHard, isTrue);
+      expect(restricted.concerns.single.locations, hasLength(1));
+      expect(selectExclusionLocations(restricted.concerns, 32), hasLength(1));
+      expect(restricted.notices(DistanceUnit.kilometres), [
+        'Uses 2.4 km of road (Gyeongbu Expressway) restricted to motorcycles '
+            '— check roadside access signs.',
+      ]);
+
+      expect(verified(const [krPrimary]).isClean, isTrue);
+    });
+
+    test('cross-border routes emit advisories only when entering strict '
+        'countries, leaving single-country routes clean', () {
+      RouteVerification across(List<String> countries) => RouteVerification(
+        preferences: RoutePreferences.defaults,
+        checked: true,
+        routeMeters: 10000,
+        coveredMeters: 10000,
+        countryCodes: countries,
+      );
+
+      for (final single in const [
+        <String>[],
+        ['GB'],
+        ['FR'],
+        ['DE'],
+        ['CH'],
+        ['ES'],
+        ['AT'],
+        ['KR'],
+        ['DE', 'DE'],
+      ]) {
+        expect(
+          across(single).notices(DistanceUnit.kilometres),
+          isEmpty,
+          reason: '$single',
+        );
+      }
+
+      expect(across(const ['GB', 'IE']).notices(DistanceUnit.kilometres), isEmpty);
+
+      final gbToFrEs = across(const ['GB', 'FR', 'ES']);
+      expect(gbToFrEs.notices(DistanceUnit.kilometres), [
+        contains('France'),
+        contains('Spain'),
+      ]);
+      expect(gbToFrEs.notices(DistanceUnit.kilometres)[0], contains('prohibited'));
+      expect(gbToFrEs.notices(DistanceUnit.kilometres)[1], contains('ZBE'));
+
+      final deToChAt = across(const ['DE', 'CH', 'AT']);
+      expect(deToChAt.notices(DistanceUnit.kilometres), [
+        allOf(contains('Switzerland'), contains('prohibited'), contains('vignette')),
+        allOf(contains('Austria'), contains('vignette'), contains('95 dB(A)')),
+      ]);
+
+      final frToDe = across(const ['FR', 'DE']);
+      expect(frToDe.notices(DistanceUnit.kilometres), [
+        allOf(contains('Germany'), contains('StVO')),
+      ]);
+
+      final asia = across(const ['GB', 'KR', 'JP', 'TW']);
+      expect(asia.notices(DistanceUnit.kilometres), [
+        allOf(contains('South Korea'), contains('expressways')),
+        allOf(contains('Japan'), contains('125 cc')),
+        allOf(contains('Taiwan'), contains('plate class')),
+      ]);
+
+      final merged = RouteVerification.merge([
+        across(const ['GB', 'FR']),
+        across(const ['FR', 'ES']),
+      ])!;
+      expect(merged.countryCodes, ['GB', 'FR', 'ES']);
+      expect(merged.notices(DistanceUnit.kilometres), hasLength(2));
     });
 
     test('a road with none of them is still clean', () {
@@ -1032,6 +1175,8 @@ void main() {
         'edge.traversability',
         'edge.begin_shape_index',
         'edge.end_shape_index',
+        'admin.country_code',
+        'node.admin_index',
         'matched.type',
         'shape',
       ]);

@@ -45,6 +45,7 @@ class RouteEdge {
     this.countryCrossing = false,
     this.traversability,
     this.motorcycleAccess,
+    this.countryCode,
   });
 
   final double lengthMeters;
@@ -85,6 +86,10 @@ class RouteEdge {
   /// Whether a motorcycle may use the edge, or null when the source does not
   /// say. `trace_attributes` does not; `locate` reports access by vehicle.
   final bool? motorcycleAccess;
+
+  /// Uppercase ISO 3166-1 alpha-2 country code from the matched admin node, or
+  /// null when unavailable.
+  final String? countryCode;
 }
 
 /// Why a stretch of a route is a concern.
@@ -197,6 +202,7 @@ class RouteVerification {
     this.coveredMeters = 0,
     this.replan = RouteReplanOutcome.notAttempted,
     this.avoided = const [],
+    this.countryCodes = const [],
   });
 
   /// A check that could not be made, for whatever reason.
@@ -205,7 +211,8 @@ class RouteVerification {
       concerns = const [],
       coveredMeters = 0,
       replan = RouteReplanOutcome.notAttempted,
-      avoided = const [];
+      avoided = const [],
+      countryCodes = const [];
 
   /// What the check was made against, with the defaults filled in.
   final RoutePreferences preferences;
@@ -222,6 +229,9 @@ class RouteVerification {
 
   /// What an adopted re-plan avoided. Empty otherwise.
   final List<RouteConcern> avoided;
+
+  /// Ordered unique ISO 3166-1 alpha-2 country codes crossed by this route.
+  final List<String> countryCodes;
 
   /// Below this much of the route unchecked, the gap is not worth mentioning:
   /// a route's first and last metres rarely match a road graph exactly.
@@ -252,6 +262,7 @@ class RouteVerification {
     List<RouteConcern>? concerns,
     RouteReplanOutcome? replan,
     List<RouteConcern>? avoided,
+    List<String>? countryCodes,
   }) => RouteVerification(
     preferences: preferences,
     checked: checked,
@@ -260,6 +271,7 @@ class RouteVerification {
     coveredMeters: coveredMeters,
     replan: replan ?? this.replan,
     avoided: avoided ?? this.avoided,
+    countryCodes: countryCodes ?? this.countryCodes,
   );
 
   /// One verification for several checked paths of the same route.
@@ -268,12 +280,20 @@ class RouteVerification {
     if (all.isEmpty) return null;
     if (all.length == 1) return all.single;
     final byKind = <RouteConcernKind, RouteConcern>{};
+    final seenCountries = <String>{};
+    final mergedCountries = <String>[];
     for (final verification in all) {
       for (final concern in verification.concerns) {
         final existing = byKind[concern.kind];
         byKind[concern.kind] = existing == null
             ? concern
             : existing._merged(concern);
+      }
+      for (final rawCode in verification.countryCodes) {
+        final code = rawCode.trim().toUpperCase();
+        if (code.isNotEmpty && seenCountries.add(code)) {
+          mergedCountries.add(code);
+        }
       }
     }
     return RouteVerification(
@@ -287,6 +307,7 @@ class RouteVerification {
           : all.any((item) => item.replan == RouteReplanOutcome.adopted)
           ? RouteReplanOutcome.adopted
           : RouteReplanOutcome.notAttempted,
+      countryCodes: List.unmodifiable(mergedCountries),
     );
   }
 
@@ -312,8 +333,54 @@ class RouteVerification {
         'Only ${formatter.distance(coveredMeters)} of this '
             '${formatter.distance(routeMeters)} route could be checked against '
             'your road preferences.',
+      ..._crossBorderNotices(),
     ];
   }
+
+  List<String> _crossBorderNotices() {
+    final seen = <String>{};
+    final unique = <String>[];
+    for (final rawCode in countryCodes) {
+      final code = rawCode.trim().toUpperCase();
+      if (code.isNotEmpty && seen.add(code)) unique.add(code);
+    }
+    if (unique.length <= 1) return const [];
+    final notices = <String>[];
+    for (final code in unique.skip(1)) {
+      final advisory = _crossBorderAdvisoryFor(code);
+      if (advisory != null) notices.add(advisory);
+    }
+    return notices;
+  }
+
+  static String? _crossBorderAdvisoryFor(String countryCode) =>
+      switch (countryCode) {
+        'FR' =>
+          'Crosses into France: camera and enforcement alerts are prohibited '
+              'by law; check Crit\'Air ZFE requirements.',
+        'DE' =>
+          'Crosses into Germany: camera and enforcement alerts are prohibited '
+              'by law (StVO §23(1c)).',
+        'CH' =>
+          'Crosses into Switzerland: camera and enforcement alerts are '
+              'prohibited by law; a motorway vignette is required.',
+        'ES' =>
+          'Crosses into Spain: only fixed camera alerts are shown; check city '
+              'ZBE low-emission zone rules.',
+        'AT' =>
+          'Crosses into Austria: a motorway vignette is required and seasonal '
+              '>95 dB(A) motorcycle noise bans apply on signed Tirol roads.',
+        'KR' =>
+          'Crosses into South Korea: all motorcycles are banned from '
+              'expressways (Road Traffic Act Art. 63).',
+        'JP' =>
+          'Crosses into Japan: motorcycles of 125 cc or less are prohibited on '
+              'expressways.',
+        'TW' =>
+          'Crosses into Taiwan: freeway and expressway access depends on '
+              'motorcycle displacement and plate class.',
+        _ => null,
+      };
 
   String _describe(RouteConcern concern, MeasurementFormatter formatter) {
     final distance = formatter.distance(concern.lengthMeters);
@@ -451,10 +518,23 @@ List<RouteConcern> classifyRouteEdges(
   ];
 }
 
+/// Ordered unique ISO 3166-1 alpha-2 country codes crossed by [edges].
+List<String> routeCountryCodes(List<RouteEdge> edges) {
+  final seen = <String>{};
+  final ordered = <String>[];
+  for (final edge in edges) {
+    final code = edge.countryCode?.trim().toUpperCase();
+    if (code != null && code.isNotEmpty && seen.add(code)) {
+      ordered.add(code);
+    }
+  }
+  return List.unmodifiable(ordered);
+}
+
 RouteConcernKind? _classify(RouteEdge edge, RoutePreferences preferences) {
   final use = edge.use;
   if (_nonRoadUses.containsKey(use)) return RouteConcernKind.nonRoad;
-  if (edge.motorcycleAccess == false) {
+  if (edge.motorcycleAccess == false || _isCountryMotorcycleMotorwayBan(edge)) {
     return RouteConcernKind.motorcycleRestricted;
   }
   if (preferences.bywaySurface.avoidsUnsurfaced &&
@@ -476,6 +556,13 @@ RouteConcernKind? _classify(RouteEdge edge, RoutePreferences preferences) {
   }
   return null;
 }
+
+/// National motorway bans that apply to every motorcycle regardless of engine
+/// size. South Korea Road Traffic Act Art. 63 prohibits all two-wheeled
+/// motorcycles from expressways.
+bool _isCountryMotorcycleMotorwayBan(RouteEdge edge) =>
+    edge.roadClass == 'motorway' &&
+    edge.countryCode?.trim().toUpperCase() == 'KR';
 
 class _ConcernBuilder {
   double lengthMeters = 0;

@@ -101,6 +101,7 @@ class RouteVerifier {
       concerns: classifyRouteEdges(trace.edges, trace.shape, resolved),
       routeMeters: trace.routeMeters,
       coveredMeters: covered,
+      countryCodes: trace.countryCodes,
     );
   }
 

@@ -833,6 +833,26 @@ void main() {
       expect((await travelling('GG', 56)).limit, isNull);
     });
 
+    test('Japan gets km/h on a Japanese circular sign and US territories get '
+        'MUTCD rectangular signs', () async {
+      final jp = (await travelling('JP', 60)).limit;
+      expect(jp?.kilometresPerHour, 60);
+      expect(jp?.signStyle, SpeedSignStyle.japanCircle);
+
+      for (final code in const ['US', 'CA', 'PR', 'VI', 'GU', 'AS', 'MP']) {
+        final rule = SpeedLimitJurisdictionRule.forCountry(code);
+        expect(rule?.signStyle, SpeedSignStyle.mutcdRectangle, reason: code);
+      }
+
+      for (final code in const [
+        'BG', 'TR', 'PL', 'BE', 'NL', 'NO', 'DK', 'NZ', 'ZA', 'MA',
+      ]) {
+        final limit = (await travelling(code, 80)).limit;
+        expect(limit?.kilometresPerHour, 80, reason: code);
+        expect(limit?.signStyle, SpeedSignStyle.viennaCircle, reason: code);
+      }
+    });
+
     test('any other recognised country is answered in km/h', () async {
       for (final code in const ['PT', 'AD', 'GI', 'JP', 'NZ', 'MA', 'ZA']) {
         expect(
@@ -916,6 +936,68 @@ void main() {
             ('IE', 'secondary', false, 80),
             ('IE', 'unclassified', false, null),
             ('GB', 'motorway', false, null),
+            // Bulgaria raised A/A2 motorcycle motorway limits to 140 km/h
+            // (DV 64/2025); Turkey L3 motorcycle motorway cap stays 100 km/h.
+            ('BG', 'motorway', false, 140),
+            ('BG', 'primary', false, 90),
+            ('BG', 'residential', true, 50),
+            ('TR', 'motorway', false, 100),
+            ('TR', 'primary', false, null),
+            ('TR', 'residential', true, 50),
+            // Central & Eastern Europe
+            ('PL', 'motorway', false, 140),
+            ('PL', 'primary', false, 90),
+            ('PL', 'residential', true, 50),
+            ('CZ', 'motorway', false, 130),
+            ('CZ', 'secondary', false, 90),
+            ('CZ', 'residential', true, 50),
+            ('SK', 'motorway', false, 130),
+            ('SK', 'secondary', false, 90),
+            ('SK', 'residential', true, 50),
+            ('HU', 'motorway', false, 130),
+            ('HU', 'secondary', false, 90),
+            ('HU', 'residential', true, 50),
+            ('SI', 'motorway', false, 130),
+            ('SI', 'secondary', false, 90),
+            ('SI', 'residential', true, 50),
+            ('HR', 'motorway', false, 130),
+            ('HR', 'secondary', false, 90),
+            ('HR', 'residential', true, 50),
+            // Benelux & Nordics (with deliberate regional/time-of-day gaps)
+            ('BE', 'motorway', false, 120),
+            ('BE', 'primary', false, null),
+            ('BE', 'residential', true, 50),
+            ('NL', 'motorway', false, null),
+            ('NL', 'primary', false, 80),
+            ('NL', 'residential', true, 50),
+            ('NO', 'motorway', false, null),
+            ('NO', 'primary', false, 80),
+            ('NO', 'residential', true, 50),
+            ('DK', 'motorway', false, 130),
+            ('DK', 'primary', false, 80),
+            ('DK', 'residential', true, 50),
+            // Oceania, Asia, Africa & North America
+            ('NZ', 'motorway', false, null),
+            ('NZ', 'primary', false, 100),
+            ('NZ', 'residential', true, 50),
+            ('JP', 'motorway', false, 100),
+            ('JP', 'primary', false, 60),
+            ('JP', 'residential', true, null),
+            ('ZA', 'motorway', false, 120),
+            ('ZA', 'primary', false, 100),
+            ('ZA', 'residential', true, 60),
+            ('MA', 'motorway', false, 120),
+            ('MA', 'primary', false, 100),
+            ('MA', 'residential', true, 60),
+            ('US', 'motorway', false, null),
+            ('US', 'primary', false, null),
+            ('US', 'residential', true, null),
+            ('CA', 'motorway', false, null),
+            ('CA', 'primary', false, null),
+            ('CA', 'residential', true, null),
+            ('AU', 'motorway', false, null),
+            ('AU', 'primary', false, null),
+            ('AU', 'residential', true, null),
             // A road class alone does not make a street (#772).
             ('IT', 'residential', false, null),
           ]) {

@@ -1,0 +1,70 @@
+{
+  "source": "Valhalla motorcycle navigation steps for the Baden-Baden to Mummelsee route along the Black Forest B 500, right-hand traffic confirmed for Germany",
+  "maneuvers": [
+    {
+      "type": "turn",
+      "modifier": "right",
+      "name": "Lichtentaler Straße",
+      "latitude": 48.759755,
+      "longitude": 8.240062,
+      "drivingSide": "right",
+      "trafficSideConfirmed": true
+    },
+    {
+      "type": "roundabout",
+      "modifier": "straight",
+      "exitNumber": 2,
+      "latitude": 48.75496,
+      "longitude": 8.243848,
+      "drivingSide": "right",
+      "trafficSideConfirmed": true,
+      "bearingBeforeDegrees": 156.0
+    },
+    {
+      "type": "exit roundabout",
+      "modifier": "straight",
+      "name": "Lichtentaler Straße",
+      "ref": "L 84a",
+      "latitude": 48.754803,
+      "longitude": 8.243963,
+      "drivingSide": "right",
+      "trafficSideConfirmed": true,
+      "bearingAfterDegrees": 152.3
+    },
+    {
+      "type": "turn",
+      "modifier": "slight right",
+      "name": "Hauptstraße",
+      "latitude": 48.750297,
+      "longitude": 8.251204,
+      "drivingSide": "right",
+      "trafficSideConfirmed": true
+    },
+    {
+      "type": "turn",
+      "modifier": "right",
+      "ref": "B 500",
+      "latitude": 48.744278,
+      "longitude": 8.259701,
+      "drivingSide": "right",
+      "trafficSideConfirmed": true
+    },
+    {
+      "type": "turn",
+      "modifier": "left",
+      "ref": "B 500",
+      "latitude": 48.715497,
+      "longitude": 8.226988,
+      "drivingSide": "right",
+      "trafficSideConfirmed": true
+    },
+    {
+      "type": "turn",
+      "modifier": "sharp left",
+      "latitude": 48.596776,
+      "longitude": 8.202658,
+      "drivingSide": "right",
+      "trafficSideConfirmed": true
+    }
+  ]
+}
