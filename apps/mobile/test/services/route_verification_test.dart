@@ -445,6 +445,194 @@ void main() {
     });
   });
 
+  group('tolls, seasonal roads and motorcycle access', () {
+    const shape = [
+      GeoPoint(latitude: 42.5, longitude: 1),
+      GeoPoint(latitude: 42.51, longitude: 1),
+    ];
+    const openRoad = RouteEdge(
+      lengthMeters: 900,
+      beginShapeIndex: 0,
+      endShapeIndex: 1,
+      use: 'road',
+    );
+    const tolledMotorway = RouteEdge(
+      lengthMeters: 1100,
+      beginShapeIndex: 0,
+      endShapeIndex: 1,
+      use: 'road',
+      roadClass: 'motorway',
+      names: ['AP-7'],
+      toll: true,
+    );
+    const pass = RouteEdge(
+      lengthMeters: 1100,
+      beginShapeIndex: 0,
+      endShapeIndex: 1,
+      use: 'road',
+      names: ['C-28'],
+      seasonal: true,
+    );
+    const banned = RouteEdge(
+      lengthMeters: 1100,
+      beginShapeIndex: 0,
+      endShapeIndex: 1,
+      use: 'road',
+      names: ['Calle Mayor'],
+      motorcycleAccess: false,
+    );
+
+    RouteVerification verified(
+      List<RouteEdge> edges, {
+      RoutePreferences preferences = RoutePreferences.defaults,
+      RouteReplanOutcome replan = RouteReplanOutcome.notAttempted,
+    }) => RouteVerification(
+      preferences: preferences,
+      checked: true,
+      concerns: classifyRouteEdges(edges, shape, preferences),
+      replan: replan,
+    );
+
+    test('are asked for and read from the answer', () {
+      expect(
+        ValhallaRouteAttributeProvider.requestedAttributes,
+        containsAll([
+          'edge.toll',
+          'edge.seasonal',
+          'edge.roundabout',
+          'edge.drive_on_right',
+          'edge.country_crossing',
+          'edge.traversability',
+        ]),
+      );
+      RouteEdge read(Map<String, Object?> extra) =>
+          ValhallaRouteAttributeProvider.parseRouteTrace(
+            {
+              ...routeVerificationFixture('trace_track_approach.json'),
+              'edges': [
+                {'length': 1, ...extra},
+              ],
+            },
+            submittedMeters: 1000,
+            routeMeters: 1000,
+          ).edges.single;
+
+      final full = read({
+        'toll': true,
+        'seasonal': true,
+        'roundabout': true,
+        'drive_on_right': false,
+        'country_crossing': true,
+        'traversability': 'forward',
+      });
+      expect(full.toll, isTrue);
+      expect(full.seasonal, isTrue);
+      expect(full.roundabout, isTrue);
+      expect(full.driveOnRight, isFalse);
+      expect(full.countryCrossing, isTrue);
+      expect(full.traversability, 'forward');
+
+      final bare = read(const {});
+      expect(bare.toll, isFalse);
+      expect(bare.seasonal, isFalse);
+      expect(bare.roundabout, isFalse);
+      expect(bare.driveOnRight, isNull);
+      expect(bare.countryCrossing, isFalse);
+      expect(bare.traversability, isNull);
+      expect(bare.motorcycleAccess, isNull);
+    });
+
+    test('a road with none of them is still clean', () {
+      expect(verified(const [openRoad]).isClean, isTrue);
+    });
+
+    test('a road closed to motorcycles is always re-planned', () {
+      final found = verified(const [openRoad, banned]);
+      final concern = found.concerns.single;
+
+      expect(concern.kind, RouteConcernKind.motorcycleRestricted);
+      expect(concern.isHard, isTrue);
+      expect(concern.locations, hasLength(1));
+      expect(selectExclusionLocations(found.concerns, 32), hasLength(1));
+      expect(found.notices(DistanceUnit.kilometres), [
+        'Uses 1.1 km of road (Calle Mayor) restricted to motorcycles — check '
+            'roadside access signs.',
+      ]);
+      expect(
+        verified(
+          const [banned],
+          replan: RouteReplanOutcome.failed,
+        ).notices(DistanceUnit.kilometres).single,
+        endsWith('No route that avoids it was found.'),
+      );
+    });
+
+    test('a road closed to cars but open to motorcycles is not a concern', () {
+      // OSM way 4574678: `motorcar=no`, `motorcycle=yes`. The live service
+      // reports it as `none` to a motorcycle, because it reads car access.
+      expect(
+        verified(const [
+          RouteEdge(
+            lengthMeters: 1100,
+            beginShapeIndex: 0,
+            endShapeIndex: 1,
+            use: 'road',
+            traversability: 'none',
+          ),
+        ]).isClean,
+        isTrue,
+      );
+    });
+
+    test('a seasonal pass is a notice and never re-planned', () {
+      final found = verified(const [pass, openRoad, pass]);
+
+      expect(found.concerns.single.kind, RouteConcernKind.seasonalClosure);
+      expect(found.concerns.single.stretches, 2);
+      expect(found.hasHardConcerns, isFalse);
+      expect(found.concerns.single.locations, isEmpty);
+      expect(found.notices(DistanceUnit.kilometres), [
+        'Uses 2.2 km of road (C-28) in 2 places that may close in winter or '
+            'snow. Check it is open before riding.',
+      ]);
+    });
+
+    test('a toll is a notice until the rider asks to avoid tolls', () {
+      final told = verified(const [tolledMotorway]);
+      expect(told.concerns.single.kind, RouteConcernKind.tollRoad);
+      expect(told.hasHardConcerns, isFalse);
+      expect(told.concerns.single.locations, isEmpty);
+      expect(told.notices(DistanceUnit.kilometres), [
+        'Uses 1.1 km of toll road (AP-7).',
+      ]);
+
+      final broken = verified(
+        const [tolledMotorway],
+        preferences: const RoutePreferences(avoidTolls: true),
+        replan: RouteReplanOutcome.failed,
+      );
+      expect(broken.hasHardConcerns, isTrue);
+      expect(broken.concerns.single.locations, hasLength(1));
+      expect(broken.notices(DistanceUnit.kilometres), [
+        'Uses 1.1 km of toll road (AP-7), although Avoid toll roads is on. No '
+            'toll-free route was found.',
+      ]);
+      expect(RouteVerification.merge([broken, told])!.hasHardConcerns, isTrue);
+    });
+
+    test('a tolled motorway is both, when motorways are avoided', () {
+      final found = verified(const [
+        tolledMotorway,
+      ], preferences: const RoutePreferences(avoidMotorways: true));
+
+      expect(found.concerns.map((concern) => concern.kind), [
+        RouteConcernKind.motorway,
+        RouteConcernKind.tollRoad,
+      ]);
+      expect(found.hardConcernMeters, 1100, reason: 'counted once');
+    });
+  });
+
   group('choosing what a re-plan excludes', () {
     RouteConcern concern(RouteConcernKind kind, int count, [double lat = 51]) =>
         RouteConcern(
@@ -836,6 +1024,12 @@ void main() {
         'edge.surface',
         'edge.road_class',
         'edge.length',
+        'edge.toll',
+        'edge.seasonal',
+        'edge.roundabout',
+        'edge.drive_on_right',
+        'edge.country_crossing',
+        'edge.traversability',
         'edge.begin_shape_index',
         'edge.end_shape_index',
         'matched.type',

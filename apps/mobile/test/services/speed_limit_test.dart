@@ -31,6 +31,9 @@ void main() {
     List<String> names = const [],
     num heading = 0,
     int shapePoints = 2,
+    String? roadClass,
+    String? use,
+    int? density,
   }) => jsonEncode({
     'units': 'kilometers',
     'admins': [
@@ -42,6 +45,9 @@ void main() {
         // Absent, exactly as the live service omits it for an untagged road.
         'speed_limit': ?speedLimitKph,
         'speed_type': 'classified',
+        'road_class': ?roadClass,
+        'use': ?use,
+        'density': ?density,
         'begin_heading': heading,
         'end_heading': heading,
         'end_node': {'admin_index': 0},
@@ -98,13 +104,21 @@ void main() {
     List<Map<String, Object?>> traceRequests,
     List<Map<String, Object?>> locateRequests,
   })
-  build({String? locate, String trace = '', int traceStatus = 200}) {
+  build({
+    String? locate,
+    String trace = '',
+    int traceStatus = 200,
+    Set<String>? supportedCountryCodes,
+    bool allowStatutoryDefaults = false,
+  }) {
     final traceRequests = <Map<String, Object?>>[];
     final locateRequests = <Map<String, Object?>>[];
     final provider = ValhallaSpeedLimitProvider(
       configuration: ValhallaSpeedLimitConfiguration(
         lookupUri: Uri.parse(endpoint),
       ),
+      supportedCountryCodes: supportedCountryCodes,
+      allowStatutoryDefaults: allowStatutoryDefaults,
       client: MockClient((request) async {
         final body = jsonDecode(request.body) as Map<String, Object?>;
         expect(request.headers['x-client-id'], 'tailendcharlie.app');
@@ -484,14 +498,14 @@ void main() {
   });
 
   group('honesty rules', () {
-    test('refuses a limit outside Great Britain and the Isle of Man', () async {
-      // The chosen road's own snapped position is what gets confirmed, so an
-      // Irish road inside the UK bounding box cannot reach an mph sign.
+    test('refuses a limit in a country it does not recognise', () async {
+      // The chosen road's own snapped position is what gets confirmed. Without
+      // a country there is no unit, so there is no number to show.
       final harness = build(
         locate: locateBody([
           candidate(distanceMeters: 3, roadClass: 'primary', speedLimitKph: 80),
         ]),
-        trace: traceBody(speedLimitKph: 80, countryCode: 'IE'),
+        trace: traceBody(speedLimitKph: 80, countryCode: 'XX'),
       );
 
       final result = await harness.provider.lookup(
@@ -501,6 +515,29 @@ void main() {
       expect(result.outcome, SpeedLimitLookupOutcome.unsupportedRegion);
       expect(result.limit, isNull);
     });
+
+    test(
+      'an Irish road beside the border is never given an mph sign',
+      () async {
+        final harness = build(
+          locate: locateBody([
+            candidate(
+              distanceMeters: 3,
+              roadClass: 'primary',
+              speedLimitKph: 80,
+            ),
+          ]),
+          trace: traceBody(speedLimitKph: 80, countryCode: 'IE'),
+        );
+
+        final result = await harness.provider.lookup(
+          current: location(53.34, longitude: -6.27),
+        );
+
+        expect(result.limit?.kilometresPerHour, 80);
+        expect(result.limit?.milesPerHour, isNull);
+      },
+    );
 
     test('does not display a value that is not a UK sign limit', () async {
       // 100 km/h is 62 mph, which no UK sign carries, so it is not a posted UK
@@ -523,7 +560,7 @@ void main() {
     });
 
     test(
-      'reports poor GPS and unsupported positions before any request',
+      'reports poor GPS and impossible positions before any request',
       () async {
         final harness = build(trace: traceBody());
 
@@ -534,8 +571,8 @@ void main() {
           previous: location(51.5000),
           current: location(51.5004, accuracyMeters: 70),
         );
-        final outsideSupportedBounds = await harness.provider.lookup(
-          current: location(52.52, longitude: 13.405),
+        final notOnEarth = await harness.provider.lookup(
+          current: location(double.nan, longitude: 13.405),
         );
 
         expect(poorAccuracy.outcome, SpeedLimitLookupOutcome.poorAccuracy);
@@ -543,10 +580,7 @@ void main() {
           movingPoorAccuracy.outcome,
           SpeedLimitLookupOutcome.poorAccuracy,
         );
-        expect(
-          outsideSupportedBounds.outcome,
-          SpeedLimitLookupOutcome.unsupportedRegion,
-        );
+        expect(notOnEarth.outcome, SpeedLimitLookupOutcome.unsupportedRegion);
         expect(harness.traceRequests, isEmpty);
         expect(harness.locateRequests, isEmpty);
       },
@@ -644,16 +678,29 @@ void main() {
     );
 
     test(
-      'rejects a matched road whose Valhalla admin is outside supported countries',
+      'rejects a matched road whose Valhalla admin is not a supported country',
       () async {
-        final harness = build(trace: traceBody(countryCode: 'IE'));
+        for (final (code, allowed) in const [
+          ('XX', null),
+          ('', null),
+          ('IE', {'GB', 'FR'}),
+        ]) {
+          final harness = build(
+            trace: traceBody(countryCode: code),
+            supportedCountryCodes: allowed,
+          );
 
-        final result = await harness.provider.lookup(
-          previous: location(53.34, longitude: -6.27),
-          current: location(53.3404, longitude: -6.27),
-        );
+          final result = await harness.provider.lookup(
+            previous: location(53.34, longitude: -6.27),
+            current: location(53.3404, longitude: -6.27),
+          );
 
-        expect(result.outcome, SpeedLimitLookupOutcome.unsupportedRegion);
+          expect(
+            result.outcome,
+            SpeedLimitLookupOutcome.unsupportedRegion,
+            reason: '"$code" allowing $allowed',
+          );
+        }
       },
     );
 
@@ -707,6 +754,315 @@ void main() {
       expect(result.limit?.countryCode, 'FR');
       expect(result.limit?.speedUnitLabel, 'km/h');
     }
+  });
+
+  group('limits around the world', () {
+    Future<SpeedLimitLookupResult> travelling(
+      String countryCode,
+      Object? speedLimitKph,
+    ) =>
+        build(
+          trace: traceBody(
+            speedLimitKph: speedLimitKph,
+            countryCode: countryCode,
+          ),
+        ).provider.lookup(
+          previous: location(40.0000, longitude: -3.7),
+          current: location(40.0004, longitude: -3.7),
+        );
+
+    test('Spain shows every limit its signs carry, and no other', () async {
+      for (final kph in const [
+        20, 30, 40, 50, 60, 70, 80, 90, 100, 110, 120, //
+      ]) {
+        final limit = (await travelling('ES', kph)).limit;
+        expect(limit?.kilometresPerHour, kph);
+        expect(limit?.countryCode, 'ES');
+        expect(limit?.speedUnitLabel, 'km/h');
+        expect(limit?.signStyle, SpeedSignStyle.viennaCircle);
+        expect(limit?.isStatutoryDefault, isFalse);
+      }
+      for (final value in const [48, 130, 'unlimited']) {
+        expect(
+          (await travelling('ES', value)).outcome,
+          SpeedLimitLookupOutcome.noTaggedLimit,
+          reason: '$value',
+        );
+      }
+    });
+
+    test('Ceuta, the Canaries and Madrid are all answered', () async {
+      for (final (latitude, longitude) in const [
+        (40.4168, -3.7038),
+        (28.1235, -15.4363),
+        (35.8894, -5.3213),
+        (39.5696, 2.6502),
+      ]) {
+        final result =
+            await build(
+              trace: traceBody(speedLimitKph: 50, countryCode: 'ES'),
+            ).provider.lookup(
+              previous: location(latitude, longitude: longitude),
+              current: location(latitude + 0.0004, longitude: longitude),
+            );
+        expect(result.limit?.kilometresPerHour, 50);
+      }
+    });
+
+    test('the United States gets mph on a rectangular sign', () async {
+      for (final (kph, mph) in const [
+        (24, 15), (40, 25), (56, 35), (89, 55), (105, 65), (137, 85), //
+      ]) {
+        final limit = (await travelling('US', kph)).limit;
+        expect(limit?.milesPerHour, mph);
+        expect(limit?.kilometresPerHour, isNull);
+        expect(limit?.speedUnitLabel, 'mph');
+        expect(limit?.signStyle, SpeedSignStyle.mutcdRectangle);
+      }
+      expect((await travelling('US', 100)).limit, isNull);
+    });
+
+    test('Canada gets km/h on a rectangular sign', () async {
+      final limit = (await travelling('CA', 80)).limit;
+      expect(limit?.kilometresPerHour, 80);
+      expect(limit?.signStyle, SpeedSignStyle.mutcdRectangle);
+    });
+
+    test('Jersey keeps the UK mph signs', () async {
+      expect((await travelling('JE', 64)).limit?.milesPerHour, 40);
+      expect((await travelling('GG', 56)).limit, isNull);
+    });
+
+    test('any other recognised country is answered in km/h', () async {
+      for (final code in const ['PT', 'AD', 'GI', 'JP', 'NZ', 'MA', 'ZA']) {
+        expect(
+          (await travelling(code, 60)).limit?.kilometresPerHour,
+          60,
+          reason: code,
+        );
+      }
+      expect((await travelling('PT', 4)).limit, isNull);
+      expect((await travelling('PT', 151)).limit, isNull);
+    });
+
+    test('only a country with derestricted roads shows one', () async {
+      final autobahn = (await travelling('DE', 'unlimited')).limit;
+      expect(autobahn?.unlimited, isTrue);
+      expect(autobahn?.speedUnitLabel, 'km/h');
+      expect((await travelling('IM', 'unlimited')).limit?.unlimited, isTrue);
+      for (final code in const ['FR', 'IT', 'US']) {
+        expect(
+          (await travelling(code, 'unlimited')).outcome,
+          SpeedLimitLookupOutcome.noTaggedLimit,
+          reason: code,
+        );
+      }
+    });
+
+    test('an unlimited reading with no country keeps its old unit', () {
+      final reading = PostedSpeedLimit.unlimited(
+        source: 'Test',
+        checkedAt: recordedAt,
+        matchDistanceMeters: 0,
+      );
+      expect(reading.usesKilometresPerHour, isFalse);
+      expect(isMphCountry('gb'), isTrue);
+      expect(isMphCountry('ES'), isFalse);
+      expect(isMphCountry(null), isFalse);
+    });
+  });
+
+  group('statutory defaults', () {
+    int? limit(String country, String roadClass, {bool urban = false}) =>
+        statutoryMotorcycleSpeedLimit(
+          countryCode: country,
+          roadClass: roadClass,
+          isUrban: urban,
+        )?.kilometresPerHour;
+
+    test('are what each country sets for a motorcycle', () {
+      for (final (country, roadClass, urban, expected)
+          in const <(String, String, bool, int?)>[
+            ('ES', 'motorway', false, 120),
+            ('ES', 'trunk', false, 90),
+            ('ES', 'tertiary', false, 90),
+            ('ES', 'residential', true, null),
+            ('ES', 'primary', true, null),
+            ('PT', 'motorway', false, 120),
+            ('PT', 'trunk', false, 100),
+            ('PT', 'secondary', false, 90),
+            ('PT', 'primary', true, 50),
+            ('AD', 'primary', false, 90),
+            ('AD', 'primary', true, null),
+            ('FR', 'motorway', false, null),
+            ('FR', 'secondary', false, null),
+            ('FR', 'residential', true, null),
+            ('DE', 'primary', false, 100),
+            ('DE', 'motorway', false, null),
+            ('DE', 'trunk', false, null),
+            ('IT', 'motorway', false, 130),
+            ('IT', 'trunk', false, 110),
+            ('IT', 'secondary', false, 90),
+            ('IT', 'residential', true, 50),
+            ('AT', 'motorway', false, 130),
+            ('AT', 'primary', false, 100),
+            ('AT', 'residential', true, 50),
+            ('CH', 'motorway', false, 120),
+            ('CH', 'trunk', false, 100),
+            ('CH', 'primary', false, 80),
+            ('CH', 'residential', true, 50),
+            ('IE', 'motorway', false, 120),
+            ('IE', 'primary', false, 100),
+            ('IE', 'secondary', false, 80),
+            ('IE', 'unclassified', false, null),
+            ('GB', 'motorway', false, null),
+            // A road class alone does not make a street (#772).
+            ('IT', 'residential', false, null),
+          ]) {
+        expect(
+          limit(country, roadClass, urban: urban),
+          expected,
+          reason: '$country $roadClass urban=$urban',
+        );
+      }
+    });
+
+    Future<SpeedLimitLookupResult> untagged({
+      String countryCode = 'ES',
+      String roadClass = 'secondary',
+      String use = 'road',
+      int? density = 0,
+      Object? speedLimitKph,
+      num heading = 0,
+      bool allow = true,
+    }) =>
+        build(
+          allowStatutoryDefaults: allow,
+          trace: traceBody(
+            speedLimitKph: speedLimitKph,
+            countryCode: countryCode,
+            roadClass: roadClass,
+            use: use,
+            density: density,
+            heading: heading,
+          ),
+        ).provider.lookup(
+          previous: location(41.0000, longitude: -3.7),
+          current: location(41.0004, longitude: -3.7),
+        );
+
+    test('are off unless asked for', () async {
+      final result = await untagged(allow: false);
+      expect(result.outcome, SpeedLimitLookupOutcome.noTaggedLimit);
+    });
+
+    test('are flagged with the rule they come from', () async {
+      final limit = (await untagged()).limit;
+      expect(limit?.kilometresPerHour, 90);
+      expect(limit?.isStatutoryDefault, isTrue);
+      expect(
+        limit?.statutoryBasis,
+        'Spanish statutory default (carretera convencional)',
+      );
+    });
+
+    test('never replace a mapped limit, even an unusable one', () async {
+      final posted = (await untagged(speedLimitKph: 70)).limit;
+      expect(posted?.kilometresPerHour, 70);
+      expect(posted?.isStatutoryDefault, isFalse);
+      expect(
+        (await untagged(speedLimitKph: 130)).outcome,
+        SpeedLimitLookupOutcome.noTaggedLimit,
+      );
+      expect(
+        (await untagged(speedLimitKph: 'unlimited')).outcome,
+        SpeedLimitLookupOutcome.noTaggedLimit,
+      );
+    });
+
+    test('are withheld where the road may be in a town', () async {
+      // Half of a sample of Spanish roads mapped at 50 had a density of 8 or
+      // less, so a middling density is not evidence of open country.
+      for (final density in const [2, 8, 12, null]) {
+        expect(
+          (await untagged(density: density)).outcome,
+          SpeedLimitLookupOutcome.noTaggedLimit,
+          reason: 'density $density',
+        );
+      }
+      expect(
+        (await untagged(
+          countryCode: 'PT',
+          density: 12,
+        )).limit?.kilometresPerHour,
+        50,
+      );
+      expect(
+        (await untagged(
+          roadClass: 'motorway',
+          density: null,
+        )).limit?.kilometresPerHour,
+        120,
+        reason: 'the same in and out of town',
+      );
+    });
+
+    test('are withheld on a slip road and the wrong carriageway', () async {
+      expect(
+        (await untagged(roadClass: 'motorway', use: 'ramp')).outcome,
+        SpeedLimitLookupOutcome.noTaggedLimit,
+      );
+      expect(
+        (await untagged(heading: 180)).outcome,
+        SpeedLimitLookupOutcome.poorMatch,
+      );
+    });
+
+    test('reach a stationary rider and a prefetch', () async {
+      final trace = traceBody(
+        speedLimitKph: null,
+        countryCode: 'ES',
+        roadClass: 'secondary',
+        use: 'road',
+        density: 0,
+      );
+      final standing = build(
+        allowStatutoryDefaults: true,
+        locate: locateBody([
+          candidate(distanceMeters: 3, roadClass: 'secondary'),
+        ]),
+        trace: trace,
+      );
+      final standingLimit = (await standing.provider.lookup(
+        current: location(41),
+      )).limit;
+      expect(standingLimit?.kilometresPerHour, 90);
+      expect(standingLimit?.isStatutoryDefault, isTrue);
+
+      final body = jsonDecode(trace);
+      body['edges'][0]['way_id'] = 7;
+      final ahead = await build(
+        allowStatutoryDefaults: true,
+        trace: jsonEncode(body),
+      ).provider.prefetch(locations: [location(41), location(41.0004)]);
+      expect(ahead, hasLength(2));
+      expect(ahead.first.result.limit?.isStatutoryDefault, isTrue);
+    });
+
+    test(
+      'a stationary rider is not given a neighbouring road\'s limit',
+      () async {
+        final harness = build(
+          allowStatutoryDefaults: true,
+          locate: locateBody([
+            candidate(distanceMeters: 3, roadClass: 'secondary'),
+          ]),
+          trace: traceBody(speedLimitKph: 50, countryCode: 'ES'),
+        );
+        final result = await harness.provider.lookup(current: location(41));
+        expect(result.outcome, SpeedLimitLookupOutcome.noTaggedLimit);
+      },
+    );
   });
 
   test('prefetch resolves several roads in one trace request', () async {

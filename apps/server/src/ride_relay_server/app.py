@@ -264,8 +264,8 @@ def create_app(
     async def lifespan(_: FastAPI):
         if settings.auto_create_schema:
             initialize_schema(engine)
-        # Background refresh of every configured fuel price source (#951). A
-        # relay with none configured starts nothing.
+        # One capability serves UK Fuel Finder, French prix-carburants and
+        # Spanish MITECO. Each enabled feed refreshes on its own schedule.
         fuel_price_service.start()
         yield
         push_dispatcher.close()

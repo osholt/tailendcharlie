@@ -3,6 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:ride_relay/domain/distance_unit.dart';
 import 'package:ride_relay/features/simulation/demo_route_picker.dart';
 import 'package:ride_relay/services/demo_route_loader.dart';
+import 'package:ride_relay/services/navigation_guidance.dart';
 
 void main() {
   /// Opens the picker from a button and records what it returned.
@@ -55,9 +56,10 @@ void main() {
     );
     expect(markerOf(DemoRoutes.france).icon, Icons.radio_button_checked);
     expect(markerOf(DemoRoutes.cotswolds).icon, Icons.radio_button_unchecked);
+    expect(markerOf(DemoRoutes.spain).icon, Icons.radio_button_unchecked);
     // A rider chooses by country and which side the traffic keeps to.
     expect(find.textContaining('left-hand traffic'), findsOneWidget);
-    expect(find.textContaining('right-hand traffic'), findsOneWidget);
+    expect(find.textContaining('right-hand traffic'), findsNWidgets(2));
   });
 
   testWidgets('tapping a route returns it', (tester) async {
@@ -91,8 +93,10 @@ void main() {
     );
     expect(find.textContaining('15.2 mi'), findsOneWidget);
     expect(find.textContaining('11.1 mi'), findsOneWidget);
+    expect(find.textContaining('19.8 mi'), findsOneWidget);
     expect(find.textContaining('24.5 km'), findsNothing);
     expect(find.textContaining('17.9 km'), findsNothing);
+    expect(find.textContaining('31.8 km'), findsNothing);
 
     await tester.tapAt(const Offset(10, 10));
     await tester.pumpAndSettle();
@@ -104,5 +108,42 @@ void main() {
     );
     expect(find.textContaining('24.5 km'), findsOneWidget);
     expect(find.textContaining('17.9 km'), findsOneWidget);
+    expect(find.textContaining('31.8 km'), findsOneWidget);
+  });
+
+  test('loads the bundled Spain demo route offline with confirmed right-hand '
+      'traffic and roundabouts', () async {
+    TestWidgetsFlutterBinding.ensureInitialized();
+    final route = await const BundledDemoRouteLoader(DemoRoutes.spain).load();
+
+    expect(route.name, 'Ronda to Grazalema — Andalucía');
+    expect(route.sourceFileName, 'demo_route_spain.gpx');
+    expect(route.pathPointCount, greaterThan(1000));
+    expect(route.waypoints, hasLength(2));
+    expect(route.waypoints.first.name, 'Ronda');
+    expect(route.waypoints.last.name, 'Grazalema');
+    expect(route.maneuvers, isNotEmpty);
+    expect(
+      route.maneuvers.every(
+        (maneuver) =>
+            maneuver.drivingSide == 'right' && maneuver.trafficSideConfirmed,
+      ),
+      isTrue,
+    );
+
+    final instructions = collapseManeuvers(
+      route.maneuvers,
+      path: route.paths.single.points,
+    );
+    expect(instructions, isNotEmpty);
+    expect(
+      instructions.every((instruction) => instruction.leftHandTraffic == false),
+      isTrue,
+    );
+    final roundabouts = instructions
+        .where((instruction) => instruction.isRoundabout)
+        .toList(growable: false);
+    expect(roundabouts, hasLength(2));
+    expect(roundabouts.map((r) => r.exitNumber), [1, 2]);
   });
 }

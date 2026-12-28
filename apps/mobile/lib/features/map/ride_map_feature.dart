@@ -10137,10 +10137,9 @@ class _RideMapScreenState extends State<RideMapScreen>
         content: const Text(
           'When this is on, the app sends your current and recent foreground '
           'GPS positions, plus sampled points up to 1 km ahead on your route '
-          'or heading, to a Valhalla road-matching service. It works in France, '
-          'Great Britain and the Isle of Man and uses mapped OpenStreetMap '
-          'limits in the road country’s units. They may be missing or out of '
-          'date. Roadside signs always apply.',
+          'or heading, to a Valhalla road-matching service. It uses mapped '
+          'OpenStreetMap limits in the road country’s units. They may be '
+          'missing or out of date. Roadside signs always apply.',
         ),
         actions: [
           TextButton(
@@ -13452,7 +13451,10 @@ class _PostedSpeedLimitBadge extends StatelessWidget {
           ).formatTimeOfDay(TimeOfDay.fromDateTime(reading.checkedAt.toLocal()))
         : null;
     final detail = known
-        ? reading.roadName == null
+        ? reading.isStatutoryDefault
+              ? '${reading.statutoryBasis ?? 'National statutory default'} · '
+                    'unmapped road · check roadside signs'
+              : reading.roadName == null
               ? 'Checked $checkedAt · mapped · not live'
               : '${reading.roadName} · checked $checkedAt · mapped · not live'
         : switch (status) {
@@ -13466,7 +13468,7 @@ class _PostedSpeedLimitBadge extends StatelessWidget {
             },
             _ => switch (outcome) {
               SpeedLimitLookupOutcome.unsupportedRegion =>
-                'France, Great Britain and Isle of Man only',
+                'Speed limits not supported here',
               SpeedLimitLookupOutcome.noTaggedLimit => 'No mapped limit',
               _ => 'Limit unavailable',
             },
@@ -13491,6 +13493,8 @@ class _PostedSpeedLimitBadge extends StatelessWidget {
               'Roadside signs apply.'
         : 'Mapped speed limit unavailable: $detail. $riderSpeedLabel '
               'Roadside signs apply.';
+    final isMutcd = known && reading.signStyle == SpeedSignStyle.mutcdRectangle;
+    final isDefault = known && reading.isStatutoryDefault;
     return Semantics(
       key: const Key('posted-speed-limit-badge'),
       container: true,
@@ -13513,16 +13517,29 @@ class _PostedSpeedLimitBadge extends StatelessWidget {
             children: [
               Container(
                 width: signDiameter,
-                height: signDiameter,
+                height: isMutcd ? signDiameter * 1.18 : signDiameter,
                 alignment: Alignment.center,
+                padding: isMutcd
+                    ? EdgeInsets.symmetric(
+                        horizontal: 4 * scale,
+                        vertical: 3 * scale,
+                      )
+                    : EdgeInsets.zero,
                 decoration: BoxDecoration(
                   color: Colors.white,
-                  shape: BoxShape.circle,
+                  shape: isMutcd ? BoxShape.rectangle : BoxShape.circle,
+                  borderRadius: isMutcd
+                      ? BorderRadius.circular(6 * scale)
+                      : null,
                   border: Border.all(
-                    color: known
-                        ? const Color(0xFFD71920)
+                    color: isMutcd
+                        ? const Color(0xFF111111)
+                        : known
+                        ? (isDefault
+                              ? const Color(0xFFD97706)
+                              : const Color(0xFFD71920))
                         : const Color(0xFF8993A0),
-                    width: 6 * scale,
+                    width: (isMutcd ? 2.5 : 6) * scale,
                   ),
                   boxShadow: const [
                     BoxShadow(
@@ -13539,6 +13556,41 @@ class _PostedSpeedLimitBadge extends StatelessWidget {
                           strokeWidth: 3,
                           color: Color(0xFF30343B),
                         ),
+                      )
+                    : isMutcd
+                    ? Column(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(
+                            'SPEED\nLIMIT',
+                            textAlign: TextAlign.center,
+                            style: TextStyle(
+                              color: const Color(0xFF111111),
+                              fontSize: 7.5 * scale,
+                              height: 0.95,
+                              fontWeight: FontWeight.w900,
+                              letterSpacing: 0.3,
+                            ),
+                          ),
+                          Expanded(
+                            child: FittedBox(
+                              fit: BoxFit.scaleDown,
+                              child: Text(
+                                value,
+                                key: const Key('posted-speed-limit-value'),
+                                maxLines: 1,
+                                softWrap: false,
+                                style: TextStyle(
+                                  color: const Color(0xFF111111),
+                                  fontSize: 25 * scale,
+                                  height: 1,
+                                  fontWeight: FontWeight.w900,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ],
                       )
                     : FittedBox(
                         fit: BoxFit.scaleDown,

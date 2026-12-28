@@ -186,7 +186,31 @@ void main() {
 
     test('formats pence and euros', () {
       expect(formatFuelPrice(142.9, 'GBP'), '142.9p');
+      expect(formatFuelPrice(154.9, 'EUR'), '€1.549');
       expect(formatFuelPrice(238.9, 'EUR'), '€2.389');
+    });
+
+    test('formats worldwide currencies cleanly', () {
+      // United States: converts minor units per litre to USD per US gallon.
+      expect(formatFuelPrice(102.76, 'USD'), r'$3.89/gal');
+      expect(formatFuelPrice(100.0, 'USD'), r'$3.79/gal');
+      // Canada: per litre with CA$ prefix and 3 decimals.
+      expect(formatFuelPrice(164.9, 'CAD'), r'CA$1.649');
+      // Europe (non-EUR).
+      expect(formatFuelPrice(185.0, 'CHF'), 'CHF 1.85');
+      expect(formatFuelPrice(2150.0, 'NOK'), '21.50 kr');
+      expect(formatFuelPrice(1890.0, 'SEK'), '18.90 kr');
+      expect(formatFuelPrice(1450.0, 'DKK'), '14.50 kr');
+      expect(formatFuelPrice(649.0, 'PLN'), '6.49 zł');
+      expect(formatFuelPrice(3690.0, 'CZK'), '36.90 Kč');
+      // Oceania and Asia.
+      expect(formatFuelPrice(189.0, 'AUD'), r'A$1.89');
+      expect(formatFuelPrice(259.0, 'NZD'), r'NZ$2.59');
+      expect(formatFuelPrice(175.0, 'JPY'), '¥175');
+      // Case-insensitive currency codes and fallback for unknown ISO codes.
+      expect(formatFuelPrice(154.9, 'eur'), '€1.549');
+      expect(formatFuelPrice(2450.0, 'ZAR'), 'ZAR 24.50');
+      expect(formatFuelPrice(2345.0, 'MXN'), 'MXN 23.45');
     });
 
     test('a current price says when it was confirmed', () {

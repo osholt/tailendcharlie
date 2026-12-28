@@ -3,11 +3,12 @@ import 'dart:convert';
 import 'package:flutter/services.dart';
 
 import '../domain/distance_unit.dart';
+import 'country_road_rules.dart';
 
-enum RoadDrivingSide { left, right }
+export 'country_road_rules.dart' show RoadDrivingSide, RoadJurisdiction;
 
-class RoadJurisdiction {
-  const RoadJurisdiction._({
+class _PolygonJurisdiction implements RoadJurisdiction {
+  const _PolygonJurisdiction({
     required this.countryCode,
     required this.name,
     required this.drivingSide,
@@ -15,12 +16,17 @@ class RoadJurisdiction {
     required this._polygons,
   });
 
+  @override
   final String countryCode;
+  @override
   final String name;
+  @override
   final RoadDrivingSide drivingSide;
+  @override
   final DistanceUnit distanceUnit;
   final List<_RoadPolygon> _polygons;
 
+  @override
   bool contains({required double latitude, required double longitude}) =>
       _polygons.any(
         (polygon) => polygon.contains(latitude: latitude, longitude: longitude),
@@ -51,12 +57,21 @@ class RoadJurisdictionCatalogue {
         'Road-jurisdiction layer is not a GeoJSON feature collection.',
       );
     }
+    // A detailed enclave can sit inside a coarse neighbour. Stable partitioning
+    // honours its priority even when a GeoJSON tool reorders the features.
+    final priority = <RoadJurisdiction>[];
     final jurisdictions = <RoadJurisdiction>[];
     for (final raw in decoded['features'] as List) {
       final jurisdiction = _parseJurisdiction(raw);
-      if (jurisdiction != null) jurisdictions.add(jurisdiction);
+      if (jurisdiction == null) continue;
+      final properties = raw['properties'] as Map<String, dynamic>;
+      (properties['priority'] == 1 ? priority : jurisdictions).add(
+        jurisdiction,
+      );
     }
-    return RoadJurisdictionCatalogue(List.unmodifiable(jurisdictions));
+    return RoadJurisdictionCatalogue(
+      List.unmodifiable([...priority, ...jurisdictions]),
+    );
   }
 
   RoadJurisdiction? resolve({
@@ -104,7 +119,7 @@ class RoadJurisdictionCatalogue {
     }
     final polygons = _parsePolygons(geometry);
     if (polygons.isEmpty) return null;
-    return RoadJurisdiction._(
+    return _PolygonJurisdiction(
       countryCode: countryCode,
       name: name,
       drivingSide: side,

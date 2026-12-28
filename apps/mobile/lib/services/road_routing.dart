@@ -1362,7 +1362,8 @@ class ValhallaMotorcycleRoutingService
       final offset = legIndex < legShapeOffsets.length
           ? legShapeOffsets[legIndex]
           : 0;
-      for (final rawManeuver in raw) {
+      for (var rawIndex = 0; rawIndex < raw.length; rawIndex += 1) {
+        final rawManeuver = raw[rawIndex];
         if (rawManeuver is! Map) continue;
         final type = rawManeuver['type'];
         if (type is! num) continue;
@@ -1374,25 +1375,84 @@ class ValhallaMotorcycleRoutingService
         final position = route[index];
         final isRingEntry = mapped.type == 'roundabout';
         final isRingExit = mapped.type == 'exit roundabout';
+        final streetInfo = _valhallaStreetInfo(
+          rawManeuver['street_names'],
+          fallback: rawManeuver['begin_street_names'],
+        );
+
+        if (isRingEntry) {
+          final nextRaw = rawIndex + 1 < raw.length ? raw[rawIndex + 1] : null;
+          final pairedExit =
+              nextRaw is Map && (nextRaw['type'] as num?)?.toInt() == 27
+              ? nextRaw
+              : null;
+          final exitCount =
+              _positiveInt(rawManeuver['roundabout_exit_count']) ??
+              (pairedExit != null
+                  ? _positiveInt(pairedExit['roundabout_exit_count'])
+                  : null);
+          final approachBearing =
+              _bearingApproaching(route, index) ??
+              OsrmRoadRoutingService._bearing(rawManeuver['bearing_before']);
+          double? exitBearing;
+          int? exitIndex;
+          if (pairedExit != null && pairedExit['begin_shape_index'] is num) {
+            exitIndex = (offset + (pairedExit['begin_shape_index'] as num).toInt())
+                .clamp(0, route.length - 1);
+            exitBearing =
+                _bearingLeaving(route, exitIndex) ??
+                OsrmRoadRoutingService._bearing(pairedExit['bearing_after']);
+          }
+          final exitModifier = approachBearing != null && exitBearing != null
+              ? _roundaboutExitModifier(approachBearing, exitBearing)
+              : null;
+
+          maneuvers.add(
+            RoadRouteManeuver(
+              position: position,
+              type: mapped.type,
+              modifier: exitModifier,
+              name: streetInfo.name,
+              ref: streetInfo.ref,
+              // Valhalla counts roundabout exits on the manoeuvre that enters
+              // the ring, which is the same place OSRM reports `exit`.
+              exitNumber: exitCount,
+              bearingBeforeDegrees: approachBearing,
+            ),
+          );
+
+          if (pairedExit != null && exitIndex != null) {
+            final exitStreetInfo = _valhallaStreetInfo(
+              pairedExit['street_names'],
+              fallback: pairedExit['begin_street_names'],
+            );
+            maneuvers.add(
+              RoadRouteManeuver(
+                position: route[exitIndex],
+                type: 'exit roundabout',
+                modifier: exitModifier,
+                name: exitStreetInfo.name,
+                ref: exitStreetInfo.ref,
+                bearingAfterDegrees: exitBearing,
+              ),
+            );
+            rawIndex += 1;
+          }
+          continue;
+        }
+
         maneuvers.add(
           RoadRouteManeuver(
             position: position,
             type: mapped.type,
             modifier: mapped.modifier,
-            name: _valhallaStreetName(rawManeuver['street_names']),
-            // Valhalla counts roundabout exits on the manoeuvre that enters the
-            // ring, which is the same place OSRM reports `exit`.
-            exitNumber: isRingEntry
-                ? (rawManeuver['roundabout_exit_count'] as num?)?.toInt()
-                : null,
-            // Only where the roundabout instruction needs them. An ordinary
-            // turn's direction comes from its type, so measuring a heading for
-            // it would add a second, weaker opinion about the same thing.
-            bearingBeforeDegrees: isRingEntry
-                ? _bearingApproaching(route, index)
-                : null,
+            name: streetInfo.name,
+            ref: streetInfo.ref,
             bearingAfterDegrees: isRingExit
-                ? _bearingLeaving(route, index)
+                ? (_bearingLeaving(route, index) ??
+                      OsrmRoadRoutingService._bearing(
+                        rawManeuver['bearing_after'],
+                      ))
                 : null,
           ),
         );
@@ -1442,25 +1502,69 @@ class ValhallaMotorcycleRoutingService
         _ => null,
       };
 
-  static String? _valhallaStreetName(Object? streetNames) {
-    if (streetNames is! List) return null;
-    for (final name in streetNames) {
-      if (name is String && name.trim().isNotEmpty) return name.trim();
+  static final _roadRefPattern = RegExp(
+    r'^[A-Z]{1,3}[\s-]?\d+[A-Z]?$',
+    caseSensitive: false,
+  );
+
+  static ({String? name, String? ref}) _valhallaStreetInfo(
+    Object? streetNames, {
+    Object? fallback,
+  }) {
+    final list = _nonEmptyStrings(streetNames).isNotEmpty
+        ? _nonEmptyStrings(streetNames)
+        : _nonEmptyStrings(fallback);
+    if (list.isEmpty) return (name: null, ref: null);
+    final primary = list.first;
+    String? ref;
+    for (final candidate in list.skip(1)) {
+      if (_roadRefPattern.hasMatch(candidate)) {
+        ref = candidate;
+        break;
+      }
     }
-    return null;
+    return (name: primary, ref: ref);
+  }
+
+  static List<String> _nonEmptyStrings(Object? raw) {
+    if (raw is! List) return const [];
+    return [
+      for (final item in raw)
+        if (item is String && item.trim().isNotEmpty) item.trim(),
+    ];
+  }
+
+  static int? _positiveInt(Object? raw) {
+    if (raw is! num) return null;
+    final value = raw.toInt();
+    return value > 0 ? value : null;
+  }
+
+  static String _roundaboutExitModifier(
+    double approachBearing,
+    double exitBearing,
+  ) {
+    final delta = ((exitBearing - approachBearing + 540) % 360) - 180;
+    final magnitude = delta.abs();
+    if (magnitude <= 38) return 'straight';
+    if (magnitude > 160) return 'uturn';
+    final right = delta > 0;
+    if (magnitude <= 60) return right ? 'slight right' : 'slight left';
+    if (magnitude <= 120) return right ? 'right' : 'left';
+    return right ? 'sharp right' : 'sharp left';
   }
 
   /// Heading on the way in, measured back along the route.
   static double? _bearingApproaching(List<GeoPoint> route, int index) {
     final from = _pointBackFrom(route, index, maneuverBearingSampleMeters);
-    if (from == null) return null;
+    if (from == null || _distanceMeters(from, route[index]) < 1.0) return null;
     return _bearingDegrees(from, route[index]);
   }
 
   /// Heading on the way out, measured forward along the route.
   static double? _bearingLeaving(List<GeoPoint> route, int index) {
     final to = _pointForwardFrom(route, index, maneuverBearingSampleMeters);
-    if (to == null) return null;
+    if (to == null || _distanceMeters(route[index], to) < 1.0) return null;
     return _bearingDegrees(route[index], to);
   }
 
@@ -1695,41 +1799,39 @@ Future<List<DestinationMatch>> searchDestination(
     : service.search(query);
 
 /// UK & Ireland default viewport for Nominatim location bias (west, north,
-/// east, south). Used without `bounded=1`, so global searches still work while
-/// UK queries do not jump to California or Brazil.
+/// east, south). Used only when no rider position is supplied, and always
+/// without `bounded=1`, so global searches still work anywhere in the world.
 const _ukDefaultBiasCenter = GeoPoint(latitude: 53.5, longitude: -2.0);
 const _ukBiasWest = -8.7;
 const _ukBiasNorth = 60.9;
 const _ukBiasEast = 1.8;
 const _ukBiasSouth = 49.8;
 
-bool _isNearUk(GeoPoint point) =>
-    point.latitude >= 49.0 &&
-    point.latitude <= 61.5 &&
-    point.longitude >= -11.0 &&
-    point.longitude <= 2.5;
+/// Half-span in degrees (~111 km N/S) for a location-biased Nominatim viewbox
+/// centered on a known rider position anywhere in the world.
+const _nearViewboxHalfSpanDegrees = 1.0;
 
 String _nominatimViewboxFor(GeoPoint? near) {
-  double west;
-  double north;
-  double east;
-  double south;
   if (near == null) {
-    west = _ukBiasWest;
-    north = _ukBiasNorth;
-    east = _ukBiasEast;
-    south = _ukBiasSouth;
-  } else if (_isNearUk(near)) {
-    west = math.min(_ukBiasWest, near.longitude - 3.5);
-    north = math.max(_ukBiasNorth, near.latitude + 2.5);
-    east = math.max(_ukBiasEast, near.longitude + 3.5);
-    south = math.min(_ukBiasSouth, near.latitude - 2.5);
-  } else {
-    west = (near.longitude - 3.5).clamp(-180.0, 180.0);
-    north = (near.latitude + 2.5).clamp(-90.0, 90.0);
-    east = (near.longitude + 3.5).clamp(-180.0, 180.0);
-    south = (near.latitude - 2.5).clamp(-90.0, 90.0);
+    return '${_ukBiasWest.toStringAsFixed(2)},${_ukBiasNorth.toStringAsFixed(2)},'
+        '${_ukBiasEast.toStringAsFixed(2)},${_ukBiasSouth.toStringAsFixed(2)}';
   }
+  final west = (near.longitude - _nearViewboxHalfSpanDegrees).clamp(
+    -180.0,
+    180.0,
+  );
+  final north = (near.latitude + _nearViewboxHalfSpanDegrees).clamp(
+    -90.0,
+    90.0,
+  );
+  final east = (near.longitude + _nearViewboxHalfSpanDegrees).clamp(
+    -180.0,
+    180.0,
+  );
+  final south = (near.latitude - _nearViewboxHalfSpanDegrees).clamp(
+    -90.0,
+    90.0,
+  );
   return '${west.toStringAsFixed(2)},${north.toStringAsFixed(2)},'
       '${east.toStringAsFixed(2)},${south.toStringAsFixed(2)}';
 }

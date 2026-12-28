@@ -110,6 +110,12 @@ class ValhallaRouteAttributeProvider implements RouteAttributeProvider {
     'edge.surface',
     'edge.road_class',
     'edge.length',
+    'edge.toll',
+    'edge.seasonal',
+    'edge.roundabout',
+    'edge.drive_on_right',
+    'edge.country_crossing',
+    'edge.traversability',
     'edge.begin_shape_index',
     'edge.end_shape_index',
     'matched.type',
@@ -221,6 +227,18 @@ class ValhallaRouteAttributeProvider implements RouteAttributeProvider {
           unpaved: raw['unpaved'] == true,
           surface: raw['surface'] as String?,
           roadClass: raw['road_class'] as String?,
+          toll: raw['toll'] == true,
+          seasonal: raw['seasonal'] == true,
+          roundabout: raw['roundabout'] == true,
+          driveOnRight: switch (raw['drive_on_right']) {
+            final bool value => value,
+            _ => null,
+          },
+          countryCrossing: raw['country_crossing'] == true,
+          traversability: switch (raw['traversability']) {
+            final String value => value,
+            _ => null,
+          },
           names: names is List
               ? List.unmodifiable(names.whereType<String>())
               : const [],

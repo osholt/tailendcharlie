@@ -66,8 +66,19 @@ abstract final class DemoRoutes {
     maneuversAsset: 'assets/demo_route_maneuvers.json',
   );
 
+  /// Andalusian mountain roads from Ronda to Grazalema along the A-374 and
+  /// A-372, starting through Spanish right-hand-traffic roundabouts.
+  static const spain = DemoRoute(
+    id: 'spain-ronda-grazalema',
+    title: 'Ronda to Grazalema — Spain',
+    region: 'Spain · right-hand traffic',
+    summary: '31.8 km of Andalusian mountain roads with roundabouts',
+    gpxAsset: 'assets/demo_route_spain.gpx',
+    maneuversAsset: 'assets/demo_route_spain_maneuvers.json',
+  );
+
   /// In the order the chooser lists them.
-  static const all = [cotswolds, france];
+  static const all = [cotswolds, france, spain];
 
   /// What a rider who has never chosen gets: nearest to where this app's
   /// riders ride.

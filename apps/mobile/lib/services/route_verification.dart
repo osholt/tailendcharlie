@@ -38,6 +38,13 @@ class RouteEdge {
     this.surface,
     this.roadClass,
     this.names = const [],
+    this.toll = false,
+    this.seasonal = false,
+    this.roundabout = false,
+    this.driveOnRight,
+    this.countryCrossing = false,
+    this.traversability,
+    this.motorcycleAccess,
   });
 
   final double lengthMeters;
@@ -53,6 +60,31 @@ class RouteEdge {
 
   /// Names and references, most specific first (`M5`, then `Severn Bridge`).
   final List<String> names;
+  final bool toll;
+
+  /// Closed for part of the year, as a high pass is in winter.
+  ///
+  /// `trace_attributes` accepts `edge.seasonal` but, on 28 December 2026, did not
+  /// return it for any of five Alpine roads mapped `seasonal=yes`. False is
+  /// therefore "not reported", never "open all year".
+  final bool seasonal;
+  final bool roundabout;
+  final bool? driveOnRight;
+  final bool countryCrossing;
+
+  /// Which way **a car** may use the edge: `forward`, `backward`, `both` or
+  /// `none`.
+  ///
+  /// Not evidence about a motorcycle, even under motorcycle costing: Valhalla
+  /// computes it from car access for every driving mode. On 28 December 2026
+  /// six of six British roads mapped `motorcar=no` + `motorcycle=yes` came back
+  /// `none`, while six mapped `motorcycle=no` were never matched at all. So
+  /// `none` on a motorcycle trace marks a road open to motorcycles and not cars.
+  final String? traversability;
+
+  /// Whether a motorcycle may use the edge, or null when the source does not
+  /// say. `trace_attributes` does not; `locate` reports access by vehicle.
+  final bool? motorcycleAccess;
 }
 
 /// Why a stretch of a route is a concern.
@@ -60,6 +92,9 @@ enum RouteConcernKind {
   /// A way a motor vehicle has no business on: a footway, path, cycleway,
   /// bridleway, steps or pedestrian way. Never acceptable, whatever was asked.
   nonRoad,
+
+  /// A road closed to motorcycles. Never acceptable, whatever was asked.
+  motorcycleRestricted,
 
   /// A track or an unpaved surface while "avoid unsurfaced byways" is on.
   unsurfaced,
@@ -71,6 +106,14 @@ enum RouteConcernKind {
   /// is a bias rather than an exclusion - excluding them strands most UK routes
   /// - so this concern is reported and never re-planned.
   majorRoad,
+
+  /// A road that closes for part of the year. Whether it is open today is not
+  /// in the map, so this is reported for the rider to check.
+  seasonalClosure,
+
+  /// A toll road. A preference broken while "avoid toll roads" is on, and
+  /// otherwise something to know before setting off.
+  tollRoad,
 }
 
 class RouteConcern {
@@ -80,6 +123,7 @@ class RouteConcern {
     this.stretches = 1,
     this.labels = const [],
     this.locations = const [],
+    this.breaksPreference = false,
   });
 
   final RouteConcernKind kind;
@@ -99,8 +143,26 @@ class RouteConcern {
   /// that edge and no other; the end of an edge is also the start of the next.
   final List<GeoPoint> locations;
 
+  /// Whether the rider asked to avoid it. Read only for a [tollRoad], which is
+  /// also reported when nobody did; the other kinds imply their answer.
+  ///
+  /// [tollRoad]: RouteConcernKind.tollRoad
+  final bool breaksPreference;
+
   /// Whether a re-plan should try to avoid it.
-  bool get isHard => kind != RouteConcernKind.majorRoad;
+  bool get isHard => _isHard(kind, breaksPreference: breaksPreference);
+
+  static bool _isHard(
+    RouteConcernKind kind, {
+    required bool breaksPreference,
+  }) => switch (kind) {
+    RouteConcernKind.nonRoad ||
+    RouteConcernKind.motorcycleRestricted ||
+    RouteConcernKind.unsurfaced ||
+    RouteConcernKind.motorway => true,
+    RouteConcernKind.majorRoad || RouteConcernKind.seasonalClosure => false,
+    RouteConcernKind.tollRoad => breaksPreference,
+  };
 
   RouteConcern _merged(RouteConcern other) => RouteConcern(
     kind: kind,
@@ -108,6 +170,7 @@ class RouteConcern {
     stretches: stretches + other.stretches,
     labels: {...labels, ...other.labels}.toList(growable: false),
     locations: [...locations, ...other.locations],
+    breaksPreference: breaksPreference || other.breaksPreference,
   );
 }
 
@@ -263,6 +326,10 @@ class RouteVerification {
       RouteConcernKind.nonRoad =>
         'Uses $distance of ${_joinNouns(concern.labels)}$places, which is not '
             'a road.',
+      RouteConcernKind.motorcycleRestricted =>
+        'Uses $distance of road$roads$places restricted to motorcycles — '
+            'check roadside access signs.'
+            '${noAlternative ? ' No route that avoids it was found.' : ''}',
       RouteConcernKind.unsurfaced =>
         'Uses $distance of unsurfaced ${_joinNouns(concern.labels)}$places, '
             'although Avoid unsurfaced byways is on.'
@@ -273,6 +340,13 @@ class RouteVerification {
       RouteConcernKind.majorRoad =>
         'Uses $distance of major roads$roads$places, although Avoid major '
             'roads is on.',
+      RouteConcernKind.seasonalClosure =>
+        'Uses $distance of road$roads$places that may close in winter or snow. '
+            'Check it is open before riding.',
+      RouteConcernKind.tollRoad when concern.breaksPreference =>
+        'Uses $distance of toll road$roads$places, although Avoid toll roads '
+            'is on.${noAlternative ? ' No toll-free route was found.' : ''}',
+      RouteConcernKind.tollRoad => 'Uses $distance of toll road$roads$places.',
     };
   }
 
@@ -280,6 +354,7 @@ class RouteVerification {
     if (preferences.bywaySurface.avoidsUnsurfaced) 'avoid unsurfaced byways',
     if (preferences.avoidMotorways) 'avoid motorways',
     if (preferences.avoidMajorRoads) 'avoid major roads',
+    if (preferences.avoidTolls) 'avoid toll roads',
   ];
 
   static String _joinNouns(List<String> nouns) =>
@@ -331,22 +406,29 @@ List<RouteConcern> classifyRouteEdges(
   RoutePreferences preferences,
 ) {
   final builders = <RouteConcernKind, _ConcernBuilder>{};
-  RouteConcernKind? previous;
+  var previous = const <RouteConcernKind>{};
   for (final edge in edges) {
-    final kind = _classify(edge, preferences);
-    if (kind != null) {
+    // What is wrong with an edge is one thing, the worst of them. That it is
+    // tolled or seasonal is true alongside it: a motorway is often both.
+    final kinds = {
+      ?_classify(edge, preferences),
+      if (edge.seasonal) RouteConcernKind.seasonalClosure,
+      if (edge.toll) RouteConcernKind.tollRoad,
+    };
+    for (final kind in kinds) {
       final builder = builders.putIfAbsent(kind, _ConcernBuilder.new);
-      if (kind != previous) builder.stretches += 1;
+      if (!previous.contains(kind)) builder.stretches += 1;
       builder.lengthMeters += edge.lengthMeters;
       builder.note(kind, edge);
-      final midpoint = kind == RouteConcernKind.majorRoad
-          ? null
-          : _edgeMidpoint(shape, edge.beginShapeIndex, edge.endShapeIndex);
+      final midpoint =
+          RouteConcern._isHard(kind, breaksPreference: preferences.avoidTolls)
+          ? _edgeMidpoint(shape, edge.beginShapeIndex, edge.endShapeIndex)
+          : null;
       if (midpoint != null) {
         builder.locations.add(midpoint);
       }
     }
-    previous = kind;
+    previous = kinds;
   }
   return [
     for (final kind in RouteConcernKind.values)
@@ -363,6 +445,8 @@ List<RouteConcern> classifyRouteEdges(
               builder.labels.isNotEmpty ? builder.labels : builder.names,
             ),
             locations: List.unmodifiable(builder.locations),
+            breaksPreference:
+                kind == RouteConcernKind.tollRoad && preferences.avoidTolls,
           ),
   ];
 }
@@ -370,6 +454,9 @@ List<RouteConcern> classifyRouteEdges(
 RouteConcernKind? _classify(RouteEdge edge, RoutePreferences preferences) {
   final use = edge.use;
   if (_nonRoadUses.containsKey(use)) return RouteConcernKind.nonRoad;
+  if (edge.motorcycleAccess == false) {
+    return RouteConcernKind.motorcycleRestricted;
+  }
   if (preferences.bywaySurface.avoidsUnsurfaced &&
       !_accessOnlyUses.contains(use) &&
       (use == 'track' ||
@@ -408,7 +495,11 @@ class _ConcernBuilder {
         _add(labels, _nonRoadUses[edge.use]);
       case RouteConcernKind.unsurfaced:
         _add(labels, edge.use == 'track' ? 'track' : 'road');
-      case RouteConcernKind.motorway || RouteConcernKind.majorRoad:
+      case RouteConcernKind.motorcycleRestricted ||
+          RouteConcernKind.motorway ||
+          RouteConcernKind.majorRoad ||
+          RouteConcernKind.seasonalClosure ||
+          RouteConcernKind.tollRoad:
         final reference = _reference(edge.names);
         if (reference != null) {
           _add(labels, reference);

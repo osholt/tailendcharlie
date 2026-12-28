@@ -232,12 +232,32 @@ FuelPriceFreshness fuelPriceFreshness({
   return FuelPriceFreshness.current;
 }
 
-/// "142.9p" or "€2.389".
-String formatFuelPrice(double minorPerLitre, String currency) =>
-    switch (currency) {
-      'EUR' => '€${(minorPerLitre / 100).toStringAsFixed(3)}',
-      _ => '${minorPerLitre.toStringAsFixed(1)}p',
-    };
+const _litresPerUsGallon = 3.785411784;
+
+/// Formats a fuel price from [minorPerLitre] according to [currency].
+///
+/// Most currencies carry 100 minor units per major unit (pence, cents, øre,
+/// etc.); JPY is zero-decimal (ISO 4217 exponent 0), so its minor unit is 1
+/// yen. USD is converted from per-litre to per-US-gallon as shown on US
+/// forecourts (e.g. `"$3.89/gal"`).
+String formatFuelPrice(double minorPerLitre, String currency) {
+  final code = currency.trim().toUpperCase();
+  return switch (code) {
+    'GBP' => '${minorPerLitre.toStringAsFixed(1)}p',
+    'EUR' => '€${(minorPerLitre / 100).toStringAsFixed(3)}',
+    'USD' =>
+      '\$${((minorPerLitre / 100) * _litresPerUsGallon).toStringAsFixed(2)}/gal',
+    'CAD' => 'CA\$${(minorPerLitre / 100).toStringAsFixed(3)}',
+    'CHF' => 'CHF ${(minorPerLitre / 100).toStringAsFixed(2)}',
+    'AUD' => 'A\$${(minorPerLitre / 100).toStringAsFixed(2)}',
+    'NZD' => 'NZ\$${(minorPerLitre / 100).toStringAsFixed(2)}',
+    'NOK' || 'SEK' || 'DKK' => '${(minorPerLitre / 100).toStringAsFixed(2)} kr',
+    'PLN' => '${(minorPerLitre / 100).toStringAsFixed(2)} zł',
+    'CZK' => '${(minorPerLitre / 100).toStringAsFixed(2)} Kč',
+    'JPY' => '¥${minorPerLitre.round()}',
+    _ => '$code ${(minorPerLitre / 100).toStringAsFixed(2)}',
+  };
+}
 
 const _months = [
   'Jan',

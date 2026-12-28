@@ -2071,21 +2071,19 @@ class _ActiveRideShellState extends State<ActiveRideShell>
     if (!_roadJurisdictionsReady) return false;
     final position = _mapPosition.value;
     if (position != null) {
-      return _roadJurisdictions
-              .resolve(
-                latitude: position.latitude,
-                longitude: position.longitude,
-              )
-              ?.countryCode !=
-          'FR';
+      final code = _roadJurisdictions
+          .resolve(latitude: position.latitude, longitude: position.longitude)
+          ?.countryCode;
+      return enforcementPolicyForCountry(code) ==
+          EnforcementAlertPolicy.allowed;
     }
-    return !(_activeRoute?.allPoints.any(
-          (point) =>
-              _roadJurisdictions
-                  .resolve(latitude: point.latitude, longitude: point.longitude)
-                  ?.countryCode ==
-              'FR',
-        ) ??
+    return !(_activeRoute?.allPoints.any((point) {
+          final code = _roadJurisdictions
+              .resolve(latitude: point.latitude, longitude: point.longitude)
+              ?.countryCode;
+          return enforcementPolicyForCountry(code) !=
+              EnforcementAlertPolicy.allowed;
+        }) ??
         false);
   }
 
