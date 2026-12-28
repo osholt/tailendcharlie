@@ -877,15 +877,29 @@ class _HomeMapBackdropState extends State<HomeMapBackdrop>
                             context,
                             sections: [
                               (
-                                null,
+                                'Route',
                                 [
                                   for (final action in chrome.menuActions)
-                                    MapMenuEntry(
-                                      key: Key(action.id),
-                                      icon: action.icon,
-                                      label: action.label,
-                                      onSelected: action.onSelected,
-                                    ),
+                                    if (action.group == HostMapMenuGroup.route)
+                                      MapMenuEntry(
+                                        key: Key(action.id),
+                                        icon: action.icon,
+                                        label: action.label,
+                                        onSelected: action.onSelected,
+                                      ),
+                                ],
+                              ),
+                              (
+                                'Plan & places',
+                                [
+                                  for (final action in chrome.menuActions)
+                                    if (action.group == HostMapMenuGroup.plan)
+                                      MapMenuEntry(
+                                        key: Key(action.id),
+                                        icon: action.icon,
+                                        label: action.label,
+                                        onSelected: action.onSelected,
+                                      ),
                                   if (chrome.onOpenRideLibrary case final open?)
                                     MapMenuEntry(
                                       key: const Key('home-ride-library'),
@@ -893,6 +907,19 @@ class _HomeMapBackdropState extends State<HomeMapBackdrop>
                                       label: 'Ride library',
                                       onSelected: open,
                                     ),
+                                ],
+                              ),
+                              (
+                                'App',
+                                [
+                                  for (final action in chrome.menuActions)
+                                    if (action.group == HostMapMenuGroup.app)
+                                      MapMenuEntry(
+                                        key: Key(action.id),
+                                        icon: action.icon,
+                                        label: action.label,
+                                        onSelected: action.onSelected,
+                                      ),
                                 ],
                               ),
                             ],

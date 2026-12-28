@@ -53,7 +53,8 @@ import '../../services/stored_route_library.dart';
 import '../../services/route_preferences_memory.dart';
 import '../../app/tec_theme.dart';
 import '../map/host_map_bar.dart';
-import '../map/ride_map_feature.dart' show HostMapChrome, HostMapMenuAction;
+import '../map/ride_map_feature.dart'
+    show HostMapChrome, HostMapMenuAction, HostMapMenuGroup;
 import '../map/route_review_screen.dart';
 import '../map/stored_route_picker.dart';
 import '../ride/previous_rides_screen.dart';
@@ -818,6 +819,7 @@ class _HomeScreenState extends State<HomeScreen> {
                     id: 'home-edit-route',
                     label: 'Edit route',
                     icon: Icons.edit_road_outlined,
+                    group: HostMapMenuGroup.route,
                     onSelected: () =>
                         setState(() => _editRouteRequestToken = Object()),
                   ),
@@ -830,6 +832,7 @@ class _HomeScreenState extends State<HomeScreen> {
                     icon: _fuelSearchPreference.isElectric
                         ? Icons.ev_station_outlined
                         : Icons.local_gas_station_outlined,
+                    group: HostMapMenuGroup.route,
                     onSelected: () =>
                         setState(() => _fuelStopRequestToken = Object()),
                   ),
@@ -842,6 +845,7 @@ class _HomeScreenState extends State<HomeScreen> {
                     // used to open a form that left the route behind.
                     label: 'Ride with others',
                     icon: Icons.groups_2_outlined,
+                    group: HostMapMenuGroup.route,
                     onSelected: _rideEntryEnabled
                         ? () => unawaited(_rideWithOthers())
                         : null,
@@ -850,15 +854,10 @@ class _HomeScreenState extends State<HomeScreen> {
                   id: 'record-a-route-button',
                   label: 'Record a route',
                   icon: Icons.fiber_manual_record_outlined,
+                  group: HostMapMenuGroup.plan,
                   onSelected: () => unawaited(
                     RouteRecorderScreen.show(context, widget.recordedRoutes),
                   ),
-                ),
-                HostMapMenuAction(
-                  id: 'home-more-settings',
-                  label: 'Settings',
-                  icon: Icons.settings_outlined,
-                  onSelected: () => unawaited(_openSettings()),
                 ),
                 if (widget.controller.rideSetAside &&
                     widget.controller.session != null)
@@ -866,17 +865,26 @@ class _HomeScreenState extends State<HomeScreen> {
                     id: 'home-rejoin-set-aside-ride',
                     label: 'Rejoin ride ${widget.controller.session!.rideCode}',
                     icon: Icons.restore,
+                    group: HostMapMenuGroup.app,
                     onSelected: widget.controller.reopenEndedRide,
                   ),
                 HostMapMenuAction(
                   id: 'start-ride-simulator',
                   label: 'Try a simulated ride',
                   icon: Icons.science_outlined,
+                  group: HostMapMenuGroup.app,
                   onSelected:
                       !widget.controller.busy &&
                           widget.onRetryRestoration == null
                       ? () => unawaited(_startSimulation())
                       : null,
+                ),
+                HostMapMenuAction(
+                  id: 'home-more-settings',
+                  label: 'Settings',
+                  icon: Icons.settings_outlined,
+                  group: HostMapMenuGroup.app,
+                  onSelected: () => unawaited(_openSettings()),
                 ),
               ],
               onOpenRideLibrary: () => unawaited(_openRideLibrary(context)),

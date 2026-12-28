@@ -300,6 +300,9 @@ bool motorcycleDiscoveryVisibleAtZoom(double zoom) =>
 /// Supplying them here gives the top band exactly one owner. Nothing about the
 /// host's arrangement is inferred: it says what it wants shown, and the map
 /// composes it with its own actions in one row.
+/// Which unified menu card a host-supplied action belongs to.
+enum HostMapMenuGroup { route, plan, app }
+
 /// A direct action supplied by the map's owning screen. Keeping these in the
 /// same menu removes the former More actions → second menu navigation.
 class HostMapMenuAction {
@@ -308,11 +311,13 @@ class HostMapMenuAction {
     required this.label,
     required this.icon,
     required this.onSelected,
+    this.group = HostMapMenuGroup.app,
   });
   final String id;
   final String label;
   final IconData icon;
   final VoidCallback? onSelected;
+  final HostMapMenuGroup group;
 }
 
 class HostMapChrome {
@@ -2759,20 +2764,20 @@ class _RideMapScreenState extends State<RideMapScreen>
                             ),
                     ),
                   if (_showHostBar) ...[
-                    if (_effectivePosition != null)
-                      Positioned(
-                        right: overlayRight + hostMapBarMargin,
-                        bottom: overlayBottom + 12,
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            MapCircleButton(
-                              key: const Key('free-roam-layers-button'),
-                              icon: Icons.layers_outlined,
-                              tooltip: 'Map layers',
-                              onPressed: () =>
-                                  unawaited(_showDiscoveryLayersSheet()),
-                            ),
+                    Positioned(
+                      right: overlayRight + hostMapBarMargin,
+                      bottom: overlayBottom + 12,
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          MapCircleButton(
+                            key: const Key('free-roam-layers-button'),
+                            icon: Icons.layers_outlined,
+                            tooltip: 'Map layers',
+                            onPressed: () =>
+                                unawaited(_showDiscoveryLayersSheet()),
+                          ),
+                          if (_effectivePosition != null) ...[
                             const SizedBox(height: 12),
                             MapCircleButton(
                               key: const Key('free-roam-locate-button'),
@@ -2781,8 +2786,9 @@ class _RideMapScreenState extends State<RideMapScreen>
                               onPressed: _recenterOnEffectivePosition,
                             ),
                           ],
-                        ),
+                        ],
                       ),
+                    ),
                     Positioned(
                       left: overlayLeft + hostMapBarMargin,
                       right: overlayRight + hostMapBarMargin,
@@ -2796,15 +2802,47 @@ class _RideMapScreenState extends State<RideMapScreen>
                   ],
                   if (showMapMenuPill)
                     Positioned(
-                      left: overlayLeft + 12,
-                      top: overlayTop + 12,
-                      child: FloatingActionButton.extended(
-                        key: const Key('map-layer-actions'),
-                        heroTag: 'ride-relay-map-menu',
-                        tooltip: 'Route and map menu',
-                        onPressed: () => unawaited(_openMapMenu()),
-                        icon: const Icon(Icons.menu_rounded),
-                        label: const Text('Map menu'),
+                      left: overlayLeft + TecSize.margin,
+                      top: overlayTop + TecSize.margin,
+                      child: DecoratedBox(
+                        decoration: tecHudPanel,
+                        child: Material(
+                          type: MaterialType.transparency,
+                          child: InkWell(
+                            key: const Key('map-layer-actions'),
+                            borderRadius: BorderRadius.circular(TecRadius.card),
+                            onTap: () => unawaited(_openMapMenu()),
+                            child: Semantics(
+                              button: true,
+                              label: 'Route and map menu',
+                              child: const SizedBox(
+                                height: TecSize.control,
+                                child: Padding(
+                                  padding: EdgeInsets.symmetric(horizontal: 16),
+                                  child: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Icon(
+                                        Icons.menu_rounded,
+                                        size: 22,
+                                        color: TecColors.text,
+                                      ),
+                                      SizedBox(width: 8),
+                                      Text(
+                                        'Map menu',
+                                        style: TextStyle(
+                                          color: TecColors.text,
+                                          fontSize: 15,
+                                          fontWeight: FontWeight.w700,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
                       ),
                     ),
                   // An approaching camera or police report, in two parts: a bubble
@@ -9296,8 +9334,19 @@ class _RideMapScreenState extends State<RideMapScreen>
                     if (sheetContext.mounted) setSheetState(() {});
                   },
                 ),
-                const SizedBox(height: 8),
-                OutlinedButton.icon(
+                CheckboxListTile(
+                  key: const Key('layers-speed-limit-toggle'),
+                  value: _speedLimitDisplay.enabled,
+                  secondary: const Icon(Icons.speed_rounded),
+                  title: const Text('Show mapped speed limit'),
+                  contentPadding: EdgeInsets.zero,
+                  onChanged: (_) async {
+                    await _handleMenuAction(_MapAction.speedLimitDisplay);
+                    if (sheetContext.mounted) setSheetState(() {});
+                  },
+                ),
+                const SizedBox(height: 12),
+                FilledButton.tonalIcon(
                   onPressed: () {
                     Navigator.of(sheetContext).pop();
                     unawaited(_showDiscoverySuggestionForm());
@@ -9305,12 +9354,13 @@ class _RideMapScreenState extends State<RideMapScreen>
                   icon: const Icon(Icons.add_location_alt_outlined),
                   label: const Text('Suggest an addition'),
                 ),
-                if (_suggestionConfiguration.apiOrigin != null)
+                if (_suggestionConfiguration.apiOrigin != null) ...[
+                  const SizedBox(height: TecSize.gap),
                   FutureBuilder<DiscoverySuggestionQueue>(
                     future: _suggestionQueue,
                     builder: (context, snapshot) {
                       final count = snapshot.data?.drafts.length ?? 0;
-                      return TextButton.icon(
+                      return FilledButton.tonalIcon(
                         onPressed: count == 0
                             ? null
                             : () {
@@ -9324,9 +9374,21 @@ class _RideMapScreenState extends State<RideMapScreen>
                       );
                     },
                   ),
+                ],
+                const SizedBox(height: TecSize.gap),
+                FilledButton.tonalIcon(
+                  key: const Key('layers-clear-offline-tiles'),
+                  onPressed: () {
+                    Navigator.of(sheetContext).pop();
+                    unawaited(_handleMenuAction(_MapAction.clearOfflineTiles));
+                  },
+                  icon: const Icon(Icons.delete_outline_rounded),
+                  label: const Text('Clear downloaded map data'),
+                ),
+                const SizedBox(height: 12),
                 const Text(
                   'Proof-of-concept data © OpenStreetMap contributors, ODbL. Check access, closures, weather and road conditions.',
-                  style: TextStyle(fontSize: 12),
+                  style: TextStyle(fontSize: 12, color: TecColors.textMuted),
                 ),
               ],
             ),
@@ -9591,167 +9653,158 @@ class _RideMapScreenState extends State<RideMapScreen>
     }
   }
 
-  /// Everything the map can do that is not on it, in one list of words.
+  /// Unified, minimal menu for both Free Roam and standalone / pre-start maps.
   ///
-  /// Grouped by what a rider is trying to do, with the host's own destinations
-  /// first. Full-height rows rather than a popup: the popup was sixteen lines of
-  /// small text, and a glove could not tell the fifth from the sixth.
+  /// Actions are grouped into compact cards with zero duplication: map overlay
+  /// toggles and offline-tile clearing live in the dedicated Map layers sheet
+  /// (always one tap away in Free Roam) and Settings, keeping this sheet
+  /// scannable at a glance without scrolling.
   Future<void> _openMapMenu() async {
     final host = widget.hostChrome;
     final route = _route;
     final hasTurns = route?.maneuvers.isNotEmpty ?? false;
-    final sections = <(String?, List<MapMenuEntry>)>[
-      (
-        null,
-        [
-          for (final action in host?.menuActions ?? const <HostMapMenuAction>[])
-            MapMenuEntry(
-              key: Key(action.id),
-              icon: action.icon,
-              label: action.label,
-              onSelected: action.onSelected,
-            ),
-          if (host?.onMore case final more?)
-            MapMenuEntry(
-              key: const Key('home-more-actions'),
-              icon: Icons.more_horiz_rounded,
-              label: 'More actions',
-              onSelected: more,
-            ),
-        ],
-      ),
-      if (route != null)
-        (
-          // Named, because nothing else on a Free Roam map says which it is.
-          route.name,
-          [
-            _menuEntry(
-              _MapAction.fitRoute,
-              Icons.fit_screen_rounded,
-              'Show the whole route',
-              key: 'fit-route-menu-item',
-            ),
-            if (hasTurns)
-              _menuEntry(
-                _MapAction.maneuverList,
-                Icons.format_list_bulleted_rounded,
-                'All turns for this route',
-              ),
-            if (hasTurns && widget.markerFeaturesEnabled)
-              _menuEntry(
-                _MapAction.markerPlan,
-                Icons.pin_drop_outlined,
-                _markerPlanVisible ? 'Hide marker plan' : 'Show marker plan',
-              ),
-            _menuEntry(
-              _MapAction.exportRoute,
-              Icons.ios_share_rounded,
-              'Navigate or export route',
-              key: 'export-route-menu-item',
-              enabled: !_exporting,
-            ),
-            _menuEntry(
-              _MapAction.downloadOffline,
-              Icons.download_for_offline_outlined,
-              _basemap.canDownloadOffline
-                  ? (_offlineMapReady
-                        ? 'Offline map ready'
-                        : 'Offline route map')
-                  : 'Offline map download unavailable',
-              enabled: _basemap.canDownloadOffline && _downloadProgress == null,
-            ),
-            if (widget.canEditRoute)
-              _menuEntry(
-                _MapAction.removeRoute,
-                Icons.close_rounded,
-                'Remove route',
-              ),
-          ],
-        ),
-      if (widget.canEditRoute)
-        (
-          'Plan',
-          [
-            if (host == null)
-              _menuEntry(
-                _MapAction.planDestination,
-                Icons.add_road_rounded,
-                'Plan a destination',
-                enabled: !_routing,
-              ),
-            _menuEntry(
-              _MapAction.circularRide,
-              Icons.loop_rounded,
-              'Create a circular ride',
-            ),
-            _menuEntry(
-              _MapAction.importGpx,
-              Icons.upload_file_rounded,
-              route == null ? 'Import GPX route' : 'Replace GPX route',
-              enabled: !_importing,
-            ),
-            if (host?.onOpenRideLibrary != null)
-              _menuEntry(
-                _MapAction.rideLibrary,
-                Icons.collections_bookmark_outlined,
-                'Ride library',
-                key: 'home-ride-library',
-              ),
-          ],
-        ),
-      (
-        'Map',
-        [
-          _menuEntry(
-            _MapAction.myPlaces,
-            Icons.bookmarks_outlined,
-            'My places',
-            key: 'menu-my-places',
-          ),
-          if (_effectivePosition != null && !_isMoving)
-            _menuEntry(
-              _MapAction.saveCurrentSpot,
-              Icons.add_location_alt_outlined,
-              'Save this spot',
-              key: 'menu-save-current-spot',
-            ),
-          _menuEntry(
-            _MapAction.discoveryLayers,
-            Icons.layers_outlined,
-            'Map layers',
-          ),
-          MapMenuEntry(
-            icon: Icons.speed_rounded,
-            label: 'Show mapped speed limit',
-            checked: _speedLimitDisplay.enabled,
-            onSelected: () =>
-                unawaited(_handleMenuAction(_MapAction.speedLimitDisplay)),
-          ),
-          if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android)
-            _menuEntry(
-              _MapAction.groupPip,
-              Icons.picture_in_picture_alt_outlined,
-              'Show mini-map over another app',
-            ),
-        ],
-      ),
-      (
-        'Housekeeping',
-        [
-          if (widget.canEditRoute)
-            _menuEntry(
-              _MapAction.loadDemo,
-              Icons.science_outlined,
-              'Load demo route',
-            ),
-          _menuEntry(
-            _MapAction.clearOfflineTiles,
-            Icons.delete_outline_rounded,
-            'Clear downloaded map data',
-          ),
-        ],
-      ),
+    final hostActions = host?.menuActions ?? const <HostMapMenuAction>[];
+    MapMenuEntry hostEntry(HostMapMenuAction action) => MapMenuEntry(
+      key: Key(action.id),
+      icon: action.icon,
+      label: action.label,
+      onSelected: action.onSelected,
+    );
+    final routeHostEntries = [
+      for (final action in hostActions)
+        if (action.group == HostMapMenuGroup.route) hostEntry(action),
     ];
+    final planHostEntries = [
+      for (final action in hostActions)
+        if (action.group == HostMapMenuGroup.plan) hostEntry(action),
+    ];
+    final appHostEntries = [
+      for (final action in hostActions)
+        if (action.group == HostMapMenuGroup.app) hostEntry(action),
+      if (host?.onMore case final more?)
+        MapMenuEntry(
+          key: const Key('home-more-actions'),
+          icon: Icons.more_horiz_rounded,
+          label: 'More actions',
+          onSelected: more,
+        ),
+    ];
+
+    final quickTopEntries = [...routeHostEntries, ...appHostEntries];
+
+    final sections = <MapMenuSections>[
+      [
+        if (quickTopEntries.isNotEmpty) (null, quickTopEntries),
+        if (route != null)
+          (
+            // Named, because nothing else on a Free Roam map says which it is.
+            route.name,
+            [
+              _menuEntry(
+                _MapAction.fitRoute,
+                Icons.fit_screen_rounded,
+                'Show the whole route',
+                key: 'fit-route-menu-item',
+              ),
+              if (hasTurns)
+                _menuEntry(
+                  _MapAction.maneuverList,
+                  Icons.format_list_bulleted_rounded,
+                  'All turns for this route',
+                ),
+              if (hasTurns && widget.markerFeaturesEnabled)
+                _menuEntry(
+                  _MapAction.markerPlan,
+                  Icons.pin_drop_outlined,
+                  _markerPlanVisible ? 'Hide marker plan' : 'Show marker plan',
+                ),
+              _menuEntry(
+                _MapAction.exportRoute,
+                Icons.ios_share_rounded,
+                'Navigate or export route',
+                key: 'export-route-menu-item',
+                enabled: !_exporting,
+              ),
+              _menuEntry(
+                _MapAction.downloadOffline,
+                Icons.download_for_offline_outlined,
+                _basemap.canDownloadOffline
+                    ? (_offlineMapReady
+                          ? 'Offline map ready'
+                          : 'Offline route map')
+                    : 'Offline map download unavailable',
+                enabled:
+                    _basemap.canDownloadOffline && _downloadProgress == null,
+              ),
+              if (widget.canEditRoute)
+                _menuEntry(
+                  _MapAction.removeRoute,
+                  Icons.close_rounded,
+                  'Remove route',
+                  tint: TecColors.dangerText,
+                ),
+            ],
+          ),
+        (
+          'Plan & map',
+          [
+            if (widget.canEditRoute) ...[
+              if (host == null)
+                _menuEntry(
+                  _MapAction.planDestination,
+                  Icons.add_road_rounded,
+                  'Plan a destination',
+                  enabled: !_routing,
+                ),
+              _menuEntry(
+                _MapAction.circularRide,
+                Icons.loop_rounded,
+                'Create a circular ride',
+              ),
+              ...planHostEntries,
+              _menuEntry(
+                _MapAction.importGpx,
+                Icons.upload_file_rounded,
+                route == null ? 'Import GPX route' : 'Replace GPX route',
+                enabled: !_importing,
+              ),
+              if (host?.onOpenRideLibrary != null)
+                _menuEntry(
+                  _MapAction.rideLibrary,
+                  Icons.collections_bookmark_outlined,
+                  'Ride library',
+                  key: 'home-ride-library',
+                ),
+            ],
+            _menuEntry(
+              _MapAction.myPlaces,
+              Icons.bookmarks_outlined,
+              'My places',
+              key: 'menu-my-places',
+            ),
+            _menuEntry(
+              _MapAction.discoveryLayers,
+              Icons.layers_outlined,
+              'Map layers',
+            ),
+            if (host == null &&
+                !kIsWeb &&
+                defaultTargetPlatform == TargetPlatform.android)
+              _menuEntry(
+                _MapAction.groupPip,
+                Icons.picture_in_picture_alt_outlined,
+                'Show mini-map over another app',
+              ),
+            if (host == null && widget.canEditRoute)
+              _menuEntry(
+                _MapAction.loadDemo,
+                Icons.science_outlined,
+                'Load demo route',
+              ),
+          ],
+        ),
+      ],
+    ].single;
     await showMapMenuSheet(context, sections: sections);
   }
 
@@ -9761,10 +9814,13 @@ class _RideMapScreenState extends State<RideMapScreen>
     String label, {
     String? key,
     bool enabled = true,
+    Color? tint,
   }) => MapMenuEntry(
     key: key == null ? null : Key(key),
     icon: icon,
     label: label,
+    iconColor: tint,
+    labelColor: tint,
     onSelected: enabled ? () => unawaited(_handleMenuAction(action)) : null,
   );
 

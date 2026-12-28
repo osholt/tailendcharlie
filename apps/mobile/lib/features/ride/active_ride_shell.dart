@@ -115,9 +115,11 @@ import '../../services/ride_connectivity_summary.dart';
 import '../../services/tec_gap_trend.dart';
 import '../../services/route_rejoin_planner.dart';
 import '../../services/trail_display_simplifier.dart';
+import '../map/discovery_layer_toggles.dart';
 import '../map/hazard_map_symbol.dart';
 import '../map/maneuver_diagnostics.dart';
 import '../map/maneuver_list_screen.dart';
+import '../map/map_menu_sheet.dart';
 import '../map/motorcycle_icon.dart';
 import '../map/ride_dock.dart';
 import '../map/ride_map.dart';
@@ -6216,111 +6218,96 @@ class _ActiveRideShellState extends State<ActiveRideShell>
   /// for it.
   Future<void> _openRideMenu() async {
     final destinations = _rideDestinations;
-    var leave = false;
-    final selected = await showModalBottomSheet<int>(
-      context: context,
-      showDragHandle: true,
-      // Scrolls, at whatever height it needs: held sideways a phone gives a sheet
-      // about 210 points, which cut the destinations off the end of this one.
-      isScrollControlled: true,
-      useSafeArea: true,
-      builder: (context) => SafeArea(
-        child: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              // #415's control, and the reason it lives here rather than in the
-              // action cluster: SOS, LEAVE and REPORT are a measured arrangement
-              // (#133, #142) sized to a 280 px landscape rail, and a fourth target
-              // in it would reflow the row a rider learns by feel. This is one
-              // press of a fixed-corner control away, and it says in words what it
-              // will do — which is what "I didn't spot the controls to mute" asked
-              // for.
-              if (widget.spokenGuidance case final guidance?)
-                AnimatedBuilder(
-                  animation: guidance,
-                  builder: (context, _) => ListTile(
-                    key: const Key('ride-menu-voice'),
-                    leading: Icon(switch (guidance.mode) {
-                      SpokenAudioMode.everything => Icons.volume_up,
-                      SpokenAudioMode.alertsOnly => Icons.notifications_active,
-                      SpokenAudioMode.silent => Icons.volume_off,
-                    }),
-                    title: Text(spokenAudioModeLabel(guidance.mode)),
-                    subtitle: Text(
-                      'Tap for ${spokenAudioModeLabel(guidance.nextMode).toLowerCase()}',
-                    ),
-                    onTap: () => unawaited(guidance.cycleMode()),
-                  ),
+    final listenables = <Listenable>[?widget.spokenGuidance, ?_sharing];
+    final isSimulation = widget.rideController.session?.isSimulation ?? false;
+    await showMapMenuSheet(
+      context,
+      listenable: listenables.isEmpty ? null : Listenable.merge(listenables),
+      sectionsBuilder: () => [
+        (
+          'Live controls',
+          [
+            // #415's control: one tap inside Menu cycles spoken audio in place
+            // without reflowing the fixed-size riding dock targets (#133, #142).
+            if (widget.spokenGuidance case final guidance?)
+              MapMenuEntry(
+                key: const Key('ride-menu-voice'),
+                icon: switch (guidance.mode) {
+                  SpokenAudioMode.everything => Icons.volume_up_rounded,
+                  SpokenAudioMode.alertsOnly =>
+                    Icons.notifications_active_rounded,
+                  SpokenAudioMode.silent => Icons.volume_off_rounded,
+                },
+                label: spokenAudioModeLabel(guidance.mode),
+                subtitle:
+                    'Tap for ${spokenAudioModeLabel(guidance.nextMode).toLowerCase()}',
+                keepOpen: true,
+                onSelected: () => unawaited(guidance.cycleMode()),
+              ),
+            // Whether the group can see this phone, in words, and the way to
+            // change it (#859).
+            if (_sharing case final sharing?)
+              MapMenuEntry(
+                key: const Key('ride-menu-sharing'),
+                icon: sharing.isPaused
+                    ? Icons.location_off_outlined
+                    : Icons.my_location_rounded,
+                iconColor: sharingStatusColor(sharing.phase),
+                label: sharing.copy.menuTitle(paused: sharing.isPaused),
+                subtitle: sharing.copy.menuSubtitle(paused: sharing.isPaused),
+                onSelected: () => unawaited(
+                  sharing.isPaused
+                      ? sharing.resumeByRider()
+                      : sharing.stopByRider(),
                 ),
-              // Whether the group can see this phone, in words, and the way to
-              // change it (#859). The dot on the menu button says it; this says
-              // what the dot means.
-              if (_sharing case final sharing?)
-                AnimatedBuilder(
-                  animation: sharing,
-                  builder: (context, _) => ListTile(
-                    key: const Key('ride-menu-sharing'),
-                    leading: Icon(
-                      sharing.isPaused
-                          ? Icons.location_off_outlined
-                          : Icons.my_location,
-                      color: sharingStatusColor(sharing.phase),
-                    ),
-                    title: Text(
-                      sharing.copy.menuTitle(paused: sharing.isPaused),
-                    ),
-                    subtitle: Text(
-                      sharing.copy.menuSubtitle(paused: sharing.isPaused),
-                    ),
-                    onTap: () {
-                      Navigator.of(context).pop();
-                      unawaited(
-                        sharing.isPaused
-                            ? sharing.resumeByRider()
-                            : sharing.stopByRider(),
-                      );
-                    },
-                  ),
-                ),
-              const Divider(height: 1),
-              for (final destination in destinations)
-                ListTile(
-                  key: Key('ride-menu-destination-${destination.index}'),
-                  leading: Icon(
-                    destination.index == _selectedIndex
-                        ? destination.selectedIcon
-                        : destination.icon,
-                  ),
-                  // Words, not a bare icon (#306), and the same words the bar
-                  // uses so a rider is not learning a second vocabulary.
-                  title: Text(destination.label),
-                  selected: destination.index == _selectedIndex,
-                  onTap: () => Navigator.of(context).pop(destination.index),
-                ),
-              // The dock offers this at a standstill. Here it can be found on the
-              // move too, and it still asks before it does anything.
-              ListTile(
-                key: const Key('ride-menu-leave'),
-                leading: const Icon(Icons.logout_rounded),
-                title: const Text('Leave ride'),
-                onTap: () {
-                  leave = true;
-                  Navigator.of(context).pop();
+              ),
+            MapMenuEntry(
+              key: const Key('ride-menu-layers'),
+              icon: Icons.layers_outlined,
+              label: 'Map layers',
+              onSelected: () {
+                if (!mounted) return;
+                unawaited(DiscoveryLayersScreen.show(context));
+              },
+            ),
+          ],
+        ),
+        (
+          'Go to',
+          [
+            for (final destination in destinations)
+              MapMenuEntry(
+                key: Key('ride-menu-destination-${destination.index}'),
+                icon: destination.index == _selectedIndex
+                    ? destination.selectedIcon
+                    : destination.icon,
+                label: destination.label,
+                selected: destination.index == _selectedIndex,
+                onSelected: () {
+                  if (!mounted) return;
+                  setState(() => _selectedIndex = destination.index);
                 },
               ),
-            ],
-          ),
+          ],
         ),
-      ),
+        (
+          null,
+          [
+            MapMenuEntry(
+              key: const Key('ride-menu-leave'),
+              icon: Icons.logout_rounded,
+              iconColor: TecColors.dangerText,
+              labelColor: TecColors.dangerText,
+              label: isSimulation ? 'Leave simulation' : 'Leave ride',
+              onSelected: () {
+                if (!mounted) return;
+                unawaited(_confirmLeaveRideFromMap());
+              },
+            ),
+          ],
+        ),
+      ],
     );
-    if (leave && mounted) {
-      await _confirmLeaveRideFromMap();
-      return;
-    }
-    if (selected != null && mounted) {
-      setState(() => _selectedIndex = selected);
-    }
   }
 
   void _openRoster() {

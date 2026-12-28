@@ -9,6 +9,7 @@ export 'ride_map_feature.dart'
         GroupMiniMapRenderer,
         HostMapChrome,
         HostMapMenuAction,
+        HostMapMenuGroup,
         MapOverlayMarker,
         MapOverlayTrace,
         RideMapFeature,
