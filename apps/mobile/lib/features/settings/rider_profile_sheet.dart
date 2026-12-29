@@ -1,8 +1,14 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../../app/tec_theme.dart';
+import '../../controllers/distance_unit_controller.dart';
 import '../../controllers/rider_profile_controller.dart';
+import '../../domain/distance_unit.dart';
 import '../../domain/rider_color.dart';
+import '../../services/group_tank_range.dart';
 import '../map/motorcycle_icon.dart';
 import '../map/rider_symbol_picker.dart';
 
@@ -42,13 +48,131 @@ class _RiderProfileSheetState extends State<RiderProfileSheet> {
   late MotorcycleIconStyle _style = widget.riderProfile.motorcycleStyle;
   late RiderSymbol _symbol = widget.riderProfile.riderSymbol;
   late RiderColor _color = widget.riderProfile.riderColor;
+  final _customRangeController = TextEditingController();
+  final _reserveController = TextEditingController();
   String? _nameError;
   bool _saving = false;
+  DistanceUnit _unit = DistanceUnit.miles;
+  double? _typicalRangeDisplay;
+  bool _tankRangeLoaded = false;
+
+  static const _mileChips = <double>[100, 130, 160, 200, 250];
+  static const _kmPerMile = 1.609344;
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_loadTankRange());
+  }
 
   @override
   void dispose() {
     _nameController.dispose();
+    _customRangeController.dispose();
+    _reserveController.dispose();
     super.dispose();
+  }
+
+  Future<void> _loadTankRange() async {
+    try {
+      final locale = WidgetsBinding.instance.platformDispatcher.locale;
+      final units = await DistanceUnitController.load(locale: locale);
+      final profile = await BikeFuelRangeProfile.load();
+      if (!mounted) {
+        units.dispose();
+        return;
+      }
+      setState(() {
+        _unit = units.value;
+        _tankRangeLoaded = true;
+        if (profile != null) {
+          _typicalRangeDisplay = _fromKm(profile.typicalRangeKm);
+          _customRangeController.text = _formatRange(_typicalRangeDisplay!);
+          _reserveController.text = _formatRange(
+            _fromKm(profile.reserveWarningKm),
+          );
+        }
+      });
+      units.dispose();
+    } on Object {
+      if (mounted) setState(() => _tankRangeLoaded = true);
+    }
+  }
+
+  List<double> get _rangeChips => _unit == DistanceUnit.miles
+      ? _mileChips
+      : [for (final miles in _mileChips) (miles * _kmPerMile).roundToDouble()];
+
+  String get _unitSuffix => _unit == DistanceUnit.miles ? 'mi' : 'km';
+
+  double _fromKm(double kilometres) =>
+      _unit == DistanceUnit.miles ? kilometres / _kmPerMile : kilometres;
+
+  double _toKm(double display) =>
+      _unit == DistanceUnit.miles ? display * _kmPerMile : display;
+
+  String _formatRange(double value) {
+    final rounded = value.roundToDouble();
+    return (value - rounded).abs() < 0.05
+        ? rounded.round().toString()
+        : value.toStringAsFixed(1);
+  }
+
+  Future<void> _persistTankRange() async {
+    final typical = _typicalRangeDisplay;
+    if (typical == null || !typical.isFinite || typical <= 0) {
+      await BikeFuelRangeProfile.clear();
+      return;
+    }
+    final reserveText = _reserveController.text.trim();
+    final reserveDisplay = double.tryParse(reserveText);
+    final reserveKm =
+        reserveDisplay != null && reserveDisplay.isFinite && reserveDisplay >= 0
+        ? _toKm(reserveDisplay)
+        : _toKm(typical) * 0.15;
+    await BikeFuelRangeProfile(
+      typicalRangeKm: _toKm(typical),
+      reserveWarningKm: reserveKm,
+    ).save();
+  }
+
+  Future<void> _selectRangeChip(double value) async {
+    setState(() {
+      _typicalRangeDisplay = value;
+      _customRangeController.text = _formatRange(value);
+      if (_reserveController.text.trim().isEmpty) {
+        _reserveController.text = _formatRange(value * 0.15);
+      }
+    });
+    await _persistTankRange();
+  }
+
+  Future<void> _applyCustomRange() async {
+    final parsed = double.tryParse(_customRangeController.text.trim());
+    if (parsed == null || !parsed.isFinite || parsed <= 0) {
+      return;
+    }
+    setState(() {
+      _typicalRangeDisplay = parsed;
+      if (_reserveController.text.trim().isEmpty) {
+        _reserveController.text = _formatRange(parsed * 0.15);
+      }
+    });
+    await _persistTankRange();
+  }
+
+  Future<void> _applyReserve() async {
+    if (_typicalRangeDisplay == null) return;
+    await _persistTankRange();
+  }
+
+  Future<void> _clearTankRange() async {
+    setState(() {
+      _typicalRangeDisplay = null;
+      _customRangeController.clear();
+      _reserveController.clear();
+    });
+    await BikeFuelRangeProfile.clear();
   }
 
   @override
@@ -133,6 +257,19 @@ class _RiderProfileSheetState extends State<RiderProfileSheet> {
             ],
           ),
           const SizedBox(height: 24),
+          _BikeFuelRangeSection(
+            loaded: _tankRangeLoaded,
+            unitSuffix: _unitSuffix,
+            chips: _rangeChips,
+            selectedRange: _typicalRangeDisplay,
+            customController: _customRangeController,
+            reserveController: _reserveController,
+            onChipSelected: (value) => unawaited(_selectRangeChip(value)),
+            onCustomSubmitted: () => unawaited(_applyCustomRange()),
+            onReserveSubmitted: () => unawaited(_applyReserve()),
+            onClear: () => unawaited(_clearTankRange()),
+          ),
+          const SizedBox(height: 24),
           FilledButton(
             key: const Key('save-rider-profile'),
             onPressed: _saving ? null : _save,
@@ -172,6 +309,10 @@ class _RiderProfileSheetState extends State<RiderProfileSheet> {
       riderSymbol: _symbol,
       riderColor: _color,
     );
+    if (_tankRangeLoaded) {
+      await _applyCustomRange();
+      await _persistTankRange();
+    }
     if (mounted) Navigator.of(context).pop();
   }
 
@@ -179,4 +320,115 @@ class _RiderProfileSheetState extends State<RiderProfileSheet> {
     await widget.riderProfile.replayOnboarding();
     if (mounted) Navigator.of(context).pop();
   }
+}
+
+class _BikeFuelRangeSection extends StatelessWidget {
+  const _BikeFuelRangeSection({
+    required this.loaded,
+    required this.unitSuffix,
+    required this.chips,
+    required this.selectedRange,
+    required this.customController,
+    required this.reserveController,
+    required this.onChipSelected,
+    required this.onCustomSubmitted,
+    required this.onReserveSubmitted,
+    required this.onClear,
+  });
+
+  final bool loaded;
+  final String unitSuffix;
+  final List<double> chips;
+  final double? selectedRange;
+  final TextEditingController customController;
+  final TextEditingController reserveController;
+  final ValueChanged<double> onChipSelected;
+  final VoidCallback onCustomSubmitted;
+  final VoidCallback onReserveSubmitted;
+  final VoidCallback onClear;
+
+  @override
+  Widget build(BuildContext context) => Column(
+    key: const Key('rider-profile-tank-range-section'),
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      const Text(
+        'Bike fuel range',
+        style: TextStyle(
+          color: TecColors.text,
+          fontSize: 16,
+          fontWeight: FontWeight.w600,
+        ),
+      ),
+      const SizedBox(height: 8),
+      const Text(
+        'Optional. Stored on this phone; shared only as a range number inside a group ride so the group plans fuel stops for the shortest tank.',
+        style: TextStyle(color: TecColors.textMuted, height: 1.4),
+      ),
+      const SizedBox(height: 12),
+      if (!loaded)
+        const Padding(
+          padding: EdgeInsets.symmetric(vertical: 8),
+          child: LinearProgressIndicator(),
+        )
+      else ...[
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            for (final chip in chips)
+              ChoiceChip(
+                key: Key('rider-profile-tank-range-chip-${chip.round()}'),
+                label: Text(
+                  chip == chips.last
+                      ? '${chip.round()}+ $unitSuffix'
+                      : '${chip.round()} $unitSuffix',
+                ),
+                selected:
+                    selectedRange != null &&
+                    (selectedRange! - chip).abs() < 0.6,
+                onSelected: (_) => onChipSelected(chip),
+              ),
+          ],
+        ),
+        const SizedBox(height: 12),
+        TextField(
+          key: const Key('rider-profile-tank-range-custom'),
+          controller: customController,
+          keyboardType: const TextInputType.numberWithOptions(decimal: true),
+          inputFormatters: [
+            FilteringTextInputFormatter.allow(RegExp(r'[0-9.]')),
+          ],
+          decoration: InputDecoration(
+            labelText: 'Custom typical range ($unitSuffix)',
+          ),
+          onSubmitted: (_) => onCustomSubmitted(),
+          onEditingComplete: onCustomSubmitted,
+        ),
+        const SizedBox(height: 12),
+        TextField(
+          key: const Key('rider-profile-tank-reserve-field'),
+          controller: reserveController,
+          keyboardType: const TextInputType.numberWithOptions(decimal: true),
+          inputFormatters: [
+            FilteringTextInputFormatter.allow(RegExp(r'[0-9.]')),
+          ],
+          decoration: InputDecoration(
+            labelText: 'Reserve warning threshold ($unitSuffix)',
+            helperText: 'Warn when this much range remains. Defaults to 15%.',
+          ),
+          onSubmitted: (_) => onReserveSubmitted(),
+          onEditingComplete: onReserveSubmitted,
+        ),
+        Align(
+          alignment: Alignment.centerLeft,
+          child: TextButton(
+            key: const Key('rider-profile-tank-range-clear'),
+            onPressed: onClear,
+            child: const Text('Clear tank range'),
+          ),
+        ),
+      ],
+    ],
+  );
 }

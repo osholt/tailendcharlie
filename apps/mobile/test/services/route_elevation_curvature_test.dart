@@ -44,6 +44,22 @@ void main() {
     },
   );
 
+  test(
+    'right-hand hairpin of 180 degrees or more preserves positive right sign',
+    () {
+      // North -> East -> South -> Southwest: cumulative right turn of ~210 deg.
+      final report = RouteCurvatureAnalyzer.analyze([
+        point(0, 0),
+        point(0, 20),
+        point(20, 20),
+        point(20, 0),
+        point(10, -10),
+      ]);
+      expect(report.hairpins, isNotEmpty);
+      expect(report.hairpins.first.signedTurnDegrees, greaterThanOrEqualTo(180));
+    },
+  );
+
   test('sharp bends, long legs and straight lines', () {
     expect(
       RouteCurvatureAnalyzer.analyze([

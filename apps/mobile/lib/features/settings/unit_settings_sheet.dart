@@ -33,6 +33,7 @@ import '../../services/global_ride_heatmap.dart';
 import '../pro/tec_pro_sheet.dart';
 import '../../services/entitlements/tec_entitlements.dart';
 import 'about_build_sheet.dart';
+import 'rider_experience_settings_section.dart';
 import 'rider_profile_sheet.dart';
 import 'ride_diagnostics_section.dart';
 import 'test_control_section.dart';
@@ -320,6 +321,7 @@ class UnitSettingsSheet extends StatelessWidget {
                 _SpokenVoiceSetting(controller: spoken),
               ],
             ),
+          RiderExperienceSettingsSection(spokenGuidance: spokenGuidance),
           SettingsGroup(
             title: 'Map',
             children: [

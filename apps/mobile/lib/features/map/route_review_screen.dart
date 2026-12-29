@@ -37,6 +37,7 @@ import 'place_search_sheet.dart';
 import 'resolved_route_map_preview.dart';
 import 'navigation_export_sheet.dart';
 import 'ride_plan_panels.dart';
+import 'route_insights_panel.dart';
 import 'route_preferences_panel.dart';
 import 'sheet_close_button.dart';
 
@@ -1223,6 +1224,7 @@ class _RouteReviewScreenState extends State<RouteReviewScreen> {
         _distanceMeters = result.distanceMeters;
         _duration = result.duration;
         _twistinessScore = result.twistinessScore;
+        _verification = result.verification;
       });
       widget.onRouteChanged?.call(_route);
     } on Object catch (error) {
@@ -1398,6 +1400,12 @@ class _RouteReviewScreenState extends State<RouteReviewScreen> {
         .instructions(route)
         .length;
 
+    final ridingDuration = duration ?? _route.plannedDuration;
+    final calibratedDuration = ridingDuration == null
+        ? null
+        : ridingDuration *
+              (EtaCalibrationScope.of(context)?.factorFor(_route) ?? 1);
+
     // The answer to "is this the ride I want", and then the button that says yes.
     // Together, at the bottom, where a thumb is: the button used to be a small
     // word at the end of a row of small words at the top.
@@ -1413,20 +1421,10 @@ class _RouteReviewScreenState extends State<RouteReviewScreen> {
                 icon: Icons.route,
                 label: formatter.distance(effectiveDistance),
               ),
-              if (duration case final value?)
+              if (duration != null && calibratedDuration != null)
                 _SummaryItem(
                   icon: Icons.schedule,
-                  label: _durationLabel(
-                    Duration(
-                      milliseconds:
-                          (value.inMilliseconds *
-                                  (EtaCalibrationScope.of(
-                                        context,
-                                      )?.factorFor(_route) ??
-                                      1))
-                              .round(),
-                    ),
-                  ),
+                  label: _durationLabel(calibratedDuration),
                 ),
               // The same score, thresholds and wording the web
               // planner shows for the same geometry (#46, #182).
@@ -2151,22 +2149,23 @@ class _RouteReviewScreenState extends State<RouteReviewScreen> {
                       ),
                     ],
                     if (route.shapingPoints.isNotEmpty) ...[
-                      if (plan != null) ...[
-                        const SizedBox(height: 10),
-                        const Text(
-                          'Route adjustments (not stops)',
-                          key: Key('ride-plan-adjustments-heading'),
-                          style: TextStyle(
-                            color: TecColors.textMuted,
-                            fontSize: 12,
-                          ),
-                        ),
-                      ],
-                      const SizedBox(height: 8),
+                      const SizedBox(height: TecSize.gap),
                       Wrap(
-                        spacing: 8,
-                        runSpacing: 8,
+                        spacing: TecSize.gap,
+                        runSpacing: TecSize.gap,
                         children: [
+                          if (plan != null)
+                            const SizedBox(
+                              width: double.infinity,
+                              child: Text(
+                                'Route adjustments (not stops)',
+                                key: Key('ride-plan-adjustments-heading'),
+                                style: TextStyle(
+                                  color: TecColors.textMuted,
+                                  fontSize: 12,
+                                ),
+                              ),
+                            ),
                           for (final entry in route.shapingPoints.indexed)
                             InputChip(
                               key: Key('route-shaping-point-${entry.$2.id}'),
@@ -2349,6 +2348,14 @@ class _RouteReviewScreenState extends State<RouteReviewScreen> {
                             ),
                       ],
                     ),
+                  if (plan == null || _planRouted) ...[
+                    const SizedBox(height: TecSize.gap),
+                    RouteInsightsPanel(
+                      route: _route,
+                      duration: calibratedDuration,
+                      countryCodes: _verification?.countryCodes ?? const [],
+                    ),
+                  ],
                   const SizedBox(height: 18),
                   if (maneuverCount > 0) ...[
                     OutlinedButton.icon(

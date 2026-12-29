@@ -13,6 +13,7 @@ import '../../domain/completed_ride.dart';
 import '../../domain/completed_ride_store.dart';
 import '../../domain/ride_alert_record.dart';
 import '../../domain/ride_broadcast_record.dart';
+import '../../domain/tour_journal.dart';
 import '../../services/global_ride_heatmap.dart';
 import '../../services/basemap_configuration.dart';
 import '../../services/ride_alert_log.dart';
@@ -23,6 +24,7 @@ import '../../services/transport_evidence_ledger.dart';
 import '../../services/transport_evidence_presentation.dart';
 import '../internet/internet_relay_status_card.dart';
 import '../nearby/relay_status_card.dart';
+import '../touring/tour_journal_sheet.dart';
 import 'ride_alerts_card.dart';
 import 'ride_broadcasts_card.dart';
 import 'ride_recap_screen.dart';
@@ -45,6 +47,7 @@ class EndedRideScreen extends StatefulWidget {
     this.transportEvidence,
     this.completedRideStore,
     this.globalRideHeatmap,
+    this.tourJournalStore,
   });
 
   final RideController controller;
@@ -89,6 +92,7 @@ class EndedRideScreen extends StatefulWidget {
   final TransportEvidenceLedger? transportEvidence;
   final CompletedRideStore? completedRideStore;
   final GlobalRideHeatmapController? globalRideHeatmap;
+  final TourJournalStore? tourJournalStore;
 
   @override
   State<EndedRideScreen> createState() => _EndedRideScreenState();
@@ -509,6 +513,17 @@ class _EndedRideScreenState extends State<EndedRideScreen> {
           icon: const Icon(Icons.image_outlined),
           label: const Text('Share ride recap image'),
         ),
+        // Geotagged notes and shareable tour recap are only for real recorded
+        // rides, never for simulated runs.
+        if (!_isSimulation) ...[
+          const SizedBox(height: 12),
+          OutlinedButton.icon(
+            key: const Key('ended-ride-journal-button'),
+            onPressed: () => unawaited(_openTourJournal(context)),
+            icon: const Icon(Icons.menu_book_outlined),
+            label: const Text('Tour journal & recap'),
+          ),
+        ],
         // The log by itself, named, the way a solo Where To ride offers it. Only
         // when one was recorded (#855).
         if (_hasDiagnostics) ...[
@@ -609,6 +624,56 @@ class _EndedRideScreenState extends State<EndedRideScreen> {
         SnackBar(content: Text('Could not share ride summary: $error')),
       );
     }
+  }
+
+  Future<void> _openTourJournal(BuildContext context) async {
+    final session = widget.controller.session;
+    if (session == null || _isSimulation) return;
+    const exporter = RideSummaryExporter();
+    final generatedAt = DateTime.now().toUtc();
+    final summary = exporter.summarize(
+      session,
+      widget.controller.events,
+      generatedAt: generatedAt,
+    );
+    final traveledRoute = exporter.traveledRoute(
+      session,
+      widget.controller.events,
+      generatedAt: generatedAt,
+    );
+    final ride =
+        _completedRide ??
+        CompletedRide(
+          rideId: session.rideId,
+          rideCode: session.rideCode,
+          rideName: session.rideName,
+          localDisplayName: session.displayName,
+          localRole: session.role,
+          startedAt: summary.startedAt,
+          endedAt: summary.endedAt ?? generatedAt,
+          archivedAt: generatedAt,
+          riderCount: summary.riderCount,
+          eventCount: summary.eventCount,
+          totalDistanceMeters: summary.totalDistanceMeters,
+          markerSessions: const [],
+          plannedRoute: widget.controller.authoritativeRoute,
+          traveledRoute: traveledRoute,
+        );
+    final title = (ride.rideName ?? '').trim().isNotEmpty
+        ? ride.rideName!.trim()
+        : 'Ride ${session.rideCode}';
+    final points = traveledRoute?.paths
+        .expand((path) => path.points)
+        .toList(growable: false);
+    await TourJournalSheet.show(
+      context,
+      title: title,
+      rideId: session.rideId,
+      rides: [ride],
+      distanceUnit: widget.distanceUnits.value,
+      store: widget.tourJournalStore,
+      defaultPoint: points != null && points.isNotEmpty ? points.last : null,
+    );
   }
 
   Future<void> _openRecap(BuildContext context) async {

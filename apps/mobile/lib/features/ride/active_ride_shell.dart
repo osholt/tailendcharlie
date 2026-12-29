@@ -78,13 +78,21 @@ import '../../services/basemap_configuration.dart';
 import '../../services/demo_route_loader.dart';
 import '../../services/device_location_source.dart';
 import '../../services/external_hazard_provider.dart';
+import '../../services/auto_day_night_policy.dart';
+import '../../services/crash_detection_service.dart';
 import '../../services/fixed_speed_camera_catalogue.dart';
 import '../../services/fixed_speed_camera_provider.dart';
 import '../../services/gpx_import_source.dart';
+import '../../services/group_catchup_planner.dart';
+import '../../services/group_readiness_tracker.dart';
+import '../../services/group_tank_range.dart';
+import '../../services/handlebar_controller.dart';
 import '../../services/leader_ride_status.dart';
+import '../../services/leader_tec_audio_alert.dart';
 import '../../services/measurement_formatter.dart';
 import '../../services/native_push_token_source.dart';
 import '../../services/position_report_policy.dart';
+import '../../services/rain_lock_controller.dart';
 import '../../services/received_quick_message.dart';
 import '../../services/navigation_guidance.dart';
 import '../../services/route_decision_point_extractor.dart';
@@ -124,6 +132,7 @@ import '../map/motorcycle_icon.dart';
 import '../map/ride_dock.dart';
 import '../map/ride_map.dart';
 import '../map/route_review_screen.dart';
+import '../map/sheet_close_button.dart';
 import '../settings/emergency_info_sheet.dart';
 import '../settings/notification_preferences_sheet.dart';
 import '../settings/settings_group.dart';
@@ -133,6 +142,7 @@ import 'location_sharing_widgets.dart';
 import '../situational_awareness/situational_awareness_screen.dart';
 import '../simulation/demo_route_picker.dart';
 import '../simulation/ride_simulation_screen.dart';
+import 'crash_countdown_dialog.dart';
 import 'end_ride_confirmation.dart';
 import 'ended_ride_screen.dart';
 import 'observer_access_sheet.dart';
@@ -368,9 +378,33 @@ class ActiveRideShell extends StatefulWidget {
     this.spokenGuidance,
     this.rideDiagnostics,
     this.onJoinGroupRequested,
+    this.handlebarPreferences,
+    this.crashDetection,
+    this.accelerationG,
+    this.ambientLux,
+    this.catchupRoutingService,
   });
 
   final RideController rideController;
+
+  /// The rider's handlebar layout. Null reads the saved one.
+  final HandlebarControllerPreferences? handlebarPreferences;
+
+  /// Whether the rider asked for crash detection. Null reads the saved choice,
+  /// and only where there is [accelerationG] to watch.
+  final CrashDetectionPreferences? crashDetection;
+
+  /// Total acceleration in g, about 1 at rest. Crash detection cannot arm
+  /// without it, whatever the rider chose, and nothing in this build supplies
+  /// it yet.
+  final Stream<double>? accelerationG;
+
+  /// The light on the phone, for a map that goes dark in a tunnel. Null leaves
+  /// the sun-based map to the sun.
+  final ValueListenable<double?>? ambientLux;
+
+  /// Supplied by tests, for the way to the leader, the next stop or the route.
+  final RoadRoutingService? catchupRoutingService;
 
   /// Both null unless this build carries the test-control define. The shell
   /// forwards [testControl] to the settings sheet and publishes each
@@ -420,6 +454,482 @@ class ActiveRideShell extends StatefulWidget {
 
   @override
   State<ActiveRideShell> createState() => _ActiveRideShellState();
+}
+
+/// Watches one ride for a crash, and says when to ask and when to call for help.
+///
+/// Decides nothing itself: [CrashDetectionEngine] does. What it adds is the
+/// clock, the sensor, and the zero that a stopped bike never reports.
+@visibleForTesting
+class RideCrashMonitor {
+  RideCrashMonitor({
+    required this.accelerationG,
+    required this.isEnabled,
+    required this.isRiding,
+    required this.onCountdown,
+    required this.onEscalated,
+    DateTime Function()? now,
+  }) : _now = now ?? DateTime.now {
+    engine.addListener(_onEngineChanged);
+  }
+
+  /// How long without a fix before the bike counts as stopped. The location
+  /// stream has a distance filter, so standing still is silence. At a speed the
+  /// engine calls riding a fix comes every two seconds, and the engine only
+  /// waits eight for the stop.
+  static const stoppedAfterSilence = Duration(seconds: 4);
+
+  final Stream<double> accelerationG;
+  final bool Function() isEnabled;
+  final bool Function() isRiding;
+
+  /// A crash looks likely and the countdown has begun.
+  final VoidCallback onCountdown;
+
+  /// Nobody answered, or the rider asked for help now. Called once per crash.
+  final VoidCallback onEscalated;
+  final DateTime Function() _now;
+  final engine = CrashDetectionEngine();
+
+  StreamSubscription<double>? _readings;
+  Timer? _ticker;
+  DateTime? _lastFixAt;
+  double? _lastSpeed;
+  bool _countdownAnnounced = false;
+  bool _disposed = false;
+
+  bool get isArmed => _readings != null;
+
+  /// Arms or disarms for the ride and the setting as they now are.
+  void update() {
+    if (_disposed) return;
+    if (isEnabled() && isRiding()) {
+      if (isArmed) return;
+      _readings = accelerationG.listen(_onReading, onError: (Object _) {});
+      _ticker = Timer.periodic(
+        const Duration(seconds: 1),
+        (_) => engine.tick(_now()),
+      );
+    } else if (engine.state is! CrashCountdownActive) {
+      // A question already on screen is answered first, even if the leader ends
+      // the ride while the rider is lying in the road.
+      _disarm();
+    }
+  }
+
+  void observeFix({required double? speedMetersPerSecond}) {
+    _lastFixAt = _now();
+    _lastSpeed = speedMetersPerSecond;
+  }
+
+  double get _speed {
+    final lastFixAt = _lastFixAt;
+    if (lastFixAt == null) return double.nan;
+    if (_now().difference(lastFixAt) >= stoppedAfterSilence) return 0;
+    return _lastSpeed ?? double.nan;
+  }
+
+  void _onReading(double accelG) => engine.addSample(
+    MotionSample(
+      timestamp: _now(),
+      accelG: accelG,
+      speedMetersPerSecond: _speed,
+    ),
+  );
+
+  void _onEngineChanged() {
+    switch (engine.state) {
+      case CrashCountdownActive():
+        if (_countdownAnnounced) return;
+        _countdownAnnounced = true;
+        onCountdown();
+      case CrashEscalated():
+        _countdownAnnounced = false;
+        onEscalated();
+        // Watching again, after the engine's own pause for being picked up.
+        engine.cancel();
+      case CrashIdle():
+        _countdownAnnounced = false;
+        update();
+      case CrashImpactDetected() || CrashCancelled():
+        break;
+    }
+  }
+
+  void _disarm() {
+    unawaited(_readings?.cancel());
+    _readings = null;
+    _ticker?.cancel();
+    _ticker = null;
+    _lastFixAt = null;
+    _lastSpeed = null;
+    if (engine.state is! CrashIdle) engine.reset();
+  }
+
+  void dispose() {
+    _disposed = true;
+    engine.removeListener(_onEngineChanged);
+    _disarm();
+    engine.dispose();
+  }
+}
+
+/// One way back to the group. [target] is null when it is not on offer, and
+/// [detail] then says why.
+@visibleForTesting
+class GroupCatchupChoice {
+  const GroupCatchupChoice({
+    required this.option,
+    required this.title,
+    required this.detail,
+    this.target,
+  });
+
+  final GroupCatchupOption option;
+  final String title;
+  final String detail;
+  final awareness_geo.GeoPoint? target;
+}
+
+@visibleForTesting
+class GroupCatchupPlan {
+  const GroupCatchupPlan({
+    required this.headline,
+    required this.choices,
+    this.suggested,
+  });
+
+  final String headline;
+  final List<GroupCatchupChoice> choices;
+
+  /// Null when the rider is with the group, or nobody can say.
+  final GroupCatchupOption? suggested;
+}
+
+/// Where a rider could aim to be back with the group, from what this phone knows.
+///
+/// [GroupCatchupPlanner] picks between the targets. It reads "nothing says you
+/// are behind" as "you are with the group", so the words for a leader nobody can
+/// see, or one the rider has overtaken, are decided here.
+@visibleForTesting
+GroupCatchupPlan groupCatchupPlan({
+  required awareness_geo.GeoPoint riderPosition,
+  required double riderProgressMeters,
+  required route_domain.ImportedRoute? route,
+  required awareness_geo.GeoPoint? leaderPosition,
+  required Duration? leaderFixAge,
+  required DistanceUnit distanceUnit,
+}) {
+  final formatter = MeasurementFormatter(distanceUnit);
+  double away(awareness_geo.GeoPoint point) =>
+      GeoCalculations.distanceMeters(riderPosition, point);
+  String straightLine(awareness_geo.GeoPoint point) =>
+      '${formatter.distance(away(point))} away in a straight line';
+
+  final line = _primaryRouteLine(route);
+  final leaderFresh =
+      leaderPosition != null &&
+      leaderFixAge != null &&
+      leaderFixAge <= GroupCatchupPlanner.staleLeaderFix;
+
+  // A route that passes the same place twice has two answers for how far round
+  // the leader is. The one nearest this rider never invents a gap.
+  double? leaderProgress;
+  if (leaderFresh) {
+    for (final pass in GeoCalculations.passesNear(
+      leaderPosition,
+      line,
+      corridorMeters: RouteProgressTracker.defaultMaximumTrackingDistanceMeters,
+    )) {
+      final along = pass.distanceAlongRouteMeters;
+      if (leaderProgress == null ||
+          (along - riderProgressMeters).abs() <
+              (leaderProgress - riderProgressMeters).abs()) {
+        leaderProgress = along;
+      }
+    }
+    // Off the route or without one, the straight line is the least it can be.
+    leaderProgress ??= riderProgressMeters + away(leaderPosition);
+  }
+
+  final groupProgress =
+      leaderProgress == null || leaderProgress < riderProgressMeters
+      ? riderProgressMeters
+      : leaderProgress;
+  final stops = <PlannedCatchupStop>[];
+  if (route != null) {
+    final progresses = routeWaypointProgressMeters(route);
+    for (final (index, progress) in progresses.indexed) {
+      // A stop the leader has already left is not where the group will be.
+      if (progress <= groupProgress + 50) continue;
+      final waypoint = route.waypoints[index];
+      final name = waypoint.name?.trim() ?? '';
+      stops.add(
+        PlannedCatchupStop(
+          name: name.isEmpty ? 'the next stop' : name,
+          point: _awarenessPoint(waypoint.point),
+          distanceAlongRouteMeters: progress,
+        ),
+      );
+    }
+  }
+
+  final onto = line.length < 2
+      ? null
+      : GeoCalculations.projectOntoPolyline(riderPosition, line);
+  final rejoinPoint = onto == null
+      ? null
+      : _pointAlong(line, onto.distanceAlongRouteMeters);
+  final offRoute = onto?.distanceFromRouteMeters ?? 0;
+  final proposal = GroupCatchupPlanner.propose(
+    riderPosition: riderPosition,
+    leaderPosition: leaderPosition,
+    // An undated fix is one nobody can vouch for.
+    leaderFixAge: leaderFixAge ?? const Duration(days: 1),
+    remainingStops: stops,
+    riderProgressMeters: riderProgressMeters,
+    leaderProgressMeters: leaderProgress,
+    distanceFromRouteMeters: offRoute,
+    rejoinPoint: rejoinPoint,
+    distanceUnit: distanceUnit,
+  );
+
+  final nextStop = stops.firstOrNull;
+  final choices = [
+    GroupCatchupChoice(
+      option: GroupCatchupOption.catchLeaderLive,
+      title: 'Catch up to Leader',
+      detail: leaderPosition == null
+          ? 'No position from the leader yet'
+          : leaderFresh
+          ? '${straightLine(leaderPosition)}. Goes to where they are now.'
+          : 'The leader’s last position is too old to ride to',
+      target: leaderFresh ? leaderPosition : null,
+    ),
+    GroupCatchupChoice(
+      option: GroupCatchupOption.meetAtNextStop,
+      title: 'Meet at next stop',
+      detail: nextStop == null
+          ? 'No planned stop left ahead of the group'
+          : '${nextStop.name}, ${straightLine(nextStop.point)}',
+      target: nextStop?.point,
+    ),
+    GroupCatchupChoice(
+      option: GroupCatchupOption.rejoinPlannedRoute,
+      title: 'Rejoin planned route',
+      detail: rejoinPoint == null
+          ? 'This ride has no planned route'
+          : offRoute <= 50
+          ? 'You are on the route'
+          : straightLine(rejoinPoint),
+      target: offRoute <= 50 ? null : rejoinPoint,
+    ),
+  ];
+  GroupCatchupOption? offered(GroupCatchupOption option) =>
+      choices.any((choice) => choice.option == option && choice.target != null)
+      ? option
+      : null;
+
+  final behind =
+      leaderProgress != null &&
+      leaderProgress - riderProgressMeters >
+          GroupCatchupPlanner.behindThresholdMeters;
+  if (behind || offRoute > GroupCatchupPlanner.offRouteThresholdMeters) {
+    return GroupCatchupPlan(
+      headline: proposal.explanation,
+      choices: choices,
+      suggested: offered(proposal.option),
+    );
+  }
+  if (!leaderFresh) {
+    return GroupCatchupPlan(
+      headline:
+          'There is no recent position for the leader, so this phone cannot '
+          'tell how far behind you are.',
+      choices: choices,
+    );
+  }
+  if (away(leaderPosition) > GroupCatchupPlanner.behindThresholdMeters) {
+    return GroupCatchupPlan(
+      headline: 'You are ahead of the leader, ${straightLine(leaderPosition)}.',
+      choices: choices,
+      suggested: offered(GroupCatchupOption.meetAtNextStop),
+    );
+  }
+  return GroupCatchupPlan(
+    headline: 'You are with the leader, ${straightLine(leaderPosition)}.',
+    choices: choices,
+  );
+}
+
+awareness_geo.GeoPoint _awarenessPoint(route_domain.GeoPoint point) =>
+    awareness_geo.GeoPoint(
+      latitude: point.latitude,
+      longitude: point.longitude,
+    );
+
+/// The longest path, which is the one route progress is measured along.
+List<awareness_geo.GeoPoint> _primaryRouteLine(
+  route_domain.ImportedRoute? route,
+) {
+  var longest = const <awareness_geo.GeoPoint>[];
+  var longestLength = -1.0;
+  for (final path in route?.paths ?? const <route_domain.RoutePath>[]) {
+    final points = path.points.map(_awarenessPoint).toList(growable: false);
+    var length = 0.0;
+    for (var index = 1; index < points.length; index += 1) {
+      length += GeoCalculations.distanceMeters(
+        points[index - 1],
+        points[index],
+      );
+    }
+    if (length > longestLength) {
+      longest = points;
+      longestLength = length;
+    }
+  }
+  return longest;
+}
+
+awareness_geo.GeoPoint _pointAlong(
+  List<awareness_geo.GeoPoint> line,
+  double meters,
+) {
+  var left = meters;
+  for (var index = 1; index < line.length; index += 1) {
+    final from = line[index - 1];
+    final to = line[index];
+    final length = GeoCalculations.distanceMeters(from, to);
+    if (length > 0 && left <= length) {
+      final part = left / length;
+      return awareness_geo.GeoPoint(
+        latitude: from.latitude + (to.latitude - from.latitude) * part,
+        longitude: from.longitude + (to.longitude - from.longitude) * part,
+      );
+    }
+    left -= length;
+  }
+  return line.last;
+}
+
+/// The ways back to the group, and what this rider's tank allows.
+class _GroupCatchupSheet extends StatelessWidget {
+  const _GroupCatchupSheet({
+    required this.plan,
+    required this.tankLine,
+    required this.directionsRunning,
+    required this.onStopDirections,
+    required this.onLowFuel,
+  });
+
+  final GroupCatchupPlan plan;
+  final String? tankLine;
+  final bool directionsRunning;
+  final VoidCallback onStopDirections;
+  final VoidCallback onLowFuel;
+
+  static IconData _icon(GroupCatchupOption option) => switch (option) {
+    GroupCatchupOption.catchLeaderLive => Icons.sports_motorsports_rounded,
+    GroupCatchupOption.meetAtNextStop => Icons.local_cafe_rounded,
+    GroupCatchupOption.rejoinPlannedRoute => Icons.route_rounded,
+  };
+
+  @override
+  Widget build(BuildContext context) => SafeArea(
+    child: Padding(
+      padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  'Catch up to group',
+                  style: Theme.of(context).textTheme.titleLarge,
+                ),
+              ),
+              const SheetCloseButton(),
+            ],
+          ),
+          Flexible(
+            child: SingleChildScrollView(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Text(
+                    plan.headline,
+                    key: const Key('catchup-headline'),
+                    style: const TextStyle(color: TecColors.textMuted),
+                  ),
+                  const SizedBox(height: TecSize.margin),
+                  for (final choice in plan.choices)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: TecSize.gap),
+                      child: Material(
+                        color: TecColors.surface2,
+                        borderRadius: BorderRadius.circular(TecRadius.control),
+                        clipBehavior: Clip.antiAlias,
+                        child: ListTile(
+                          key: Key('catchup-option-${choice.option.name}'),
+                          enabled: choice.target != null,
+                          minTileHeight: TecSize.riding,
+                          leading: Icon(_icon(choice.option)),
+                          title: Text(choice.title),
+                          subtitle: Text(choice.detail),
+                          trailing: choice.option == plan.suggested
+                              ? const Text(
+                                  'Suggested',
+                                  style: TextStyle(
+                                    color: TecColors.caution,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                )
+                              : null,
+                          onTap: () => Navigator.of(context).pop(choice),
+                        ),
+                      ),
+                    ),
+                  if (tankLine case final line?)
+                    Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 4),
+                      child: Text(
+                        line,
+                        key: const Key('catchup-tank-range'),
+                        style: const TextStyle(color: TecColors.textMuted),
+                      ),
+                    ),
+                  const SizedBox(height: TecSize.gap),
+                  FilledButton.tonalIcon(
+                    key: const Key('catchup-low-fuel-button'),
+                    onPressed: () {
+                      Navigator.of(context).pop();
+                      onLowFuel();
+                    },
+                    icon: const Icon(Icons.local_gas_station_rounded),
+                    label: const Text('Tell the group I need fuel'),
+                  ),
+                  if (directionsRunning) ...[
+                    const SizedBox(height: TecSize.gap),
+                    FilledButton.tonalIcon(
+                      key: const Key('catchup-stop-button'),
+                      onPressed: () {
+                        Navigator.of(context).pop();
+                        onStopDirections();
+                      },
+                      icon: const Icon(Icons.close_rounded),
+                      label: const Text('Stop catch-up directions'),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
+    ),
+  );
 }
 
 /// Prevents an active ride from mounting the map against its legacy global
@@ -635,8 +1145,12 @@ class _RideActionsPanel extends StatelessWidget {
     required this.coordinationMode,
     required this.rideName,
     required this.onRenameRide,
+    this.groupActions = const [],
     this.isSimulation = false,
   });
+
+  /// Setting off together and getting back together. Empty on a solo ride.
+  final List<Widget> groupActions;
 
   final bool isSimulation;
 
@@ -721,6 +1235,7 @@ class _RideActionsPanel extends StatelessWidget {
                 subtitle: const Text('Presence, freshness and relay evidence'),
                 onTap: onOpenRoster,
               ),
+              ...groupActions,
               ListTile(
                 key: const Key('ride-menu-rename'),
                 leading: const Icon(Icons.drive_file_rename_outline),
@@ -1490,6 +2005,32 @@ class _ActiveRideShellState extends State<ActiveRideShell>
   /// they are intent, not recorded history.
   List<MapOverlayTrace> _sharedRejoinTraces = const [];
 
+  /// Directions the rider asked for from "Catch up to group". They stand in for
+  /// the automatic rejoin route until the rider gets there or stops them.
+  route_domain.ImportedRoute? _catchupLeg;
+  RouteRejoinPlan? _lastRejoinPlan;
+  bool _catchupRouting = false;
+  BikeFuelRangeProfile? _fuelRange;
+
+  /// Only this rider's own check-in: no ride event carries one, so what another
+  /// rider has ticked never reaches this phone.
+  final _readiness = GroupReadinessTracker();
+
+  /// Here because the map goes with its tab, and the rain does not.
+  final _rainLock = RainLockController();
+  HandlebarControllerPreferences? _savedHandlebarPreferences;
+  CrashDetectionPreferences? _savedCrashDetection;
+  RideCrashMonitor? _crashMonitor;
+  bool _riderPreferencesStale = true;
+  SpokenAudioMode? _modeBeforeMute;
+  final _leaderTecAudio = LeaderTecAudioAlertPolicy();
+
+  final _autoDayNight = AutoDayNightEvaluator();
+
+  /// What the sun, and the light where there is a sensor, last said. Null until
+  /// there is a position to work it out for.
+  bool? _autoDark;
+
   /// Bounds how often the local rider's rejoin plan is relayed, independently of
   /// how often #102 recomputes it locally.
   final _rejoinRelayGate = RejoinRouteRelayGate();
@@ -1647,6 +2188,24 @@ class _ActiveRideShellState extends State<ActiveRideShell>
       ),
     );
     widget.rideController.addListener(_onRideControllerChanged);
+    _mapNavigationPosition.addListener(_onRiderMoved);
+    widget.ambientLux?.addListener(_refreshAutoDark);
+    if (widget.accelerationG case final acceleration?) {
+      _crashMonitor = RideCrashMonitor(
+        accelerationG: acceleration,
+        isEnabled: () =>
+            (widget.crashDetection ?? _savedCrashDetection)?.enabled ?? false,
+        isRiding: () =>
+            !_isSimulation &&
+            widget.rideController.rideStarted &&
+            !widget.rideController.rideEnded,
+        onCountdown: () => unawaited(_askAfterCrash()),
+        onEscalated: () => unawaited(_sendCrashSos()),
+      );
+      widget.crashDetection?.addListener(_crashMonitor!.update);
+      _crashMonitor!.update();
+    }
+    unawaited(_loadRiderPreferences());
     widget.sharedRoutes.addListener(_onSharedRoutesChanged);
     _capturePlannerLinkError();
     if (widget.sharedRoutes.pending case final file?) {
@@ -1877,6 +2436,8 @@ class _ActiveRideShellState extends State<ActiveRideShell>
         final awareness = _awarenessController;
         if (awareness != null) unawaited(awareness.refreshStaleness());
         _recordTransportSummaryIfDue();
+        // A parked bike sends no fixes, and the sun sets all the same.
+        _refreshAutoDark();
       });
       _externalHazardTimer = Timer.periodic(const Duration(minutes: 5), (_) {
         final awareness = _awarenessController;
@@ -1887,6 +2448,9 @@ class _ActiveRideShellState extends State<ActiveRideShell>
       final locationController = ForegroundLocationController(
         DeviceLocationSource(),
         (sample) async {
+          _crashMonitor?.observeFix(
+            speedMetersPerSecond: sample.speedMetersPerSecond,
+          );
           _latestObserverLocationSample = sample;
           _publishObserverSnapshot();
           // Every fix is shown to the sharing guard, paused or not, because that
@@ -2222,9 +2786,7 @@ class _ActiveRideShellState extends State<ActiveRideShell>
         distanceUnit: widget.distanceUnits.value,
         basemapConfiguration: BasemapConfiguration.fromEnvironment()
             .forBrightness(
-              dark: widget.mapStyleMode.resolveDark(
-                MediaQuery.platformBrightnessOf(context),
-              ),
+              dark: _resolveDarkMap(),
               restrainedLightStyle:
                   widget.mapStyleMode.dayStyle == DayMapStyle.restrained,
             ),
@@ -2445,6 +3007,11 @@ class _ActiveRideShellState extends State<ActiveRideShell>
     // with the last-matched progress behind it.
     _rejoinTrace = null;
     _rejoinGuidance = null;
+    _lastRejoinPlan = null;
+    if (_catchupLeg != null) {
+      _catchupLeg = null;
+      _rejoinNavigationRoute.value = null;
+    }
     _rejoinPlanner.reset();
     // Issue #128: the relayed copy is discarded on the same trigger. A share
     // already on the leader's map is retired by its own route revision no longer
@@ -3126,9 +3693,7 @@ class _ActiveRideShellState extends State<ActiveRideShell>
     );
     final selectedBasemap = BasemapConfiguration.fromEnvironment()
         .forBrightness(
-          dark: widget.mapStyleMode.resolveDark(
-            MediaQuery.platformBrightnessOf(context),
-          ),
+          dark: _resolveDarkMap(),
           restrainedLightStyle:
               widget.mapStyleMode.dayStyle == DayMapStyle.restrained,
         );
@@ -3825,6 +4390,45 @@ class _ActiveRideShellState extends State<ActiveRideShell>
       tecPosition: tecPosition,
       now: DateTime.now(),
     );
+    _speakStretchedGroup(status);
+  }
+
+  /// Tells a leader who is riding away from the back marker, in one sentence.
+  ///
+  /// A safety prompt like the camera's (#430): alerts-only keeps it and silent
+  /// does not. How far and how often is [LeaderTecAudioAlertPolicy]'s.
+  void _speakStretchedGroup(LeaderRideStatus status) {
+    final speaker = _spokenGuidance;
+    if (speaker == null) return;
+    final controller = widget.rideController;
+    final active =
+        controller.rideStarted &&
+        !controller.rideEnded &&
+        !controller.ridePaused;
+    final allowed = spokenAudioAllows(
+      _spokenAudioMode,
+      SpokenAudioClass.safety,
+    );
+    final now = DateTime.now();
+    final phrase = _leaderTecAudio.maybePrompt(
+      isLeader: controller.isLocalRideLeader,
+      tecGapTrend: _tecGapTrend.value,
+      moving: _mapNavigationPosition.value?.isMoving ?? false,
+      muted: !allowed || !active,
+      gapMeters: status.distanceToTecMeters,
+      gapSeconds: status.estimatedTimeToTec?.inSeconds.toDouble(),
+      now: now,
+    );
+    if (phrase == null) return;
+    unawaited(
+      speaker.speakAlert(
+        // The speaker says a key once a ride, and this can be true again later.
+        key: 'tec-gap:${now.millisecondsSinceEpoch}',
+        phrase: phrase,
+        enabled: allowed,
+        rideActive: active,
+      ),
+    );
   }
 
   /// Issue #128 part 2: relays the local rider's rejoin plan to the leader, and
@@ -3879,8 +4483,17 @@ class _ActiveRideShellState extends State<ActiveRideShell>
 
   void _setRejoinPlan(RouteRejoinPlan? plan) {
     if (plan == null) _rejoinRecalculationAnnounced = false;
+    _lastRejoinPlan = plan;
+    final leg = _catchupLeg;
     final guidance = plan?.guidance;
-    final trace = plan?.hasBreadcrumb ?? false
+    final trace = leg != null
+        ? MapOverlayTrace(
+            id: 'catchup',
+            points: leg.paths.single.points,
+            label: 'Catch-up directions',
+            kind: RiderTrailKind.rejoin,
+          )
+        : plan?.hasBreadcrumb ?? false
         ? MapOverlayTrace(
             id: 'rejoin-${plan!.riderId}',
             points: _routePoints(plan.breadcrumb),
@@ -3892,7 +4505,7 @@ class _ActiveRideShellState extends State<ActiveRideShell>
       _rejoinTrace = trace;
       _pushRiderTrails();
     }
-    final navigationRoute = rejoinNavigationRoute(plan);
+    final navigationRoute = leg ?? rejoinNavigationRoute(plan);
     if (_rejoinNavigationRoute.value?.id != navigationRoute?.id) {
       _rejoinNavigationRoute.value = navigationRoute;
       // Only on a change, so a rider circling off route does not fill the log
@@ -4155,6 +4768,7 @@ class _ActiveRideShellState extends State<ActiveRideShell>
         widget.rideController.rideStarted && !widget.rideController.rideEnded;
     final rideJustStarted = rideStarted && !_observedRideStarted;
     _observedRideStarted = rideStarted;
+    _crashMonitor?.update();
     // The journal only accepts fixes from the start onwards, so the first fix
     // after the start has nothing to be measured against and must report
     // whatever the rider has or has not moved since.
@@ -4427,6 +5041,9 @@ class _ActiveRideShellState extends State<ActiveRideShell>
   Future<void> _handleRideEnded() async {
     if (_rideEndHandled) return;
     _rideEndHandled = true;
+    _rainLock.handleRideEnded();
+    _catchupLeg = null;
+    _readiness.reset();
     _diagnostics?.recordNote('ride completed');
     _recordTransportVerdict();
     await _diagnosticsWriter?.flush();
@@ -4616,7 +5233,14 @@ class _ActiveRideShellState extends State<ActiveRideShell>
       );
     }
     // Leaving the map tab takes its map with it, and the next one starts blank.
-    if (_selectedIndex != 0) _mapShowsRideMenu = false;
+    if (_selectedIndex != 0) {
+      _mapShowsRideMenu = false;
+      // Settings may be about to change them.
+      _riderPreferencesStale = true;
+    } else if (_riderPreferencesStale) {
+      _riderPreferencesStale = false;
+      unawaited(_loadRiderPreferences());
+    }
     final selectedBody = _isSimulation
         ? switch (_selectedIndex) {
             0 => _buildMap(),
@@ -4889,6 +5513,10 @@ class _ActiveRideShellState extends State<ActiveRideShell>
       // position (#859): small enough to cost the road ahead nothing.
       rideMenuDecorator: (child) =>
           _withSharingStatusDot(_sharing?.phase, child),
+      rainLockController: _rainLock,
+      handlebarPreferences:
+          widget.handlebarPreferences ?? _savedHandlebarPreferences,
+      onToggleMute: widget.spokenGuidance == null ? null : _toggleMute,
       junctionMarkerOverlay: _junctionMarkerOverlay,
       enforcementAlert: _enforcementAlert,
       rideCompletionSuggestion: _rideCompletionSuggestion,
@@ -4945,9 +5573,7 @@ class _ActiveRideShellState extends State<ActiveRideShell>
         final bridge = _carPlayBridge;
         if (bridge == null) return;
         final basemap = BasemapConfiguration.fromEnvironment().forBrightness(
-          dark: widget.mapStyleMode.resolveDark(
-            MediaQuery.platformBrightnessOf(context),
-          ),
+          dark: _resolveDarkMap(),
           restrainedLightStyle:
               widget.mapStyleMode.dayStyle == DayMapStyle.restrained,
         );
@@ -4986,9 +5612,7 @@ class _ActiveRideShellState extends State<ActiveRideShell>
       showGroupMiniMap: widget.miniMapDisplay?.visibleFor(_miniMapRole) ?? true,
       groupMiniMapPinned: widget.miniMapDisplay?.explicitChoice ?? false,
       ridingDisplaySize: widget.mapStyleMode.ridingDisplaySize,
-      darkMapStyle: widget.mapStyleMode.resolveDark(
-        MediaQuery.platformBrightnessOf(context),
-      ),
+      darkMapStyle: _resolveDarkMap(),
       restrainedLightMapStyle:
           widget.mapStyleMode.dayStyle == DayMapStyle.restrained,
       localMotorcycleStyle:
@@ -5000,6 +5624,414 @@ class _ActiveRideShellState extends State<ActiveRideShell>
       localBadgeColor: _localBadgeColor,
       localMarkerOutline: _localMarkerOutline,
     );
+  }
+
+  /// Whether the map is drawn dark.
+  ///
+  /// The sun-based style follows the rider rather than the last place the phone
+  /// remembered, and does not flicker at the moment of sunset. Every other style
+  /// is the rider's word and is left alone.
+  bool _resolveDarkMap() {
+    final auto = _autoDark;
+    return widget.mapStyleMode.value == MapStyleMode.sunriseSunset &&
+            auto != null
+        ? auto
+        : widget.mapStyleMode.resolveDark(
+            MediaQuery.platformBrightnessOf(context),
+          );
+  }
+
+  void _refreshAutoDark() {
+    final position = _mapPosition.value ?? _mapNavigationPosition.value?.point;
+    if (!mounted || position == null) return;
+    final dark =
+        _autoDayNight.evaluate(
+          position: _awarenessPoint(position),
+          utc: DateTime.now().toUtc(),
+          ambientLux: widget.ambientLux?.value,
+        ) ==
+        MapBrightnessPreference.night;
+    if (dark == _autoDark) return;
+    _autoDark = dark;
+    if (widget.mapStyleMode.value == MapStyleMode.sunriseSunset) {
+      setState(() {});
+    }
+  }
+
+  /// What follows from this phone having moved, whichever tab is up.
+  void _onRiderMoved() {
+    if (!mounted) return;
+    _refreshAutoDark();
+    final position = _mapNavigationPosition.value;
+    final riderId = widget.rideController.session?.localRiderId;
+    if (position == null || riderId == null) return;
+    if (position.isMoving && _isReadyToRoll) {
+      // Setting off is what ready was for.
+      _readiness.removeRider(riderId);
+      setState(() {});
+    }
+    final end = _catchupLeg?.paths.single.points.last;
+    if (end != null &&
+        GeoCalculations.distanceMeters(
+              _awarenessPoint(position.point),
+              _awarenessPoint(end),
+            ) <=
+            80) {
+      _stopCatchup();
+      _showRideSnackBar('Catch-up directions finished.');
+    }
+  }
+
+  /// The choices made in Settings that the ride screen acts on. Read again after
+  /// Settings has been open, because it keeps copies of its own.
+  Future<void> _loadRiderPreferences() async {
+    try {
+      final handlebar = widget.handlebarPreferences == null
+          ? await HandlebarControllerPreferences.load()
+          : null;
+      final crash = _crashMonitor != null && widget.crashDetection == null
+          ? await CrashDetectionPreferences.load()
+          : null;
+      final fuel = await BikeFuelRangeProfile.load();
+      if (!mounted) {
+        handlebar?.dispose();
+        crash?.dispose();
+        return;
+      }
+      final changed =
+          fuel != _fuelRange ||
+          handlebar?.preset != _savedHandlebarPreferences?.preset;
+      _fuelRange = fuel;
+      _savedHandlebarPreferences?.dispose();
+      _savedHandlebarPreferences = handlebar;
+      _savedCrashDetection?.dispose();
+      _savedCrashDetection = crash;
+      _crashMonitor?.update();
+      if (changed) setState(() {});
+    } on Object catch (error) {
+      // The standard layout, no tank and no crash detection: what a rider who
+      // never opened Settings has.
+      if (kDebugMode) debugPrint('Could not read rider preferences: $error');
+    }
+  }
+
+  void _toggleMute() {
+    final guidance = widget.spokenGuidance;
+    if (guidance == null) return;
+    final SpokenAudioMode next;
+    if (guidance.mode == SpokenAudioMode.silent) {
+      next = _modeBeforeMute ?? SpokenAudioMode.everything;
+    } else {
+      _modeBeforeMute = guidance.mode;
+      next = SpokenAudioMode.silent;
+    }
+    unawaited(guidance.setMode(next));
+    _showRideSnackBar(spokenAudioModeLabel(next));
+  }
+
+  bool get _isReadyToRoll {
+    final riderId = widget.rideController.session?.localRiderId;
+    return riderId != null &&
+        _readiness.readinessOf(riderId, now: DateTime.now()) ==
+            RiderReadiness.ready;
+  }
+
+  void _toggleReadyToRoll() {
+    final session = widget.rideController.session;
+    if (session == null) return;
+    final now = DateTime.now();
+    final ready = _isReadyToRoll;
+    setState(() {
+      _readiness.updateRider(
+        riderId: session.localRiderId,
+        riderName: session.displayName,
+        isStationary: true,
+        now: now,
+        markedReady: !ready,
+      );
+      if (ready) _readiness.clearReady(session.localRiderId, now: now);
+    });
+  }
+
+  List<Widget> _buildGroupActions() {
+    if (!widget.rideController.coordinationMode.isGroup) return const [];
+    final ready = _isReadyToRoll;
+    final moving = _mapNavigationPosition.value?.isMoving ?? false;
+    final leading = widget.rideController.isLocalRideLeader;
+    final started = widget.rideController.rideStarted;
+    return [
+      ListTile(
+        key: const Key('ride-ready-checkin-button'),
+        leading: Icon(
+          ready ? Icons.check_circle_rounded : Icons.check_circle_outline,
+          color: ready ? TecColors.ok : null,
+        ),
+        title: const Text('Ready to roll'),
+        subtitle: Text(
+          moving
+              ? 'For when you are parked'
+              : ready
+              ? 'Ticked on this phone until you set off. The group does not '
+                    'see it.'
+              : 'Tick when you are fuelled and ready to leave',
+        ),
+        enabled: !moving,
+        selected: ready,
+        selectedColor: TecColors.text,
+        onTap: _toggleReadyToRoll,
+      ),
+      ListTile(
+        key: const Key('ride-catchup-button'),
+        leading: const Icon(Icons.group_add_outlined),
+        title: const Text('Catch up to group'),
+        subtitle: Text(
+          leading
+              ? 'You are leading this ride'
+              : !started
+              ? 'Once the ride has started'
+              : _catchupRouting
+              ? 'Finding a way…'
+              : _catchupLeg != null
+              ? 'Directions are on the map'
+              : 'To the leader, the next stop or the route',
+        ),
+        trailing: const Icon(Icons.chevron_right),
+        enabled: !leading && started && !_catchupRouting,
+        onTap: () => unawaited(_openCatchup()),
+      ),
+      ListTile(
+        key: const Key('ride-low-fuel-button'),
+        leading: const Icon(Icons.local_gas_station_outlined),
+        title: const Text('Low on fuel'),
+        subtitle: Text(
+          ['Tells the group you need fuel', ?_tankLine].join('\n'),
+        ),
+        enabled: started,
+        onTap: () => unawaited(_reportLowFuel()),
+      ),
+    ];
+  }
+
+  /// This rider's tank, and the spacing it asks for. The others' are not known.
+  String? get _tankLine {
+    final range = _fuelRange;
+    if (range == null) return null;
+    final line = _primaryRouteLine(_activeRoute);
+    var meters = 0.0;
+    for (var index = 1; index < line.length; index += 1) {
+      meters += GeoCalculations.distanceMeters(line[index - 1], line[index]);
+    }
+    final unit = widget.distanceUnits.value;
+    final summary = GroupTankRangeSummary.compute([
+      RiderFuelRange(riderName: 'you', typicalRangeKm: range.typicalRangeKm),
+    ], routeDistanceKm: meters / 1000);
+    // The planner never asks for stops closer than 80 km. Further than a small
+    // tank goes is not advice to pass on.
+    return summary == null || summary.safeStopSpacingKm >= range.typicalRangeKm
+        ? null
+        : '${summary.formatCopy(unit)}. Only your tank is known here.';
+  }
+
+  Future<void> _openCatchup() async {
+    final awareness = _awarenessController;
+    final mapPosition = _mapPosition.value;
+    final position =
+        _localQuickMessagePosition ??
+        (mapPosition == null ? null : _awarenessPoint(mapPosition));
+    if (awareness == null || position == null) {
+      _showRideSnackBar('Your position is not known yet.');
+      return;
+    }
+    final leader = _newestLocationFor(awareness, RideRole.lead);
+    final plan = groupCatchupPlan(
+      riderPosition: position,
+      riderProgressMeters: _carPlayRouteProgressTracker
+          .update(_activeRoute, _mapPosition.value)
+          .progressMeters,
+      route: _activeRoute,
+      leaderPosition: leader?.sample.position,
+      leaderFixAge: leader == null
+          ? null
+          : DateTime.now().difference(leader.sample.recordedAt),
+      distanceUnit: widget.distanceUnits.value,
+    );
+    final choice = await showModalBottomSheet<GroupCatchupChoice>(
+      context: context,
+      showDragHandle: true,
+      isScrollControlled: true,
+      useSafeArea: true,
+      builder: (_) => _GroupCatchupSheet(
+        plan: plan,
+        tankLine: _tankLine,
+        directionsRunning: _catchupLeg != null,
+        onStopDirections: _stopCatchup,
+        onLowFuel: () => unawaited(_reportLowFuel()),
+      ),
+    );
+    final target = choice?.target;
+    if (!mounted || target == null) return;
+    await _startCatchup(position, target);
+  }
+
+  Future<void> _startCatchup(
+    awareness_geo.GeoPoint from,
+    awareness_geo.GeoPoint target,
+  ) async {
+    // Ride Lab's riders are not on any road, and its map must reach nobody.
+    final routing = _isSimulation
+        ? null
+        : widget.catchupRoutingService ??
+              (widget.enableNativeServices
+                  ? _rejoinPlanner.routingService
+                  : null);
+    if (routing == null) {
+      _showRideSnackBar('Catch-up directions are not available here.');
+      return;
+    }
+    setState(() => _catchupRouting = true);
+    route_domain.ImportedRoute? leg;
+    try {
+      final result = await routing.routeThrough([
+        for (final point in [from, target])
+          route_domain.GeoPoint(
+            latitude: point.latitude,
+            longitude: point.longitude,
+          ),
+      ]);
+      if (result.points.length >= 2) {
+        final now = DateTime.now();
+        leg = route_domain.ImportedRoute(
+          id: 'catchup-${now.microsecondsSinceEpoch}',
+          name: 'Catch-up directions',
+          importedAt: now.toUtc(),
+          sourceFileName: 'catchup',
+          paths: [
+            route_domain.RoutePath(
+              kind: route_domain.RoutePathKind.route,
+              points: result.points,
+            ),
+          ],
+          waypoints: const [],
+          maneuvers: result.maneuvers,
+          plannedDuration: result.duration,
+        );
+      }
+    } on Object catch (error) {
+      if (kDebugMode) debugPrint('Could not route a catch-up: $error');
+    }
+    if (!mounted) return;
+    setState(() => _catchupRouting = false);
+    if (widget.rideController.rideEnded) return;
+    if (leg == null) {
+      _showRideSnackBar(
+        'Could not get directions. They need signal, so try again when you '
+        'have some.',
+      );
+      return;
+    }
+    _catchupLeg = leg;
+    _setRejoinPlan(_lastRejoinPlan);
+    setState(() => _selectedIndex = 0);
+  }
+
+  void _stopCatchup() {
+    if (_catchupLeg == null) return;
+    _catchupLeg = null;
+    _setRejoinPlan(_lastRejoinPlan);
+    if (mounted) setState(() {});
+  }
+
+  Future<void> _reportLowFuel() async {
+    final sent = await _recordsQuickMessage(
+      QuickMessage.fuel,
+      () => _sendLocalQuickMessage(QuickMessage.fuel),
+    );
+    if (!mounted) return;
+    _showRideSnackBar(
+      sent
+          ? 'The group has been told you need fuel.'
+          : 'Not sent. Try again in a moment.',
+    );
+  }
+
+  /// Whether [send] left [message] in this ride's journal.
+  ///
+  /// The controller drops a message while it is busy with something else and
+  /// keeps a failure to itself, so having been called is not having been sent.
+  Future<bool> _recordsQuickMessage(
+    QuickMessage message,
+    Future<void> Function() send,
+  ) async {
+    final controller = widget.rideController;
+    final riderId = controller.session?.localRiderId;
+    final before = {for (final event in controller.events) event.id};
+    await send();
+    return controller.events.any(
+      (event) =>
+          !before.contains(event.id) &&
+          event.type == RideEventType.statusMessage &&
+          event.payload['message'] == message.name &&
+          event.deviceId == riderId,
+    );
+  }
+
+  /// True only when [_autoShareIceWithLeaderIfEnabled] will send something.
+  bool get _sosSharesIce {
+    final leaderId = _currentLeaderRiderId;
+    return widget.riderProfile.shareIceWithLeaderByDefault &&
+        widget.riderProfile.hasEmergencyInfo &&
+        leaderId != null &&
+        leaderId != widget.rideController.session?.localRiderId;
+  }
+
+  Future<void> _askAfterCrash() async {
+    final engine = _crashMonitor?.engine;
+    if (!mounted || engine == null) return;
+    final state = engine.state;
+    final sharesIce = _sosSharesIce;
+    final localRiderId = widget.rideController.session?.localRiderId;
+    await CrashCountdownDialog.show(
+      context,
+      countdownSeconds: state is CrashCountdownActive
+          ? state.remainingSeconds
+          : engine.config.countdown.inSeconds,
+      sharesIceDetails: sharesIce,
+      recipients: [
+        for (final contact in _emergencyContacts)
+          if (contact.riderId != localRiderId)
+            // The emergency details go to the leader and to nobody else.
+            sharesIce && contact.role != RideRole.lead
+                ? '${contact.roleQualifiedName} (location only)'
+                : contact.roleQualifiedName,
+      ],
+      onCancel: engine.cancel,
+      onEscalate: engine.escalate,
+    );
+  }
+
+  /// The same SOS the dock sends, for a rider who may not be able to press it.
+  Future<void> _sendCrashSos() async {
+    for (var attempt = 0; attempt < 5; attempt += 1) {
+      if (attempt > 0) await Future<void>.delayed(const Duration(seconds: 2));
+      for (var wait = 0; wait < 20 && widget.rideController.busy; wait += 1) {
+        await Future<void>.delayed(const Duration(milliseconds: 100));
+      }
+      if (!mounted) return;
+      try {
+        if (await _recordsQuickMessage(
+          QuickMessage.emergencyStop,
+          _sendEmergencyMapAlert,
+        )) {
+          if (mounted) _showRideSnackBar('SOS sent.');
+          return;
+        }
+      } on Object catch (error) {
+        if (kDebugMode) debugPrint('Crash SOS attempt failed: $error');
+      }
+    }
+    if (mounted) {
+      _showRideSnackBar('SOS was not sent. Press SOS, or call for help.');
+    }
   }
 
   void _onNavigationGuidanceChanged(NavigationGuidance? guidance) {
@@ -5934,6 +6966,7 @@ class _ActiveRideShellState extends State<ActiveRideShell>
     coordinationMode: widget.rideController.coordinationMode,
     rideName: widget.rideController.session?.rideName,
     onRenameRide: () => unawaited(_renameRide()),
+    groupActions: _buildGroupActions(),
     canChangeRoute: _isSimulation || widget.rideController.isLocalRideLeader,
     canEditRoute:
         (_isSimulation || widget.rideController.isLocalRideLeader) && _hasRoute,
@@ -6218,11 +7251,15 @@ class _ActiveRideShellState extends State<ActiveRideShell>
   /// for it.
   Future<void> _openRideMenu() async {
     final destinations = _rideDestinations;
-    final listenables = <Listenable>[?widget.spokenGuidance, ?_sharing];
+    final listenables = <Listenable>[
+      ?widget.spokenGuidance,
+      ?_sharing,
+      _rainLock,
+    ];
     final isSimulation = widget.rideController.session?.isSimulation ?? false;
     await showMapMenuSheet(
       context,
-      listenable: listenables.isEmpty ? null : Listenable.merge(listenables),
+      listenable: Listenable.merge(listenables),
       sectionsBuilder: () => [
         (
           'Live controls',
@@ -6261,6 +7298,15 @@ class _ActiveRideShellState extends State<ActiveRideShell>
                       : sharing.stopByRider(),
                 ),
               ),
+            // Closes the menu: the lock and the way out of it are on the map.
+            MapMenuEntry(
+              key: const Key('ride-menu-rain-lock'),
+              icon: Icons.water_drop_outlined,
+              label: 'Rain lock',
+              subtitle: 'Ignores taps from rain. SOS still works.',
+              checked: _rainLock.locked,
+              onSelected: _rainLock.toggle,
+            ),
             MapMenuEntry(
               key: const Key('ride-menu-layers'),
               icon: Icons.layers_outlined,
@@ -6955,6 +8001,15 @@ class _ActiveRideShellState extends State<ActiveRideShell>
     widget.rideDiagnostics?.removeListener(_onRideDiagnosticsChanged);
     widget.spokenGuidance?.removeListener(_onSpokenGuidanceChanged);
     widget.rideController.removeListener(_onRideControllerChanged);
+    _mapNavigationPosition.removeListener(_onRiderMoved);
+    widget.ambientLux?.removeListener(_refreshAutoDark);
+    if (_crashMonitor case final monitor?) {
+      widget.crashDetection?.removeListener(monitor.update);
+      monitor.dispose();
+    }
+    _savedCrashDetection?.dispose();
+    _savedHandlebarPreferences?.dispose();
+    _rainLock.dispose();
     widget.sharedRoutes.removeListener(_onSharedRoutesChanged);
     _simulationController?.removeListener(_onSimulationVisualChanged);
     _simulationController?.dispose();

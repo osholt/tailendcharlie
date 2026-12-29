@@ -81,11 +81,15 @@ abstract final class RouteCurvatureAnalyzer {
     var lastEnd = -1;
     for (var i = 0; i + 1 < legs.length; i++) {
       final first = legs[i];
+      var cumulativeChange = 0.0;
       for (var j = i + 1; j < legs.length; j++) {
+        final previousLeg = legs[j - 1];
         final last = legs[j];
         final span = last.midpoint - first.midpoint;
         if (span > 90) break;
-        final change = (last.heading - first.heading + 540) % 360 - 180;
+        cumulativeChange +=
+            (last.heading - previousLeg.heading + 540) % 360 - 180;
+        final change = cumulativeChange;
         final hairpin = change.abs() >= 115;
         if (!hairpin && (span > 65 || change.abs() < 65)) continue;
         // Overlapping observations of a single turn collapse to the strongest

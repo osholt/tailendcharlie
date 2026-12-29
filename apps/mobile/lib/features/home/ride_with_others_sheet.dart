@@ -1,12 +1,16 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
 import '../../app/tec_theme.dart';
 import '../../controllers/ride_controller.dart';
 import '../../controllers/rider_profile_controller.dart';
+import '../../domain/distance_unit.dart';
+import '../../domain/geo_point.dart' as invite_geo;
 import '../../domain/imported_route.dart';
 import '../../domain/ride_coordination_mode.dart';
+import '../touring/scheduled_ride_sheet.dart';
 import 'ride_invite_step.dart';
 
 /// Makes a group ride from what the rider is doing, then hands them its code
@@ -31,6 +35,7 @@ class RideWithOthersSheet extends StatefulWidget {
     this.coordinationMode,
     this.startNow = false,
     this.continuesRideId,
+    this.distanceUnit = DistanceUnit.kilometres,
   });
 
   final RideController controller;
@@ -49,6 +54,9 @@ class RideWithOthersSheet extends StatefulWidget {
   /// The ride this group ride carries on from, filed with it as one (#896).
   final String? continuesRideId;
 
+  /// Preferred distance unit for scheduled ride invites.
+  final DistanceUnit distanceUnit;
+
   static Future<void> show(
     BuildContext context, {
     required RideController controller,
@@ -57,6 +65,7 @@ class RideWithOthersSheet extends StatefulWidget {
     RideCoordinationMode? coordinationMode,
     bool startNow = false,
     String? continuesRideId,
+    DistanceUnit distanceUnit = DistanceUnit.kilometres,
   }) => showModalBottomSheet<void>(
     context: context,
     isScrollControlled: true,
@@ -69,6 +78,7 @@ class RideWithOthersSheet extends StatefulWidget {
       coordinationMode: coordinationMode,
       startNow: startNow,
       continuesRideId: continuesRideId,
+      distanceUnit: distanceUnit,
     ),
   );
 
@@ -261,8 +271,63 @@ class _RideWithOthersSheetState extends State<RideWithOthersSheet> {
                 : const Icon(Icons.groups_2_outlined),
             label: Text(_error == null ? 'Create group ride' : 'Try again'),
           ),
+          const SizedBox(height: 10),
+          OutlinedButton.icon(
+            key: const Key('ride-with-others-schedule'),
+            onPressed: _creating ? null : () => unawaited(_scheduleForLater()),
+            icon: const Icon(Icons.event_outlined),
+            label: const Text('Schedule for later'),
+          ),
         ],
       ),
     );
+  }
+
+  Future<void> _scheduleForLater() async {
+    final route = widget.route;
+    final firstPoint = route?.allPoints.firstOrNull;
+    final routeDistance = route == null ? null : _routeDistanceMeters(route);
+    await ScheduledRideSheet.show(
+      context,
+      distanceUnit: widget.distanceUnit,
+      initialTitle: route?.name,
+      initialRouteName: route?.name,
+      initialDistanceMeters: routeDistance,
+      initialRideCode: widget.controller.session?.rideCode,
+      initialMeetingPoint: firstPoint == null
+          ? null
+          : invite_geo.GeoPoint(
+              latitude: firstPoint.latitude,
+              longitude: firstPoint.longitude,
+            ),
+    );
+  }
+
+  static double _routeDistanceMeters(ImportedRoute route) {
+    var total = 0.0;
+    for (final path in route.paths) {
+      final points = path.points;
+      for (var i = 1; i < points.length; i += 1) {
+        total += _haversineMeters(points[i - 1], points[i]);
+      }
+    }
+    return total;
+  }
+
+  static double _haversineMeters(GeoPoint first, GeoPoint second) {
+    const earthRadiusMeters = 6371008.8;
+    const toRadians = math.pi / 180;
+    final lat1 = first.latitude * toRadians;
+    final lat2 = second.latitude * toRadians;
+    final dLat = lat2 - lat1;
+    final dLon =
+        (((second.longitude - first.longitude + 540) % 360) - 180) * toRadians;
+    final a =
+        math.sin(dLat / 2) * math.sin(dLat / 2) +
+        math.cos(lat1) *
+            math.cos(lat2) *
+            math.sin(dLon / 2) *
+            math.sin(dLon / 2);
+    return earthRadiusMeters * 2 * math.atan2(math.sqrt(a), math.sqrt(1 - a));
   }
 }

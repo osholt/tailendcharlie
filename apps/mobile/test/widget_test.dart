@@ -736,11 +736,8 @@ void main() {
     await tester.tap(find.byIcon(Icons.two_wheeler_outlined));
     await tester.pumpAndSettle();
     final edit = find.byKey(const Key('ride-menu-edit-route'));
-    await tester.scrollUntilVisible(
-      edit,
-      200,
-      scrollable: find.byType(Scrollable).first,
-    );
+    await tester.ensureVisible(edit);
+    await tester.pumpAndSettle();
     expect(find.text('Edit route'), findsOneWidget);
     // Editing comes before replacing, and replacing is still there.
     expect(find.text('Replace route'), findsOneWidget);

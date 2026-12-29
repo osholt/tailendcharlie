@@ -4,8 +4,10 @@ import '../../app/tec_theme.dart';
 import '../../domain/distance_unit.dart';
 import '../../domain/imported_route.dart';
 import '../../domain/ride_plan.dart';
+import '../../services/biker_place_catalogue.dart';
 import '../../services/circular_ride_planner.dart';
 import '../../services/road_routing.dart';
+import '../../services/spontaneous_loop_presets.dart';
 import 'place_search_sheet.dart';
 
 class CircularRideSheet extends StatefulWidget {
@@ -71,6 +73,15 @@ class _CircularRideSheetState extends State<CircularRideSheet> {
       CircularRideHeatmapPreference.none;
   bool _avoidMotorways = true;
   bool _avoidMajorRoads = false;
+  SpontaneousLoopPlanSpec? _preset;
+  bool _loadingCafe = false;
+
+  static const _labels = {
+    SpontaneousLoopPreset.quickTwisty1h: '1 hr twisty',
+    SpontaneousLoopPreset.halfDay2h: '2 hr twisty',
+    SpontaneousLoopPreset.viaBikerCafe: 'Via biker café',
+    SpontaneousLoopPreset.exploreUnridden: 'Explore new roads',
+  };
 
   /// A start the rider chose instead of their location. Null follows them.
   RidePlanPlace? _chosenStart;
@@ -128,9 +139,98 @@ class _CircularRideSheetState extends State<CircularRideSheet> {
     super.dispose();
   }
 
+  Future<void> _selectPreset(SpontaneousLoopPreset preset) async {
+    final start = _start;
+    if (start == null) return;
+    FocusScope.of(context).unfocus();
+    BikerPlaceCatalogue? catalogue;
+    if (preset == SpontaneousLoopPreset.viaBikerCafe) {
+      setState(() => _loadingCafe = true);
+      try {
+        catalogue = await BikerPlaceCatalogue.shared();
+      } catch (_) {
+        catalogue = BikerPlaceCatalogue.empty;
+      }
+      if (!mounted || !_loadingCafe) return;
+    }
+    final spec = const SpontaneousLoopPresetBuilder().build(
+      preset: preset,
+      start: start,
+      preferredDirection: _direction,
+      bikerPlaceCatalogue: catalogue,
+      riddenPoints: widget.personalHeatmapCells.map((cell) => cell.point),
+    );
+    final request = spec.request;
+    setState(() {
+      _loadingCafe = false;
+      _preset = spec;
+      _dayLength = request.dayLength;
+      _distanceController.text = _formatDistance(
+        request.distanceMeters / _unitMetres,
+      );
+      _direction = request.direction;
+      _style = request.preferences.style;
+      _avoidMotorways = request.preferences.avoidMotorways;
+      _avoidMajorRoads = request.preferences.avoidMajorRoads;
+      _heatmapPreference = request.heatmapPreference;
+    });
+  }
+
+  void _clearPreset() {
+    _loadingCafe = false;
+    _preset = null;
+  }
+
+  Widget _presets() => LayoutBuilder(
+    builder: (context, constraints) {
+      final columns = constraints.maxWidth >= 640 ? 4 : 2;
+      final width =
+          (constraints.maxWidth - (columns - 1) * TecSize.gap) / columns;
+      return Wrap(
+        key: const Key('spontaneous-loop-presets'),
+        spacing: TecSize.gap,
+        runSpacing: TecSize.gap,
+        children: [
+          for (final entry in _labels.entries)
+            SizedBox(
+              width: width,
+              child: FilledButton(
+                style: FilledButton.styleFrom(
+                  minimumSize: const Size(0, TecSize.control),
+                  padding: const EdgeInsets.symmetric(horizontal: TecSize.gap),
+                  backgroundColor: _preset?.preset == entry.key
+                      ? TecColors.text
+                      : TecColors.surface3,
+                  foregroundColor: _preset?.preset == entry.key
+                      ? TecColors.background
+                      : TecColors.text,
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(TecRadius.control),
+                  ),
+                ),
+                onPressed: _start == null || _loadingCafe
+                    ? null
+                    : () => _selectPreset(entry.key),
+                child: Text(entry.value, textAlign: TextAlign.center),
+              ),
+            ),
+        ],
+      );
+    },
+  );
+
+  String _summary(SpontaneousLoopPlanSpec spec) {
+    final label = spec.preset == SpontaneousLoopPreset.viaBikerCafe
+        ? spec.selectedCafe?.name ?? 'No café nearby · twisty loop'
+        : _labels[spec.preset]!;
+    final unit = widget.distanceUnit == DistanceUnit.miles ? 'mi' : 'km';
+    return '${_direction.label} · ${_distanceController.text} $unit · $label';
+  }
+
   void _selectDayLength(RideDayLength? value) {
     if (value == null) return;
     setState(() {
+      _clearPreset();
       _dayLength = value;
       if (value.duration != null) {
         final metres = dayRideDistanceMeters(value);
@@ -152,6 +252,7 @@ class _CircularRideSheetState extends State<CircularRideSheet> {
     );
     if (choice == null || !mounted) return;
     setState(() {
+      _clearPreset();
       _chosenStart = switch (choice) {
         PlaceSearchCurrentLocation() => null,
         PlaceSearchPlace(:final place) => place,
@@ -177,7 +278,8 @@ class _CircularRideSheetState extends State<CircularRideSheet> {
     Navigator.of(context).pop(
       CircularRideRequest(
         start: start,
-        distanceMeters: distance,
+        distanceMeters: _preset?.request.distanceMeters ?? distance,
+        plannedStops: _preset?.request.plannedStops ?? const [],
         direction: _direction,
         preferences: RoutePreferences(
           style: _style,
@@ -217,11 +319,25 @@ class _CircularRideSheetState extends State<CircularRideSheet> {
               'Create a circular ride',
               style: Theme.of(context).textTheme.headlineSmall,
             ),
-            const SizedBox(height: 6),
-            const Text(
-              'Choose a general direction and length. You can draw the result '
-              'around other roads and add café stops before saving it.',
-            ),
+            const SizedBox(height: TecSize.gap),
+            _presets(),
+            if (_loadingCafe)
+              const LinearProgressIndicator()
+            else if (_preset case final spec?) ...[
+              const SizedBox(height: TecSize.gap),
+              Text(
+                _summary(spec),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+              const SizedBox(height: TecSize.gap),
+              FilledButton.icon(
+                key: const Key('generate-circular-ride'),
+                onPressed: _submit,
+                icon: const Icon(Icons.route),
+                label: const Text('Plan ride'),
+              ),
+            ],
             const SizedBox(height: 8),
             ListTile(
               key: const Key('circular-ride-start'),
@@ -265,6 +381,7 @@ class _CircularRideSheetState extends State<CircularRideSheet> {
             TextFormField(
               key: const Key('circular-distance'),
               controller: _distanceController,
+              onChanged: (_) => setState(_clearPreset),
               keyboardType: const TextInputType.numberWithOptions(
                 decimal: true,
               ),
@@ -296,7 +413,10 @@ class _CircularRideSheetState extends State<CircularRideSheet> {
                     key: Key('circular-direction-${direction.label}'),
                     label: Text(direction.label),
                     selected: _direction == direction,
-                    onSelected: (_) => setState(() => _direction = direction),
+                    onSelected: (_) => setState(() {
+                      _clearPreset();
+                      _direction = direction;
+                    }),
                   ),
               ],
             ),
@@ -314,7 +434,10 @@ class _CircularRideSheetState extends State<CircularRideSheet> {
                     ),
                   ),
               ],
-              onChanged: (value) => setState(() => _style = value ?? _style),
+              onChanged: (value) => setState(() {
+                if (_preset?.selectedCafe == null) _clearPreset();
+                _style = value ?? _style;
+              }),
             ),
             CheckboxListTile(
               value: _avoidMotorways,
@@ -434,12 +557,13 @@ class _CircularRideSheetState extends State<CircularRideSheet> {
               ),
             ],
             const SizedBox(height: 18),
-            FilledButton.icon(
-              key: const Key('generate-circular-ride'),
-              onPressed: _submit,
-              icon: const Icon(Icons.sync),
-              label: const Text('Generate ride'),
-            ),
+            if (_preset == null && !_loadingCafe)
+              FilledButton.icon(
+                key: const Key('generate-circular-ride'),
+                onPressed: _submit,
+                icon: const Icon(Icons.sync),
+                label: const Text('Generate ride'),
+              ),
           ],
         ),
       ),
