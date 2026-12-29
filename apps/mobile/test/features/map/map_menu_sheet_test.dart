@@ -70,6 +70,16 @@ void main() {
       greaterThanOrEqualTo(TecSize.control),
     );
 
+    // Where the rider is now, in the text colour. The brand orange is for what
+    // can be pressed.
+    final icons = tester.widgetList<Icon>(
+      find.descendant(
+        of: find.byKey(const Key('menu-settings')),
+        matching: find.byType(Icon),
+      ),
+    );
+    expect(icons.map((icon) => icon.color).toSet(), {TecColors.text});
+
     await tester.tap(find.byKey(const Key('menu-places')));
     await tester.pumpAndSettle();
 

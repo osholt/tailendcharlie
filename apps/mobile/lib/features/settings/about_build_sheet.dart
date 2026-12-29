@@ -49,116 +49,122 @@ class AboutBuildSheet extends StatelessWidget {
   Widget build(BuildContext context) {
     final resolvedNow = now ?? DateTime.now();
     final state = identity.updateStateAt(resolvedNow);
-    return SingleChildScrollView(
-      padding: const EdgeInsets.fromLTRB(22, 4, 22, 28),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Text(
-            'About & build',
-            style: Theme.of(context).textTheme.headlineSmall,
-          ),
-          const SizedBox(height: 6),
-          const Text(
-            'Quote these details in every bug report so the fix lands against '
-            'the right code.',
-            style: TextStyle(color: TecColors.textMuted),
-          ),
-          const SizedBox(height: 18),
-          _BuildDetail(
-            key: const Key('about-app-version'),
-            icon: Icons.tag,
-            label: 'App version',
-            value: identity.appVersion,
-          ),
-          _BuildDetail(
-            key: const Key('about-app-build'),
-            icon: Icons.confirmation_number_outlined,
-            label: 'Build number',
-            value: identity.appBuild,
-          ),
-          _BuildDetail(
-            key: const Key('about-distribution-track'),
-            icon: Icons.alt_route_outlined,
-            label: 'Distribution track',
-            value: identity.track.label,
-          ),
-          _BuildDetail(
-            key: const Key('about-built-at'),
-            icon: Icons.event_outlined,
-            label: 'Built',
-            value: _builtLabel(resolvedNow),
-          ),
-          _BuildDetail(
-            key: const Key('about-relay-host'),
-            icon: Icons.dns_outlined,
-            label: 'Relay endpoint',
-            value: identity.hasRelayEndpoint
-                ? identity.relayHost
-                : 'Not configured',
-          ),
-          _BuildDetail(
-            key: const Key('about-last-relay-sync'),
-            icon: Icons.cloud_done_outlined,
-            label: 'Last relay sync',
-            value: _lastSyncLabel(resolvedNow),
-          ),
-          const SizedBox(height: 10),
-          OutlinedButton.icon(
-            key: const Key('copy-build-identity'),
-            onPressed: () => unawaited(_copyIdentity(context)),
-            icon: const Icon(Icons.copy_all_outlined),
-            label: const Text('Copy build details for a bug report'),
-          ),
-          const SizedBox(height: 22),
-          Text('Beta support', style: Theme.of(context).textTheme.titleMedium),
-          const SizedBox(height: 8),
-          const Text(
-            'Questions, bugs or feedback: ${BuildIdentity.betaSupportEmail}. '
-            'This is a beta, not an emergency service.',
-            key: Key('about-beta-support'),
-            style: TextStyle(color: TecColors.textMuted),
-          ),
-          const SizedBox(height: 10),
-          OutlinedButton.icon(
-            key: const Key('email-beta-support'),
-            onPressed: () => unawaited(emailBetaSupport(context, identity)),
-            icon: const Icon(Icons.mail_outline),
-            label: const Text('Email beta support'),
-          ),
-          const SizedBox(height: 22),
-          Text(
-            'Tester updates',
-            style: Theme.of(context).textTheme.titleMedium,
-          ),
-          const SizedBox(height: 8),
-          TesterUpdateNotice(
-            identity: identity,
-            state: state,
-            ageInDays: identity.ageInDaysAt(resolvedNow),
-          ),
-          if (identity.updateUri case final updateUri?) ...[
+    return SafeArea(
+      top: false,
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.fromLTRB(22, 4, 22, 28),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              'About & build',
+              style: Theme.of(context).textTheme.headlineSmall,
+            ),
+            const SizedBox(height: 6),
+            const Text(
+              'Quote these details in every bug report so the fix lands against '
+              'the right code.',
+              style: TextStyle(color: TecColors.textMuted),
+            ),
+            const SizedBox(height: 18),
+            _BuildDetail(
+              key: const Key('about-app-version'),
+              icon: Icons.tag,
+              label: 'App version',
+              value: identity.appVersion,
+            ),
+            _BuildDetail(
+              key: const Key('about-app-build'),
+              icon: Icons.confirmation_number_outlined,
+              label: 'Build number',
+              value: identity.appBuild,
+            ),
+            _BuildDetail(
+              key: const Key('about-distribution-track'),
+              icon: Icons.alt_route_outlined,
+              label: 'Distribution track',
+              value: identity.track.label,
+            ),
+            _BuildDetail(
+              key: const Key('about-built-at'),
+              icon: Icons.event_outlined,
+              label: 'Built',
+              value: _builtLabel(resolvedNow),
+            ),
+            _BuildDetail(
+              key: const Key('about-relay-host'),
+              icon: Icons.dns_outlined,
+              label: 'Relay endpoint',
+              value: identity.hasRelayEndpoint
+                  ? identity.relayHost
+                  : 'Not configured',
+            ),
+            _BuildDetail(
+              key: const Key('about-last-relay-sync'),
+              icon: Icons.cloud_done_outlined,
+              label: 'Last relay sync',
+              value: _lastSyncLabel(resolvedNow),
+            ),
             const SizedBox(height: 10),
-            FilledButton.icon(
-              key: const Key('open-tester-update-channel'),
-              onPressed: () => unawaited(_openUri(context, updateUri)),
-              icon: const Icon(Icons.system_update_alt),
-              label: Text(identity.updateActionLabel),
+            OutlinedButton.icon(
+              key: const Key('copy-build-identity'),
+              onPressed: () => unawaited(_copyIdentity(context)),
+              icon: const Icon(Icons.copy_all_outlined),
+              label: const Text('Copy build details for a bug report'),
             ),
-          ],
-          if (identity.testerNotesUri case final notesUri?) ...[
-            const SizedBox(height: 4),
-            Align(
-              alignment: Alignment.centerLeft,
-              child: TextButton(
-                key: const Key('open-tester-release-notes'),
-                onPressed: () => unawaited(_openUri(context, notesUri)),
-                child: const Text("What changed in this build"),
+            const SizedBox(height: 22),
+            Text(
+              'Beta support',
+              style: Theme.of(context).textTheme.titleMedium,
+            ),
+            const SizedBox(height: 8),
+            const Text(
+              'Questions, bugs or feedback: ${BuildIdentity.betaSupportEmail}. '
+              'This is a beta, not an emergency service.',
+              key: Key('about-beta-support'),
+              style: TextStyle(color: TecColors.textMuted),
+            ),
+            const SizedBox(height: 10),
+            OutlinedButton.icon(
+              key: const Key('email-beta-support'),
+              onPressed: () => unawaited(emailBetaSupport(context, identity)),
+              icon: const Icon(Icons.mail_outline),
+              label: const Text('Email beta support'),
+            ),
+            const SizedBox(height: 22),
+            Text(
+              'Tester updates',
+              style: Theme.of(context).textTheme.titleMedium,
+            ),
+            const SizedBox(height: 8),
+            TesterUpdateNotice(
+              identity: identity,
+              state: state,
+              ageInDays: identity.ageInDaysAt(resolvedNow),
+            ),
+            if (identity.updateUri case final updateUri?) ...[
+              const SizedBox(height: 10),
+              FilledButton.icon(
+                key: const Key('open-tester-update-channel'),
+                onPressed: () => unawaited(_openUri(context, updateUri)),
+                icon: const Icon(Icons.system_update_alt),
+                label: Text(identity.updateActionLabel),
               ),
-            ),
+            ],
+            if (identity.testerNotesUri case final notesUri?) ...[
+              const SizedBox(height: 4),
+              Align(
+                alignment: Alignment.centerLeft,
+                child: TextButton(
+                  key: const Key('open-tester-release-notes'),
+                  onPressed: () => unawaited(_openUri(context, notesUri)),
+                  child: const Text("What changed in this build"),
+                ),
+              ),
+            ],
           ],
-        ],
+        ),
       ),
     );
   }
@@ -214,12 +220,12 @@ class TesterUpdateNotice extends StatelessWidget {
     final (icon, color, headline) = switch (state) {
       TesterUpdateState.newerBuildLikely => (
         Icons.system_update_alt,
-        const Color(0xFFFFC857),
+        TecColors.caution,
         'A newer tester build is probably available',
       ),
       TesterUpdateState.current => (
         Icons.verified_outlined,
-        const Color(0xFF6ED89A),
+        TecColors.ok,
         'This is a current tester build',
       ),
       TesterUpdateState.unknown => (
@@ -232,8 +238,8 @@ class TesterUpdateNotice extends StatelessWidget {
       key: const Key('tester-update-notice'),
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
-        border: Border.all(color: color.withValues(alpha: 0.6)),
-        borderRadius: BorderRadius.circular(12),
+        color: TecColors.surface2,
+        borderRadius: BorderRadius.circular(TecRadius.card),
       ),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -294,7 +300,10 @@ class TesterUpdateBanner extends StatelessWidget {
     final updateUri = identity.updateUri;
     return Card(
       key: const Key('tester-update-banner'),
-      color: const Color(0xFF2A2418),
+      color: TecColors.surface2,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(TecRadius.card),
+      ),
       child: Padding(
         padding: const EdgeInsets.fromLTRB(16, 14, 16, 10),
         child: Column(
@@ -304,7 +313,7 @@ class TesterUpdateBanner extends StatelessWidget {
               children: [
                 const Icon(
                   Icons.system_update_alt,
-                  color: Color(0xFFFFC857),
+                  color: TecColors.caution,
                   size: 22,
                 ),
                 const SizedBox(width: 12),
@@ -321,7 +330,7 @@ class TesterUpdateBanner extends StatelessWidget {
               '${identity.reportsVersion ? 'You are on ${identity.versionLabel}, built' : 'This build does not report its version. It was built'} '
               '${_daysLabel(identity.ageInDaysAt(resolvedNow) ?? 0)} ago. '
               '${identity.updateInstruction}',
-              style: const TextStyle(color: Color(0xFFD8CFBB)),
+              style: const TextStyle(color: TecColors.textMuted),
             ),
             const SizedBox(height: 4),
             Row(

@@ -503,7 +503,10 @@ void main() {
         near: const GeoPoint(latitude: 51.35, longitude: -2.0),
       );
 
-      expect(capturedUri!.queryParameters['viewbox'], '-3.00,52.35,-1.00,50.35');
+      expect(
+        capturedUri!.queryParameters['viewbox'],
+        '-3.00,52.35,-1.00,50.35',
+      );
       expect(capturedUri!.queryParameters.containsKey('bounded'), isFalse);
       expect(results.first.label, contains('Llangollen'));
       expect(results.last.label, contains('Brazil'));
@@ -1238,10 +1241,7 @@ void main() {
           expect(collapsed.single.isRoundabout, isTrue);
           expect(collapsed.single.exitNumber, 2);
           expect(collapsed.single.leftHandTraffic, isFalse);
-          expect(
-            collapsed.single.roadName,
-            'Carretera de Algodonales a Ronda',
-          );
+          expect(collapsed.single.roadName, 'Carretera de Algodonales a Ronda');
           expect(collapsed.single.roadRef, 'A-374');
           expect(collapsed.single.text, '2nd exit, left');
         },

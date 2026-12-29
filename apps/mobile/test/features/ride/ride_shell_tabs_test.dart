@@ -87,6 +87,13 @@ void main() {
     await tester.pumpWidget(_app(controller, distanceUnits));
     await tester.pumpAndSettle();
     expect(find.byType(NavigationBar), findsOneWidget);
+    // The lobby's page and its bar are the same colour.
+    final divider = find.byKey(const Key('lobby-navigation-divider'));
+    expect(tester.getSize(divider).height, 1);
+    expect(
+      tester.getBottomLeft(divider).dy,
+      tester.getTopLeft(find.byType(NavigationBar)).dy,
+    );
 
     // A real fix from this phone, by the journal it would be recorded in: the
     // native location stream does not exist in a test.

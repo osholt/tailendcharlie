@@ -276,7 +276,7 @@ class _PreviousRideDetailScreenState extends State<PreviousRideDetailScreen> {
                   right: 8,
                   top: 8,
                   child: Material(
-                    color: const Color(0xD9182029),
+                    color: TecColors.surface1,
                     shape: const CircleBorder(),
                     child: IconButton(
                       key: const Key('archived-ride-expand-map'),
@@ -337,9 +337,15 @@ class _PreviousRideDetailScreenState extends State<PreviousRideDetailScreen> {
             const SizedBox(height: 10),
             Card(
               key: const Key('archived-ride-recording-gap'),
-              color: const Color(0xFF342B17),
+              color: TecColors.surface2,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(TecRadius.card),
+              ),
               child: const ListTile(
-                leading: Icon(Icons.location_disabled_outlined),
+                leading: Icon(
+                  Icons.location_disabled_outlined,
+                  color: TecColors.caution,
+                ),
                 title: Text('This recording has gaps'),
                 subtitle: Text(
                   'Location stopped for part of the ride. Missing sections are '
@@ -385,7 +391,7 @@ class _PreviousRideDetailScreenState extends State<PreviousRideDetailScreen> {
                             value <= (ride.rating ?? 0)
                                 ? Icons.star_rounded
                                 : Icons.star_border_rounded,
-                            color: const Color(0xFFFFC857),
+                            color: TecColors.caution,
                           ),
                         ),
                       if (ride.rating != null)
@@ -1063,7 +1069,7 @@ class _ArchivedRideMapState extends State<ArchivedRideMap> {
     final points = _points;
     if (points.isEmpty) {
       return const ColoredBox(
-        color: Color(0xFF151E28),
+        color: TecColors.surface2,
         child: Center(child: Text('No route geometry was recorded')),
       );
     }
@@ -1077,7 +1083,7 @@ class _ArchivedRideMapState extends State<ArchivedRideMap> {
         final style = snapshot.data;
         if (style == null) {
           return const ColoredBox(
-            color: Color(0xFF111820),
+            color: TecColors.surface2,
             child: Center(child: CircularProgressIndicator()),
           );
         }
@@ -1121,7 +1127,7 @@ class _ArchivedRideMapState extends State<ArchivedRideMap> {
               left: 8,
               top: 8,
               child: Material(
-                color: const Color(0xD9182029),
+                color: TecColors.surface1,
                 shape: const CircleBorder(),
                 child: IconButton(
                   key: const Key('archived-ride-fit-route'),

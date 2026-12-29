@@ -10,6 +10,8 @@ import 'package:ride_relay/domain/ride_role.dart';
 import 'package:ride_relay/domain/ride_session.dart';
 import 'package:ride_relay/domain/rider_location.dart';
 import 'package:ride_relay/domain/route_alert.dart';
+import 'package:ride_relay/services/country_road_rules.dart'
+    show CountryRoadRulesRegistry;
 import 'package:ride_relay/services/external_hazard_provider.dart';
 import 'package:ride_relay/services/route_deviation_detector.dart';
 import 'package:ride_relay/services/road_jurisdiction.dart';
@@ -640,7 +642,22 @@ void main() {
     );
 
     test('resolve to a policy', () {
-      for (final code in const ['FR', 'DE', 'CH', 'CY', 'BA', 'MK', 'de']) {
+      for (final code in const [
+        'FR',
+        'DE',
+        'CH',
+        'CY',
+        'BA',
+        'MK',
+        ' de ',
+        'LI',
+        'LU',
+        'TR',
+        'SK',
+        'US',
+        'IM',
+        'PT',
+      ]) {
         expect(
           enforcementPolicyForCountry(code),
           EnforcementAlertPolicy.prohibited,
@@ -651,13 +668,27 @@ void main() {
         enforcementPolicyForCountry('ES'),
         EnforcementAlertPolicy.fixedCamerasOnly,
       );
-      for (final code in const ['GB', 'IM', 'PT', 'IT', 'AT', 'US', null]) {
+      for (final code in const ['GB', 'AT', 'ZZ', '', '  ', null]) {
         expect(
           enforcementPolicyForCountry(code),
           EnforcementAlertPolicy.allowed,
           reason: '$code',
         );
       }
+    });
+
+    test('uses the registered policy for every country', () {
+      for (final profile in CountryRoadRulesRegistry.profiles.values) {
+        expect(
+          enforcementPolicyForCountry(profile.countryCode),
+          profile.enforcementPolicy,
+          reason: profile.countryCode,
+        );
+      }
+      expect(
+        enforcementPolicyForCountry(' it '),
+        EnforcementAlertPolicy.fixedCamerasOnly,
+      );
     });
 
     test('refuse an alert by the name of the country', () async {
@@ -820,10 +851,11 @@ void main() {
 
       // Visible enforcement hazards: Austria keeps both rider & fixed camera;
       // Spain keeps fixed camera only; Germany, Switzerland and France hide all.
-      expect(
-        crossBorder.activeHazards.map((hazard) => hazard.id).toSet(),
-        {'hazard-police-at', 'osm-cam-at', 'osm-cam-es'},
-      );
+      expect(crossBorder.activeHazards.map((hazard) => hazard.id).toSet(), {
+        'hazard-police-at',
+        'osm-cam-at',
+        'osm-cam-es',
+      });
 
       // Rider alert succeeds in Austria, is refused in DE/CH/FR/ES with
       // country-specific messaging.

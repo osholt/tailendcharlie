@@ -213,6 +213,48 @@ void main() {
       expect(formatFuelPrice(2345.0, 'MXN'), 'MXN 23.45');
     });
 
+    test('station report takes precedence over the latest refresh', () {
+      final now = DateTime(2026, 12, 29, 10, 6);
+      String label(DateTime reported, {int ageHours = 0}) => describeFuelPrice(
+        quote: FuelPriceQuote(
+          minorPerLitre: 145.9,
+          reportedAt: reported.toUtc(),
+        ),
+        source: checked(now.subtract(Duration(hours: ageHours, minutes: 1))),
+        fetchedAt: now,
+        now: now,
+      );
+      expect(label(DateTime(2026, 12, 16, 23, 33)), '145.9p · 16 Dec');
+      expect(label(DateTime(2026, 12, 28, 23, 59)), '145.9p · 28 Dec');
+      expect(label(DateTime(2026, 12, 29, 8, 12)), '145.9p · as of 08:12');
+      expect(
+        label(DateTime(2026, 12, 16), ageHours: 2),
+        '145.9p on 16 Dec, may have changed',
+      );
+    });
+
+    test('sentinel station labels and currency codes are hidden', () {
+      const point = GeoPoint(latitude: 51, longitude: -1);
+      const option = FuelStopOption(
+        station: FuelStation(
+          id: 'test',
+          kind: FuelStationKind.fuel,
+          point: point,
+          label: '999',
+        ),
+        priced: PricedFuelStation(
+          id: 'test',
+          sourceId: 'test',
+          point: point,
+          prices: {},
+          name: ' 999 ',
+          brand: 'Example',
+        ),
+      );
+      expect(option.label, 'Example');
+      expect(formatFuelPrice(145.9, '999'), isNot(contains('999')));
+    });
+
     test('a current price says when it was confirmed', () {
       final text = describeFuelPrice(
         quote: const FuelPriceQuote(minorPerLitre: 142.9),

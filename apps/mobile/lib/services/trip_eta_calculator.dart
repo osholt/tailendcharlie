@@ -98,8 +98,7 @@ class TripEtaSummary {
   Duration get totalRemainingDuration =>
       remainingRidingDuration + remainingDwellDuration;
 
-  bool get hasLateDeadline =>
-      deadlineStatuses.any((status) => status.isLate);
+  bool get hasLateDeadline => deadlineStatuses.any((status) => status.isLate);
 
   bool get hasAtRiskDeadline =>
       deadlineStatuses.any((status) => status.isAtRisk);
@@ -150,8 +149,9 @@ class TripEtaCalculator {
       0.0,
       safeTotalDistance,
     );
-    final safeFactor =
-        durationFactor.isFinite && durationFactor > 0 ? durationFactor : 1.0;
+    final safeFactor = durationFactor.isFinite && durationFactor > 0
+        ? durationFactor
+        : 1.0;
     final effectiveSpeed = _resolveSpeedMetersPerSecond(
       totalRouteDistanceMeters: safeTotalDistance,
       totalPlannedRidingDuration: totalPlannedRidingDuration,
@@ -191,10 +191,9 @@ class TripEtaCalculator {
       );
       final ridingToStop = _durationForDistance(distanceToStop, effectiveSpeed);
       final eta = now.add(ridingToStop).add(cumulativeDwell);
-      final stopDwell =
-          stop.isShaping || stop.plannedDwell.isNegative
-              ? Duration.zero
-              : stop.plannedDwell;
+      final stopDwell = stop.isShaping || stop.plannedDwell.isNegative
+          ? Duration.zero
+          : stop.plannedDwell;
       final departure = eta.add(stopDwell);
 
       FerryDeadlineStatus? deadlineStatus;

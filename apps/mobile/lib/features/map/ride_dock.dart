@@ -43,7 +43,7 @@ class RideHudLayout extends StatelessWidget {
   static const double alertBleed = 12;
 
   /// The height one alert needs, which the turn card leaves free.
-  static const double _alertReserve = 64;
+  static const double _alertReserve = TecSize.control + 2 * TecSize.gap;
 
   /// The most of the height the alerts may take, so that on a tall screen a pile
   /// of them still leaves the rider's marker somewhere to be.
@@ -286,7 +286,11 @@ class RideDock extends StatelessWidget {
     this.menuDecorator,
     this.standstillActions = const [],
     this.targets = const [],
+    this.locked = false,
   });
+
+  /// How much is left of a control the rain lock has switched off.
+  static const double lockedOpacity = 0.45;
 
   /// Arrival, time and distance left.
   final Widget? trip;
@@ -309,6 +313,14 @@ class RideDock extends StatelessWidget {
   final List<Widget> standstillActions;
   final List<Widget> targets;
 
+  /// Whether the rain lock is on. Menu and the standstill row fade; the trip
+  /// line does not, because it is still read. Each target says so for itself,
+  /// with [RideDockTarget.locked], because SOS never is.
+  final bool locked;
+
+  Widget _fade(Widget control) =>
+      Opacity(opacity: locked ? lockedOpacity : 1, child: control);
+
   @override
   Widget build(BuildContext context) {
     final hasInfo = trip != null || tec != null || onOpenMenu != null;
@@ -317,7 +329,8 @@ class RideDock extends StatelessWidget {
         Row(
           key: const Key('ride-dock-standstill-row'),
           children: _spaced([
-            for (final action in standstillActions) Expanded(child: action),
+            for (final action in standstillActions)
+              Expanded(child: _fade(action)),
           ]),
         ),
       if (hasInfo) _infoRow(),
@@ -396,7 +409,7 @@ class RideDock extends StatelessWidget {
               label: 'Menu',
               onTap: open,
               excludeSemantics: true,
-              child: _MenuTile(decorator: menuDecorator),
+              child: _fade(_MenuTile(decorator: menuDecorator)),
             ),
           ],
         ],
@@ -462,6 +475,7 @@ class RideDockTarget extends StatelessWidget {
     this.busy = false,
     this.semanticLabel,
     this.height = targetHeight,
+    this.locked = false,
   });
 
   /// Report, Tell group and SOS.
@@ -484,8 +498,14 @@ class RideDockTarget extends StatelessWidget {
   final String? semanticLabel;
   final double height;
 
+  /// Faded while the rain lock is on, so that SOS is the one lit target.
+  final bool locked;
+
   @override
-  Widget build(BuildContext context) => Semantics(
+  Widget build(BuildContext context) =>
+      Opacity(opacity: locked ? RideDock.lockedOpacity : 1, child: _target());
+
+  Widget _target() => Semantics(
     button: true,
     enabled: onPressed != null,
     label: semanticLabel ?? label,
@@ -502,8 +522,8 @@ class RideDockTarget extends StatelessWidget {
           child: LayoutBuilder(
             builder: (context, constraints) {
               // Beside each other when there is room, because the word can then
-              // be drawn half as big again.
-              final beside = constraints.maxWidth >= 132;
+              // be drawn half as big again. "Tell group" needs this much.
+              final beside = constraints.maxWidth >= 148;
               final glyph = busy
                   ? SizedBox.square(
                       dimension: 24,

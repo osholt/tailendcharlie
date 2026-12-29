@@ -55,6 +55,7 @@ class _RiderProfileSheetState extends State<RiderProfileSheet> {
   DistanceUnit _unit = DistanceUnit.miles;
   double? _typicalRangeDisplay;
   bool _tankRangeLoaded = false;
+  final _tankRangeKey = GlobalKey();
 
   static const _mileChips = <double>[100, 130, 160, 200, 250];
   static const _kmPerMile = 1.609344;
@@ -118,7 +119,34 @@ class _RiderProfileSheetState extends State<RiderProfileSheet> {
         : value.toStringAsFixed(1);
   }
 
+  double? _parse(TextEditingController controller) {
+    final value = double.tryParse(controller.text.trim());
+    return value != null && value.isFinite ? value : null;
+  }
+
+  String? get _rangeError {
+    if (_customRangeController.text.trim().isEmpty) return null;
+    final range = _parse(_customRangeController);
+    return range == null || range <= 0 ? 'Enter a range above 0.' : null;
+  }
+
+  /// A reserve as big as the tank would warn from the moment it is filled.
+  String? get _reserveError {
+    if (_reserveController.text.trim().isEmpty) return null;
+    final range = _parse(_customRangeController) ?? _typicalRangeDisplay;
+    if (range == null || range <= 0) return null;
+    final reserve = _parse(_reserveController);
+    if (reserve == null) return 'Enter the reserve as a number.';
+    return reserve < range
+        ? null
+        : 'Reserve must be less than your ${_formatRange(range)} $_unitSuffix '
+              'range.';
+  }
+
+  bool get _tankRangeValid => _rangeError == null && _reserveError == null;
+
   Future<void> _persistTankRange() async {
+    if (!_tankRangeValid) return;
     final typical = _typicalRangeDisplay;
     if (typical == null || !typical.isFinite || typical <= 0) {
       await BikeFuelRangeProfile.clear();
@@ -150,6 +178,7 @@ class _RiderProfileSheetState extends State<RiderProfileSheet> {
   Future<void> _applyCustomRange() async {
     final parsed = double.tryParse(_customRangeController.text.trim());
     if (parsed == null || !parsed.isFinite || parsed <= 0) {
+      setState(() {});
       return;
     }
     setState(() {
@@ -162,6 +191,7 @@ class _RiderProfileSheetState extends State<RiderProfileSheet> {
   }
 
   Future<void> _applyReserve() async {
+    setState(() {});
     if (_typicalRangeDisplay == null) return;
     await _persistTankRange();
   }
@@ -179,120 +209,146 @@ class _RiderProfileSheetState extends State<RiderProfileSheet> {
   Widget build(BuildContext context) => AnimatedPadding(
     duration: const Duration(milliseconds: 180),
     padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
-    child: SingleChildScrollView(
-      padding: const EdgeInsets.fromLTRB(22, 4, 22, 28),
+    child: SafeArea(
+      top: false,
       child: Column(
+        mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Text(
-            'Rider profile',
-            style: Theme.of(context).textTheme.headlineSmall,
-          ),
-          const SizedBox(height: 8),
-          Text(
-            widget.currentRideActive
-                ? 'Changes are saved for your next ride. Your current ride keeps the identity you joined with so the roster stays consistent.'
-                : 'This identity is prefilled for your next ride.',
-            style: const TextStyle(color: TecColors.textMuted, height: 1.4),
-          ),
-          const SizedBox(height: 20),
-          TextField(
-            key: const Key('profile-name-field'),
-            controller: _nameController,
-            maxLength: 24,
-            textCapitalization: TextCapitalization.words,
-            onChanged: (_) => setState(() => _nameError = null),
-            decoration: InputDecoration(
-              labelText: 'Rider name',
-              counterText: '',
-              errorText: _nameError,
+          Padding(
+            padding: const EdgeInsets.fromLTRB(22, 0, 10, 8),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    'Your rider profile',
+                    style: Theme.of(context).textTheme.headlineSmall,
+                  ),
+                ),
+                IconButton(
+                  key: const Key('close-rider-profile'),
+                  tooltip: 'Close',
+                  onPressed: () => Navigator.of(context).maybePop(),
+                  icon: const Icon(Icons.close),
+                ),
+              ],
             ),
           ),
-          const SizedBox(height: 18),
-          RiderSymbolPicker(
-            displayName: _nameController.text,
-            selectedSymbol: _symbol,
-            motorcycleStyle: _style,
-            badgeColor: _color.color,
-            keyPrefix: 'profile-symbol',
-            bikeKeyPrefix: 'profile-bike',
-            onSymbolChanged: (symbol) => setState(() => _symbol = symbol),
-            onMotorcycleStyleChanged: (style) => setState(() => _style = style),
+          Flexible(child: _form()),
+        ],
+      ),
+    ),
+  );
+
+  Widget _form() => SingleChildScrollView(
+    padding: const EdgeInsets.fromLTRB(22, 0, 22, 28),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text(
+          widget.currentRideActive
+              ? 'Changes are saved for your next ride. Your current ride keeps the identity you joined with so the roster stays consistent.'
+              : 'This identity is prefilled for your next ride.',
+          style: const TextStyle(color: TecColors.textMuted, height: 1.4),
+        ),
+        const SizedBox(height: 20),
+        TextField(
+          key: const Key('profile-name-field'),
+          controller: _nameController,
+          maxLength: 24,
+          textCapitalization: TextCapitalization.words,
+          onChanged: (_) => setState(() => _nameError = null),
+          decoration: InputDecoration(
+            labelText: 'Rider name',
+            counterText: '',
+            errorText: _nameError,
           ),
-          const SizedBox(height: 18),
-          const Text(
-            'Your colour',
-            style: TextStyle(color: TecColors.textMuted),
-          ),
-          const SizedBox(height: 10),
-          Wrap(
-            spacing: 12,
-            runSpacing: 12,
-            children: [
-              for (final color in RiderColor.values)
-                Semantics(
-                  button: true,
-                  selected: color == _color,
-                  label: '${color.label} rider colour',
-                  child: InkWell(
-                    key: Key('profile-colour-${color.name}'),
-                    customBorder: const CircleBorder(),
-                    onTap: () => setState(() => _color = color),
-                    child: Container(
-                      width: 42,
-                      height: 42,
-                      decoration: BoxDecoration(
-                        color: color.color,
-                        shape: BoxShape.circle,
-                        border: Border.all(
-                          color: color == _color
-                              ? riderBadgeStrokeColor(color.color)
-                              : Colors.transparent,
-                          width: 3,
-                        ),
+        ),
+        const SizedBox(height: 18),
+        RiderSymbolPicker(
+          displayName: _nameController.text,
+          selectedSymbol: _symbol,
+          motorcycleStyle: _style,
+          badgeColor: _color.color,
+          keyPrefix: 'profile-symbol',
+          bikeKeyPrefix: 'profile-bike',
+          onSymbolChanged: (symbol) => setState(() => _symbol = symbol),
+          onMotorcycleStyleChanged: (style) => setState(() => _style = style),
+        ),
+        const SizedBox(height: 18),
+        const Text('Your colour', style: TextStyle(color: TecColors.textMuted)),
+        const SizedBox(height: 10),
+        Wrap(
+          spacing: 12,
+          runSpacing: 12,
+          children: [
+            for (final color in RiderColor.values)
+              Semantics(
+                button: true,
+                selected: color == _color,
+                label: '${color.label} rider colour',
+                child: InkWell(
+                  key: Key('profile-colour-${color.name}'),
+                  customBorder: const CircleBorder(),
+                  onTap: () => setState(() => _color = color),
+                  child: Container(
+                    width: 48,
+                    height: 48,
+                    decoration: BoxDecoration(
+                      color: color.color,
+                      shape: BoxShape.circle,
+                      border: Border.all(
+                        color: color == _color
+                            ? riderBadgeStrokeColor(color.color)
+                            : Colors.transparent,
+                        width: 3,
                       ),
                     ),
                   ),
                 ),
-            ],
+              ),
+          ],
+        ),
+        const SizedBox(height: 24),
+        _BikeFuelRangeSection(
+          key: _tankRangeKey,
+          loaded: _tankRangeLoaded,
+          unitSuffix: _unitSuffix,
+          chips: _rangeChips,
+          selectedRange: _typicalRangeDisplay,
+          customController: _customRangeController,
+          reserveController: _reserveController,
+          onChipSelected: (value) => unawaited(_selectRangeChip(value)),
+          onCustomSubmitted: () => unawaited(_applyCustomRange()),
+          onReserveSubmitted: () => unawaited(_applyReserve()),
+          onClear: () => unawaited(_clearTankRange()),
+          rangeError: _rangeError,
+          reserveError: _reserveError,
+          onEdited: () => setState(() {}),
+        ),
+        const SizedBox(height: 24),
+        FilledButton(
+          key: const Key('save-rider-profile'),
+          onPressed: _saving ? null : _save,
+          child: _saving
+              ? const SizedBox.square(
+                  dimension: 22,
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                )
+              : const Text('Save profile'),
+        ),
+        const SizedBox(height: 10),
+        OutlinedButton.icon(
+          key: const Key('replay-onboarding'),
+          onPressed: _saving ? null : _replayOnboarding,
+          icon: const Icon(Icons.replay_outlined),
+          label: Text(
+            widget.currentRideActive
+                ? 'Replay guide after this ride'
+                : 'Replay setup guide',
           ),
-          const SizedBox(height: 24),
-          _BikeFuelRangeSection(
-            loaded: _tankRangeLoaded,
-            unitSuffix: _unitSuffix,
-            chips: _rangeChips,
-            selectedRange: _typicalRangeDisplay,
-            customController: _customRangeController,
-            reserveController: _reserveController,
-            onChipSelected: (value) => unawaited(_selectRangeChip(value)),
-            onCustomSubmitted: () => unawaited(_applyCustomRange()),
-            onReserveSubmitted: () => unawaited(_applyReserve()),
-            onClear: () => unawaited(_clearTankRange()),
-          ),
-          const SizedBox(height: 24),
-          FilledButton(
-            key: const Key('save-rider-profile'),
-            onPressed: _saving ? null : _save,
-            child: _saving
-                ? const SizedBox.square(
-                    dimension: 22,
-                    child: CircularProgressIndicator(strokeWidth: 2),
-                  )
-                : const Text('Save profile'),
-          ),
-          const SizedBox(height: 10),
-          TextButton.icon(
-            key: const Key('replay-onboarding'),
-            onPressed: _saving ? null : _replayOnboarding,
-            icon: const Icon(Icons.replay_outlined),
-            label: Text(
-              widget.currentRideActive
-                  ? 'Replay guide after this ride'
-                  : 'Replay setup guide',
-            ),
-          ),
-        ],
-      ),
+        ),
+      ],
     ),
   );
 
@@ -300,6 +356,18 @@ class _RiderProfileSheetState extends State<RiderProfileSheet> {
     final name = _nameController.text.trim();
     if (name.isEmpty) {
       setState(() => _nameError = 'Enter the name your group will recognise.');
+      return;
+    }
+    if (_tankRangeLoaded && !_tankRangeValid) {
+      setState(() {});
+      final section = _tankRangeKey.currentContext;
+      if (section != null) {
+        await Scrollable.ensureVisible(
+          section,
+          alignment: 1,
+          duration: const Duration(milliseconds: 180),
+        );
+      }
       return;
     }
     setState(() => _saving = true);
@@ -324,6 +392,7 @@ class _RiderProfileSheetState extends State<RiderProfileSheet> {
 
 class _BikeFuelRangeSection extends StatelessWidget {
   const _BikeFuelRangeSection({
+    super.key,
     required this.loaded,
     required this.unitSuffix,
     required this.chips,
@@ -334,6 +403,9 @@ class _BikeFuelRangeSection extends StatelessWidget {
     required this.onCustomSubmitted,
     required this.onReserveSubmitted,
     required this.onClear,
+    required this.rangeError,
+    required this.reserveError,
+    required this.onEdited,
   });
 
   final bool loaded;
@@ -346,6 +418,9 @@ class _BikeFuelRangeSection extends StatelessWidget {
   final VoidCallback onCustomSubmitted;
   final VoidCallback onReserveSubmitted;
   final VoidCallback onClear;
+  final String? rangeError;
+  final String? reserveError;
+  final VoidCallback onEdited;
 
   @override
   Widget build(BuildContext context) => Column(
@@ -362,7 +437,7 @@ class _BikeFuelRangeSection extends StatelessWidget {
       ),
       const SizedBox(height: 8),
       const Text(
-        'Optional. Stored on this phone; shared only as a range number inside a group ride so the group plans fuel stops for the shortest tank.',
+        'Optional. Stored on this phone to help plan fuel stops and reserve reminders.',
         style: TextStyle(color: TecColors.textMuted, height: 1.4),
       ),
       const SizedBox(height: 12),
@@ -401,7 +476,9 @@ class _BikeFuelRangeSection extends StatelessWidget {
           ],
           decoration: InputDecoration(
             labelText: 'Custom typical range ($unitSuffix)',
+            errorText: rangeError,
           ),
+          onChanged: (_) => onEdited(),
           onSubmitted: (_) => onCustomSubmitted(),
           onEditingComplete: onCustomSubmitted,
         ),
@@ -416,17 +493,18 @@ class _BikeFuelRangeSection extends StatelessWidget {
           decoration: InputDecoration(
             labelText: 'Reserve warning threshold ($unitSuffix)',
             helperText: 'Warn when this much range remains. Defaults to 15%.',
+            errorText: reserveError,
+            errorMaxLines: 2,
           ),
+          onChanged: (_) => onEdited(),
           onSubmitted: (_) => onReserveSubmitted(),
           onEditingComplete: onReserveSubmitted,
         ),
-        Align(
-          alignment: Alignment.centerLeft,
-          child: TextButton(
-            key: const Key('rider-profile-tank-range-clear'),
-            onPressed: onClear,
-            child: const Text('Clear tank range'),
-          ),
+        const SizedBox(height: 12),
+        OutlinedButton(
+          key: const Key('rider-profile-tank-range-clear'),
+          onPressed: onClear,
+          child: const Text('Clear tank range'),
         ),
       ],
     ],

@@ -43,10 +43,8 @@ enum SpontaneousLoopPreset {
   final Duration targetDuration;
   final double defaultDistanceMeters;
 
-  RoutePreferences get defaultPreferences => const RoutePreferences(
-    style: RouteStyle.twisty,
-    avoidMotorways: true,
-  );
+  RoutePreferences get defaultPreferences =>
+      const RoutePreferences(style: RouteStyle.twisty, avoidMotorways: true);
 }
 
 /// Output of resolving a [SpontaneousLoopPreset] into a concrete
@@ -451,7 +449,9 @@ class SpontaneousLoopPresetBuilder {
       for (var dLat = -1; dLat <= 1 && !adjacentHit; dLat += 1) {
         for (var dLon = -1; dLon <= 1 && !adjacentHit; dLon += 1) {
           if (dLat == 0 && dLon == 0) continue;
-          if (riddenCellKeys.contains('${coords.$1 + dLat}:${coords.$2 + dLon}')) {
+          if (riddenCellKeys.contains(
+            '${coords.$1 + dLat}:${coords.$2 + dLon}',
+          )) {
             adjacentHit = true;
           }
         }
@@ -485,8 +485,8 @@ double _haversineMeters(GeoPoint first, GeoPoint second) {
   final lat1 = first.latitude * toRadians;
   final lat2 = second.latitude * toRadians;
   final dLat = lat2 - lat1;
-  final dLon = (((second.longitude - first.longitude + 540) % 360) - 180) *
-      toRadians;
+  final dLon =
+      (((second.longitude - first.longitude + 540) % 360) - 180) * toRadians;
   final a =
       math.sin(dLat / 2) * math.sin(dLat / 2) +
       math.cos(lat1) * math.cos(lat2) * math.sin(dLon / 2) * math.sin(dLon / 2);
@@ -497,8 +497,8 @@ double _bearingDegrees(GeoPoint from, GeoPoint to) {
   const toRadians = math.pi / 180;
   final lat1 = from.latitude * toRadians;
   final lat2 = to.latitude * toRadians;
-  final dLon = (((to.longitude - from.longitude + 540) % 360) - 180) *
-      toRadians;
+  final dLon =
+      (((to.longitude - from.longitude + 540) % 360) - 180) * toRadians;
   final y = math.sin(dLon) * math.cos(lat2);
   final x =
       math.cos(lat1) * math.sin(lat2) -

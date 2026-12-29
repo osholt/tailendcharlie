@@ -80,6 +80,7 @@ class FlutterVectorRoutePreview extends StatefulWidget {
     this.onReady,
     this.onFailure,
     this.routeColour,
+    this.styleLoader,
   });
 
   final List<List<GeoPoint>> paths;
@@ -88,6 +89,9 @@ class FlutterVectorRoutePreview extends StatefulWidget {
   final VoidCallback? onReady;
   final ValueChanged<Object>? onFailure;
   final Color? routeColour;
+
+  @visibleForTesting
+  final Future<vmt.Style> Function()? styleLoader;
 
   @override
   State<FlutterVectorRoutePreview> createState() =>
@@ -138,7 +142,10 @@ class _FlutterVectorRoutePreviewState extends State<FlutterVectorRoutePreview> {
     final key =
         '${configuration.styleUrl}:${configuration.restrainedLightStyle}';
     final readiness = _readiness;
-    return (_styleCache[key] ??= _readStyle(key, configuration)).then(
+    final style =
+        widget.styleLoader?.call() ??
+        (_styleCache[key] ??= _readStyle(key, configuration));
+    return style.then(
       (style) => vmt.Style(
         name: style.name,
         theme: style.theme,
@@ -230,7 +237,7 @@ class _FlutterVectorRoutePreviewState extends State<FlutterVectorRoutePreview> {
                 theme: style.theme,
                 sprites: style.sprites,
                 maximumZoom: 16,
-                concurrency: widget.interactive ? 2 : 0,
+                concurrency: widget.interactive ? 2 : 1,
                 layerMode: widget.interactive
                     ? vmt.VectorTileLayerMode.raster
                     : vmt.VectorTileLayerMode.vector,

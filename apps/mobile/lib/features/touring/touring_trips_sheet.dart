@@ -15,8 +15,11 @@ import '../settings/settings_group.dart';
 
 /// Callback invoked when a rider chooses to load a specific day leg from a
 /// multi-day [TouringTrip].
+///
+/// Return `true` when the day's route actually loaded, or `false` if loading
+/// was cancelled or unavailable.
 typedef TouringTripDayLoader =
-    void Function(TouringTrip trip, TouringTripDay day);
+    FutureOr<bool> Function(TouringTrip trip, TouringTripDay day);
 
 /// Optional offline map downloader hook invoked per day leg with its corridor
 /// geometry from [TouringTrip.batchOfflineCorridorPoints].
@@ -337,21 +340,27 @@ class _TouringTripsSheetState extends State<TouringTripsSheet> {
     }
   }
 
-  void _loadDay(TouringTrip trip, TouringTripDay day) {
-    if (widget.onLoadDay case final loader?) {
-      loader(trip, day);
-    } else if (day.routeId != null) {
-      final match = widget.libraryEntries
-          .where((entry) => entry.id == day.routeId)
-          .firstOrNull;
-      match?.open();
-    }
+  bool _hasLoadableRoute(TouringTripDay day) {
+    if (day.embeddedRoute != null) return true;
+    final routeId = day.routeId;
+    if (routeId == null) return false;
+    return _effectiveRouteLookup.containsKey(routeId) ||
+        widget.libraryEntries.any((entry) => entry.id == routeId);
+  }
+
+  bool _canLoadDay(TouringTripDay day) =>
+      widget.onLoadDay != null && _hasLoadableRoute(day);
+
+  Future<void> _loadDay(TouringTrip trip, TouringTripDay day) async {
+    final loader = widget.onLoadDay;
+    if (loader == null || !_hasLoadableRoute(day)) return;
+    final loaded = await loader(trip, day);
+    if (!loaded || !mounted) return;
     setState(() {
       _loadedDayByTrip[trip.id] = day.dayNumber;
       _expandedTripId = trip.id;
     });
     final nextDay = trip.nextDayAfter(day.dayNumber);
-    if (!mounted) return;
     final messenger = ScaffoldMessenger.maybeOf(context);
     messenger?.showSnackBar(
       SnackBar(
@@ -366,8 +375,17 @@ class _TouringTripsSheetState extends State<TouringTripsSheet> {
 
   Future<void> _downloadAllOfflineMaps(TouringTrip trip) async {
     if (_downloadingTrips.contains(trip.id)) return;
+    final downloader = widget.onDownloadDayOffline;
     final lookup = _effectiveRouteLookup;
     final batchLegs = trip.batchOfflineCorridorPoints(routeLookup: lookup);
+    if (downloader == null || batchLegs.isEmpty) {
+      setState(() {
+        _downloadStatusMessage[trip.id] = batchLegs.isEmpty
+            ? 'Add a route to each day, then open it on the map to download its offline corridor.'
+            : 'Open each day on the map to download its offline corridor on Wi-Fi.';
+      });
+      return;
+    }
     final totalCorridorPoints = batchLegs.fold<int>(
       0,
       (sum, leg) => sum + leg.length,
@@ -392,8 +410,21 @@ class _TouringTripsSheetState extends State<TouringTripsSheet> {
     try {
       final store = await _ensureStore();
       TouringTrip currentTrip = trip;
+      var downloadedDays = 0;
+      var skippedDays = 0;
       for (var i = 0; i < trip.days.length; i += 1) {
         final day = trip.days[i];
+        final fallbackRoute = day.routeId == null ? null : lookup[day.routeId!];
+        final points = day.corridorPoints(fallbackRoute: fallbackRoute);
+        if (points.isEmpty) {
+          skippedDays += 1;
+          if (!mounted) return;
+          setState(() {
+            _offlineProgress[trip.id]![day.dayNumber] =
+                _DayOfflineProgressState.idle;
+          });
+          continue;
+        }
         if (!mounted) return;
         setState(() {
           _offlineProgress[trip.id]![day.dayNumber] =
@@ -402,11 +433,7 @@ class _TouringTripsSheetState extends State<TouringTripsSheet> {
               'Downloading Day ${day.dayNumber} of ${trip.dayCount}: ${day.title}…';
         });
 
-        final fallbackRoute = day.routeId == null ? null : lookup[day.routeId!];
-        final points = day.corridorPoints(fallbackRoute: fallbackRoute);
-        if (widget.onDownloadDayOffline case final downloader?) {
-          await downloader(currentTrip, day, points);
-        }
+        await downloader(currentTrip, day, points);
 
         final updated = await store.markDayOfflineReady(
           trip.id,
@@ -416,6 +443,7 @@ class _TouringTripsSheetState extends State<TouringTripsSheet> {
         if (updated != null) {
           currentTrip = updated;
         }
+        downloadedDays += 1;
         if (!mounted) return;
         setState(() {
           _offlineProgress[trip.id]![day.dayNumber] =
@@ -430,15 +458,20 @@ class _TouringTripsSheetState extends State<TouringTripsSheet> {
       if (!mounted) return;
       setState(() {
         _downloadingTrips.remove(trip.id);
-        _downloadStatusMessage[trip.id] =
-            'All ${trip.dayCount} ${trip.dayCount == 1 ? 'day' : 'days'} ready offline '
-            '($totalCorridorPoints corridor points).';
+        _downloadStatusMessage[trip.id] = skippedDays == 0
+            ? 'All ${trip.dayCount} ${trip.dayCount == 1 ? 'day' : 'days'} ready offline '
+                  '($totalCorridorPoints corridor points).'
+            : 'Downloaded $downloadedDays of ${trip.dayCount} '
+                  '${trip.dayCount == 1 ? 'day' : 'days'} '
+                  '($totalCorridorPoints corridor points). Add a route to '
+                  'remaining days to download their offline corridors.';
       });
     } on Object catch (error) {
       if (!mounted) return;
       setState(() {
         _downloadingTrips.remove(trip.id);
-        _downloadStatusMessage[trip.id] = 'Offline download interrupted: $error';
+        _downloadStatusMessage[trip.id] =
+            'Offline download interrupted: $error';
       });
     }
   }
@@ -501,6 +534,36 @@ class _TouringTripsSheetState extends State<TouringTripsSheet> {
     );
   }
 
+  Future<void> _confirmDeleteTrip(TouringTrip trip) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: Text('Delete "${trip.name}"?'),
+        content: const Text(
+          'This removes the multi-day trip itinerary from this phone. '
+          'Routes saved in your Ride library are not deleted.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            key: Key('touring-trip-confirm-delete-${trip.id}'),
+            style: FilledButton.styleFrom(
+              backgroundColor: TecColors.danger,
+              foregroundColor: TecColors.onDanger,
+            ),
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: const Text('Delete'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    await _deleteTrip(trip);
+  }
+
   Future<void> _deleteTrip(TouringTrip trip) async {
     final store = await _ensureStore();
     await store.delete(trip.id);
@@ -522,77 +585,82 @@ class _TouringTripsSheetState extends State<TouringTripsSheet> {
   @override
   Widget build(BuildContext context) {
     final bottomInset = MediaQuery.viewInsetsOf(context).bottom;
-    return Column(
-      key: const Key('touring-trips-sheet'),
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(20, 4, 20, 12),
-          child: Row(
-            children: [
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      _creatingTrip ? 'New multi-day trip' : 'Multi-day trips',
-                      style: Theme.of(context).textTheme.headlineSmall,
-                    ),
-                    const SizedBox(height: 4),
-                    Text(
-                      _creatingTrip
-                          ? 'Group routes into sequential riding days.'
-                          : 'Plan tours, pre-download corridors, and share bundles.',
-                      style: const TextStyle(color: TecColors.textMuted),
-                    ),
-                  ],
-                ),
-              ),
-              if (_creatingTrip)
-                TextButton(
-                  onPressed: () => setState(() => _creatingTrip = false),
-                  child: const Text('Back'),
-                ),
-            ],
-          ),
-        ),
-        if (!_creatingTrip)
+    return SafeArea(
+      top: false,
+      child: Column(
+        key: const Key('touring-trips-sheet'),
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
           Padding(
-            padding: const EdgeInsets.fromLTRB(20, 0, 20, 14),
+            padding: const EdgeInsets.fromLTRB(20, 4, 20, 12),
             child: Row(
               children: [
                 Expanded(
-                  child: SizedBox(
-                    height: TecSize.control,
-                    child: FilledButton.icon(
-                      key: const Key('touring-trip-create-button'),
-                      onPressed: _startCreatingTrip,
-                      icon: const Icon(Icons.add),
-                      label: const Text('New trip'),
-                    ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        _creatingTrip
+                            ? 'New multi-day trip'
+                            : 'Multi-day trips',
+                        style: Theme.of(context).textTheme.headlineSmall,
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        _creatingTrip
+                            ? 'Group routes into sequential riding days.'
+                            : 'Plan tours, pre-download corridors, and share bundles.',
+                        style: const TextStyle(color: TecColors.textMuted),
+                      ),
+                    ],
                   ),
                 ),
-                const SizedBox(width: TecSize.gap),
-                Expanded(
-                  child: SizedBox(
-                    height: TecSize.control,
-                    child: OutlinedButton.icon(
-                      key: const Key('touring-trip-import-button'),
-                      onPressed: _showImportDialog,
-                      icon: const Icon(Icons.download_outlined),
-                      label: const Text('Import bundle'),
-                    ),
+                if (_creatingTrip)
+                  TextButton(
+                    onPressed: () => setState(() => _creatingTrip = false),
+                    child: const Text('Back'),
                   ),
-                ),
               ],
             ),
           ),
-        Expanded(
-          child: _creatingTrip
-              ? _buildCreateTripForm(bottomInset)
-              : _buildTripsList(bottomInset),
-        ),
-      ],
+          if (!_creatingTrip)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 0, 20, 14),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: SizedBox(
+                      height: TecSize.control,
+                      child: FilledButton.icon(
+                        key: const Key('touring-trip-create-button'),
+                        onPressed: _startCreatingTrip,
+                        icon: const Icon(Icons.add),
+                        label: const Text('New trip'),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: TecSize.gap),
+                  Expanded(
+                    child: SizedBox(
+                      height: TecSize.control,
+                      child: OutlinedButton.icon(
+                        key: const Key('touring-trip-import-button'),
+                        onPressed: _showImportDialog,
+                        icon: const Icon(Icons.download_outlined),
+                        label: const Text('Import bundle'),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          Expanded(
+            child: _creatingTrip
+                ? _buildCreateTripForm(bottomInset)
+                : _buildTripsList(bottomInset),
+          ),
+        ],
+      ),
     );
   }
 
@@ -672,15 +740,17 @@ class _TouringTripsSheetState extends State<TouringTripsSheet> {
     final progressFraction = trip.dayCount == 0
         ? 0.0
         : readyCount / trip.dayCount;
+    final batchLegs = trip.batchOfflineCorridorPoints(
+      routeLookup: _effectiveRouteLookup,
+    );
+    final canDownloadOffline =
+        widget.onDownloadDayOffline != null && batchLegs.isNotEmpty;
 
     return Container(
       key: Key('touring-trip-card-${trip.id}'),
       decoration: BoxDecoration(
-        color: expanded ? TecColors.surface1 : TecColors.surface2,
+        color: TecColors.surface2,
         borderRadius: BorderRadius.circular(TecRadius.card),
-        border: Border.all(
-          color: expanded ? TecColors.brand.withAlpha(140) : TecColors.hairline,
-        ),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -688,9 +758,8 @@ class _TouringTripsSheetState extends State<TouringTripsSheet> {
           InkWell(
             key: Key('touring-trip-toggle-${trip.id}'),
             borderRadius: BorderRadius.circular(TecRadius.card),
-            onTap: () => setState(
-              () => _expandedTripId = expanded ? null : trip.id,
-            ),
+            onTap: () =>
+                setState(() => _expandedTripId = expanded ? null : trip.id),
             child: Padding(
               padding: const EdgeInsets.all(16),
               child: Row(
@@ -797,9 +866,6 @@ class _TouringTripsSheetState extends State<TouringTripsSheet> {
                       decoration: BoxDecoration(
                         color: TecColors.surface3,
                         borderRadius: BorderRadius.circular(TecRadius.control),
-                        border: Border.all(
-                          color: TecColors.ok.withAlpha(140),
-                        ),
                       ),
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -821,7 +887,9 @@ class _TouringTripsSheetState extends State<TouringTripsSheet> {
                             height: TecSize.control,
                             child: FilledButton.icon(
                               key: Key('touring-trip-load-next-day-${trip.id}'),
-                              onPressed: () => _loadDay(trip, nextDay),
+                              onPressed: _canLoadDay(nextDay)
+                                  ? () => unawaited(_loadDay(trip, nextDay))
+                                  : null,
                               icon: const Icon(Icons.play_arrow_outlined),
                               label: Text('Load Day ${nextDay.dayNumber}'),
                             ),
@@ -834,7 +902,7 @@ class _TouringTripsSheetState extends State<TouringTripsSheet> {
                     height: TecSize.control,
                     child: FilledButton.icon(
                       key: Key('touring-trip-download-all-${trip.id}'),
-                      onPressed: downloading
+                      onPressed: downloading || !canDownloadOffline
                           ? null
                           : () => unawaited(_downloadAllOfflineMaps(trip)),
                       icon: downloading
@@ -850,6 +918,21 @@ class _TouringTripsSheetState extends State<TouringTripsSheet> {
                       ),
                     ),
                   ),
+                  if (!canDownloadOffline && !downloading && statusMsg == null)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 8),
+                      child: Text(
+                        batchLegs.isEmpty
+                            ? 'Add a route to each day, then open it on the map to download its offline corridor.'
+                            : 'Open each day on the map to download its offline corridor on Wi-Fi.',
+                        key: Key('touring-trip-offline-helper-${trip.id}'),
+                        style: const TextStyle(
+                          color: TecColors.textMuted,
+                          fontSize: 13,
+                          height: 1.35,
+                        ),
+                      ),
+                    ),
                   if (downloading || statusMsg != null) ...[
                     const SizedBox(height: 10),
                     ClipRRect(
@@ -888,14 +971,22 @@ class _TouringTripsSheetState extends State<TouringTripsSheet> {
                         ),
                       ),
                       const SizedBox(width: TecSize.gap),
-                      SizedBox(
-                        height: TecSize.control,
-                        child: OutlinedButton(
-                          key: Key('touring-trip-delete-${trip.id}'),
-                          onPressed: () => unawaited(_deleteTrip(trip)),
-                          child: const Icon(
-                            Icons.delete_outline,
-                            color: TecColors.dangerText,
+                      Tooltip(
+                        message: 'Delete trip',
+                        child: Semantics(
+                          button: true,
+                          label: 'Delete trip',
+                          child: SizedBox(
+                            height: TecSize.control,
+                            child: OutlinedButton(
+                              key: Key('touring-trip-delete-${trip.id}'),
+                              onPressed: () =>
+                                  unawaited(_confirmDeleteTrip(trip)),
+                              child: const Icon(
+                                Icons.delete_outline,
+                                color: TecColors.dangerText,
+                              ),
+                            ),
                           ),
                         ),
                       ),
@@ -932,14 +1023,15 @@ class _TouringTripsSheetState extends State<TouringTripsSheet> {
     final isReady =
         day.offlineMapReady || offlineState == _DayOfflineProgressState.ready;
     final isDownloading = offlineState == _DayOfflineProgressState.downloading;
+    final hasRoute = _hasLoadableRoute(day);
+    final canLoad = _canLoadDay(day);
 
     return Container(
       key: Key('touring-trip-day-${trip.id}-${day.dayNumber}'),
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
-        color: TecColors.surface2,
+        color: TecColors.surface1,
         borderRadius: BorderRadius.circular(TecRadius.card),
-        border: Border.all(color: TecColors.hairline),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -974,18 +1066,19 @@ class _TouringTripsSheetState extends State<TouringTripsSheet> {
                   ),
                 ),
               ),
-              _buildOfflineDayBadge(
-                isReady: isReady,
-                isDownloading: isDownloading,
-                isQueued: offlineState == _DayOfflineProgressState.queued,
-              ),
             ],
           ),
           const SizedBox(height: 8),
           Wrap(
             spacing: 12,
-            runSpacing: 4,
+            runSpacing: 6,
+            crossAxisAlignment: WrapCrossAlignment.center,
             children: [
+              _buildOfflineDayBadge(
+                isReady: isReady,
+                isDownloading: isDownloading,
+                isQueued: offlineState == _DayOfflineProgressState.queued,
+              ),
               if (day.distanceMeters > 0)
                 Text(
                   formatter.distance(day.distanceMeters),
@@ -1031,11 +1124,23 @@ class _TouringTripsSheetState extends State<TouringTripsSheet> {
             height: TecSize.control,
             child: OutlinedButton.icon(
               key: Key('touring-trip-load-day-${trip.id}-${day.dayNumber}'),
-              onPressed: () => _loadDay(trip, day),
+              onPressed: canLoad ? () => unawaited(_loadDay(trip, day)) : null,
               icon: const Icon(Icons.navigation_outlined),
               label: const Text('Load day'),
             ),
           ),
+          if (!canLoad) ...[
+            const SizedBox(height: 6),
+            Text(
+              hasRoute
+                  ? 'Open from the Ride library to load this day'
+                  : 'Link a route to load this day',
+              key: Key(
+                'touring-trip-load-day-helper-${trip.id}-${day.dayNumber}',
+              ),
+              style: const TextStyle(color: TecColors.textMuted, fontSize: 12),
+            ),
+          ],
         ],
       ),
     );
@@ -1078,6 +1183,7 @@ class _TouringTripsSheetState extends State<TouringTripsSheet> {
       children: [
         SettingsGroup(
           title: 'Trip details',
+          surfaceColor: TecColors.surface2,
           children: [
             TextField(
               key: const Key('touring-trip-name-field'),
@@ -1102,7 +1208,8 @@ class _TouringTripsSheetState extends State<TouringTripsSheet> {
         ),
         if (widget.libraryEntries.isNotEmpty)
           SettingsGroup(
-            title: 'Add days from Ride Library',
+            title: 'Add days from Ride library',
+            surfaceColor: TecColors.surface2,
             children: [
               for (final entry in widget.libraryEntries)
                 ListTile(
@@ -1120,6 +1227,7 @@ class _TouringTripsSheetState extends State<TouringTripsSheet> {
           ),
         SettingsGroup(
           title: 'Add a custom day',
+          surfaceColor: TecColors.surface2,
           children: [
             TextField(
               key: const Key('touring-trip-custom-day-title'),
@@ -1173,6 +1281,7 @@ class _TouringTripsSheetState extends State<TouringTripsSheet> {
         if (_draftDays.isNotEmpty)
           SettingsGroup(
             title: 'Planned legs (${_draftDays.length})',
+            surfaceColor: TecColors.surface2,
             children: [
               for (var i = 0; i < _draftDays.length; i += 1)
                 ListTile(
@@ -1265,8 +1374,7 @@ class _ImportTripBundleDialogState extends State<_ImportTripBundleDialog> {
             controller: _controller,
             maxLines: 5,
             decoration: const InputDecoration(
-              hintText:
-                  '{"bundleType":"tail-end-charlie.touring-trip-bundle",...}',
+              hintText: 'Paste shared trip text here',
             ),
           ),
           const SizedBox(height: 8),

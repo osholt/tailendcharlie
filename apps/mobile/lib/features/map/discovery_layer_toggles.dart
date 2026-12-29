@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../app/tec_theme.dart';
 import '../../services/discovery_layer_preferences.dart';
 import '../../services/motorcycle_discovery.dart';
 import 'sheet_close_button.dart';
@@ -86,7 +87,7 @@ class _RainRadarLayerToggleState extends State<RainRadarLayerToggle> {
   @override
   Widget build(BuildContext context) {
     final visible = _visible;
-    Widget tile(String? status) => CheckboxListTile(
+    Widget tile(String? status) => SwitchListTile(
       key: const Key('rain-radar-layer-toggle'),
       value: visible ?? false,
       secondary: const Icon(
@@ -99,9 +100,7 @@ class _RainRadarLayerToggleState extends State<RainRadarLayerToggle> {
         key: const Key('rain-radar-layer-status'),
       ),
       contentPadding: EdgeInsets.zero,
-      onChanged: visible == null
-          ? null
-          : (enabled) => unawaited(_set(enabled ?? false)),
+      onChanged: visible == null ? null : (enabled) => unawaited(_set(enabled)),
     );
     final status = widget.status;
     return status == null
@@ -111,6 +110,39 @@ class _RainRadarLayerToggleState extends State<RainRadarLayerToggle> {
             builder: (context, value, _) => tile(value),
           );
   }
+}
+
+/// Says which layers could not be loaded, wherever the layers are listed.
+class LayerLoadFailureNotice extends StatelessWidget {
+  const LayerLoadFailureNotice({
+    super.key = const Key('discovery-layer-load-failure'),
+    required this.failures,
+  });
+
+  final List<String> failures;
+
+  @override
+  Widget build(BuildContext context) => Container(
+    padding: const EdgeInsets.all(TecSize.margin),
+    decoration: BoxDecoration(
+      color: TecColors.surface2,
+      borderRadius: BorderRadius.circular(TecRadius.control),
+    ),
+    child: Row(
+      children: [
+        const Icon(Icons.warning_amber_rounded, color: TecColors.caution),
+        const SizedBox(width: TecSize.margin),
+        Expanded(
+          child: Text(
+            failures.length == 1
+                ? 'Could not load ${failures.single}. Everything else here '
+                      'still works.'
+                : 'Could not load ${failures.join(', ')}.',
+          ),
+        ),
+      ],
+    ),
+  );
 }
 
 /// Which optional map layers are drawn.
@@ -162,23 +194,11 @@ class _DiscoveryLayerTogglesState extends State<DiscoveryLayerToggles> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         if (widget.failures.isNotEmpty)
-          Container(
-            key: const Key('discovery-layer-load-failure'),
-            margin: const EdgeInsets.only(bottom: 8),
-            padding: const EdgeInsets.all(12),
-            decoration: BoxDecoration(
-              color: const Color(0xFF3A2A22),
-              borderRadius: BorderRadius.circular(10),
-            ),
-            child: Text(
-              widget.failures.length == 1
-                  ? 'Could not load ${widget.failures.single}. Everything else '
-                        'here still works.'
-                  : 'Could not load ${widget.failures.join(', ')}.',
-              style: const TextStyle(fontSize: 12),
-            ),
+          Padding(
+            padding: const EdgeInsets.only(bottom: TecSize.gap),
+            child: LayerLoadFailureNotice(failures: widget.failures),
           ),
-        CheckboxListTile(
+        SwitchListTile(
           key: const Key('biker-cafes-layer-toggle'),
           value: preferences?.bikerCafesVisible ?? false,
           secondary: const Icon(Icons.local_cafe, color: Color(0xFFFFC857)),
@@ -187,13 +207,13 @@ class _DiscoveryLayerTogglesState extends State<DiscoveryLayerToggles> {
           onChanged: preferences == null
               ? null
               : (enabled) async {
-                  await preferences.setBikerCafesVisible(enabled ?? false);
+                  await preferences.setBikerCafesVisible(enabled);
                   if (!mounted) return;
                   setState(() {});
                   widget.onChanged?.call();
                 },
         ),
-        CheckboxListTile(
+        SwitchListTile(
           key: const Key('fuel-stations-layer-toggle'),
           value: preferences?.fuelStationsVisible ?? false,
           secondary: const Icon(
@@ -206,7 +226,7 @@ class _DiscoveryLayerTogglesState extends State<DiscoveryLayerToggles> {
           onChanged: preferences == null
               ? null
               : (enabled) async {
-                  await preferences.setFuelStationsVisible(enabled ?? false);
+                  await preferences.setFuelStationsVisible(enabled);
                   if (!mounted) return;
                   setState(() {});
                   widget.onChanged?.call();
@@ -214,7 +234,7 @@ class _DiscoveryLayerTogglesState extends State<DiscoveryLayerToggles> {
         ),
         const RainRadarLayerToggle(),
         for (final category in MotorcycleDiscoveryCategory.values)
-          CheckboxListTile(
+          SwitchListTile(
             key: Key('discovery-layer-${category.apiValue}'),
             value: preferences?.categories.contains(category) ?? false,
             secondary: Icon(
@@ -228,7 +248,7 @@ class _DiscoveryLayerTogglesState extends State<DiscoveryLayerToggles> {
             onChanged: preferences == null
                 ? null
                 : (enabled) async {
-                    await preferences.setCategory(category, enabled ?? false);
+                    await preferences.setCategory(category, enabled);
                     if (!mounted) return;
                     setState(() {});
                     widget.onChanged?.call();
@@ -254,6 +274,7 @@ class DiscoveryLayersScreen extends StatefulWidget {
     context: context,
     showDragHandle: true,
     isScrollControlled: true,
+    useSafeArea: true,
     builder: (_) => DiscoveryLayersScreen(load: load),
   );
 

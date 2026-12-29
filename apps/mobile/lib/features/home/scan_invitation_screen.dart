@@ -95,14 +95,23 @@ class _ScanInvitationScreenState extends State<ScanInvitationScreen> {
                   margin: const EdgeInsets.only(bottom: 12),
                   padding: const EdgeInsets.all(14),
                   decoration: BoxDecoration(
-                    color: const Color(0xFF4A1520),
-                    borderRadius: BorderRadius.circular(12),
-                    border: Border.all(color: const Color(0xFFFF7F98)),
+                    color: TecColors.surface2,
+                    borderRadius: BorderRadius.circular(TecRadius.card),
                   ),
-                  child: Text(
-                    problem,
-                    textAlign: TextAlign.center,
-                    style: const TextStyle(color: Color(0xFFFFF1E4)),
+                  child: Row(
+                    children: [
+                      const Icon(
+                        Icons.error_outline,
+                        color: TecColors.dangerText,
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Text(
+                          problem,
+                          style: const TextStyle(color: TecColors.text),
+                        ),
+                      ),
+                    ],
                   ),
                 ),
               Container(

@@ -826,8 +826,8 @@ void main() {
     await tester.ensureVisible(find.byKey(const Key('open-rider-profile')));
     await tester.tap(find.byKey(const Key('open-rider-profile')));
     await tester.pumpAndSettle();
-    expect(find.text('Rider profile'), findsOneWidget);
-    Navigator.of(tester.element(find.text('Rider profile'))).pop();
+    expect(find.text('Your rider profile'), findsOneWidget);
+    Navigator.of(tester.element(find.text('Your rider profile'))).pop();
     await tester.pumpAndSettle();
 
     expect(find.text('Distance units'), findsOneWidget);

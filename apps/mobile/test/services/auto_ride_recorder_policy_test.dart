@@ -11,15 +11,18 @@ GeoPoint _northOf(GeoPoint origin, double meters) => GeoPoint(
 
 void main() {
   group('AutoRideRecorderPreferences', () {
-    test('defaults to OFF with 1000 m start distance and 10 min idle timeout', () async {
-      SharedPreferences.setMockInitialValues({});
-      final prefs = await AutoRideRecorderPreferences.load();
-      final settings = prefs.read();
+    test(
+      'defaults to OFF with 1000 m start distance and 10 min idle timeout',
+      () async {
+        SharedPreferences.setMockInitialValues({});
+        final prefs = await AutoRideRecorderPreferences.load();
+        final settings = prefs.read();
 
-      expect(settings.enabled, isFalse);
-      expect(settings.minStartDistanceMeters, 1000.0);
-      expect(settings.stopIdleTimeout, const Duration(minutes: 10));
-    });
+        expect(settings.enabled, isFalse);
+        expect(settings.minStartDistanceMeters, 1000.0);
+        expect(settings.stopIdleTimeout, const Duration(minutes: 10));
+      },
+    );
 
     test('persists custom settings and validates invalid inputs', () async {
       SharedPreferences.setMockInitialValues({});
@@ -56,160 +59,162 @@ void main() {
     const start = GeoPoint(latitude: 51.5000, longitude: -2.5000);
     final t0 = DateTime.utc(2026, 7, 10, 9, 0, 0);
 
-    test('never triggers when disabled or when manual/group ride is active', () {
-      // Disabled by default.
-      final disabledMachine = AutoRideRecorderStateMachine();
-      for (var i = 0; i < 6; i += 1) {
-        final update = disabledMachine.onSample(
-          point: _northOf(start, i * 300.0),
-          speedMetersPerSecond: 15.0,
-          timestamp: t0.add(Duration(seconds: i * 20)),
+    test(
+      'never triggers when disabled or when manual/group ride is active',
+      () {
+        // Disabled by default.
+        final disabledMachine = AutoRideRecorderStateMachine();
+        for (var i = 0; i < 6; i += 1) {
+          final update = disabledMachine.onSample(
+            point: _northOf(start, i * 300.0),
+            speedMetersPerSecond: 15.0,
+            timestamp: t0.add(Duration(seconds: i * 20)),
+          );
+          expect(update.state, AutoRideRecorderState.idle);
+          expect(update.promotedToRecording, isFalse);
+        }
+
+        // Enabled, but suppressed by active manual recording.
+        final manualSuppressed = AutoRideRecorderStateMachine(
+          settings: const AutoRideRecorderSettings(enabled: true),
+          manualRecordingActive: true,
+        );
+        final manualUpdate = manualSuppressed.onSample(
+          point: _northOf(start, 1500),
+          speedMetersPerSecond: 18.0,
+          timestamp: t0,
+        );
+        expect(manualUpdate.state, AutoRideRecorderState.idle);
+
+        // Enabled, but suppressed by active group ride.
+        final groupSuppressed = AutoRideRecorderStateMachine(
+          settings: const AutoRideRecorderSettings(enabled: true),
+          groupRideActive: true,
+        );
+        final groupUpdate = groupSuppressed.onSample(
+          point: _northOf(start, 1500),
+          speedMetersPerSecond: 18.0,
+          timestamp: t0,
+        );
+        expect(groupUpdate.state, AutoRideRecorderState.idle);
+      },
+    );
+
+    test(
+      'buffers at >= 4.5 m/s, promotes at 1000 m with backfill, pauses at lights, and finalises after idle timeout',
+      () {
+        final machine = AutoRideRecorderStateMachine(
+          settings: const AutoRideRecorderSettings(enabled: true),
+        );
+
+        // Walking the bike out at 2.0 m/s stays idle.
+        var update = machine.onSample(
+          point: start,
+          speedMetersPerSecond: 2.0,
+          timestamp: t0,
         );
         expect(update.state, AutoRideRecorderState.idle);
+
+        // Pull away at 5.0 m/s -> enters buffering.
+        update = machine.onSample(
+          point: start,
+          speedMetersPerSecond: 5.0,
+          timestamp: t0.add(const Duration(seconds: 10)),
+        );
+        expect(update.state, AutoRideRecorderState.buffering);
         expect(update.promotedToRecording, isFalse);
-      }
 
-      // Enabled, but suppressed by active manual recording.
-      final manualSuppressed = AutoRideRecorderStateMachine(
-        settings: const AutoRideRecorderSettings(enabled: true),
-        manualRecordingActive: true,
-      );
-      final manualUpdate = manualSuppressed.onSample(
-        point: _northOf(start, 1500),
-        speedMetersPerSecond: 18.0,
-        timestamp: t0,
-      );
-      expect(manualUpdate.state, AutoRideRecorderState.idle);
+        // 400 m -> still buffering.
+        update = machine.onSample(
+          point: _northOf(start, 400),
+          speedMetersPerSecond: 12.0,
+          timestamp: t0.add(const Duration(seconds: 40)),
+        );
+        expect(update.state, AutoRideRecorderState.buffering);
 
-      // Enabled, but suppressed by active group ride.
-      final groupSuppressed = AutoRideRecorderStateMachine(
-        settings: const AutoRideRecorderSettings(enabled: true),
-        groupRideActive: true,
-      );
-      final groupUpdate = groupSuppressed.onSample(
-        point: _northOf(start, 1500),
-        speedMetersPerSecond: 18.0,
-        timestamp: t0,
-      );
-      expect(groupUpdate.state, AutoRideRecorderState.idle);
-    });
+        // 800 m -> still buffering.
+        update = machine.onSample(
+          point: _northOf(start, 800),
+          speedMetersPerSecond: 14.0,
+          timestamp: t0.add(const Duration(seconds: 70)),
+        );
+        expect(update.state, AutoRideRecorderState.buffering);
 
-    test('buffers at >= 4.5 m/s, promotes at 1000 m with backfill, pauses at lights, and finalises after idle timeout', () {
-      final machine = AutoRideRecorderStateMachine(
-        settings: const AutoRideRecorderSettings(enabled: true),
-      );
+        // 1100 m -> promotes to recording AND backfills all 4 buffered points!
+        update = machine.onSample(
+          point: _northOf(start, 1100),
+          speedMetersPerSecond: 15.0,
+          timestamp: t0.add(const Duration(seconds: 90)),
+        );
+        expect(update.state, AutoRideRecorderState.recording);
+        expect(update.promotedToRecording, isTrue);
+        expect(update.backfilledStartPoints, hasLength(4));
+        expect(update.backfilledStartPoints.first.latitude, start.latitude);
+        expect(update.recordedPoints, hasLength(4));
+        expect(update.recordedDistanceMeters, greaterThanOrEqualTo(1000));
 
-      // Walking the bike out at 2.0 m/s stays idle.
-      var update = machine.onSample(
-        point: start,
-        speedMetersPerSecond: 2.0,
-        timestamp: t0,
-      );
-      expect(update.state, AutoRideRecorderState.idle);
+        // Traffic light stop (< 1.0 m/s) for 2 minutes -> pauses, does NOT finalise.
+        update = machine.onSample(
+          point: _northOf(start, 1500),
+          speedMetersPerSecond: 0.2,
+          timestamp: t0.add(const Duration(minutes: 2)),
+        );
+        expect(update.state, AutoRideRecorderState.paused);
+        expect(update.shouldFinalise, isFalse);
 
-      // Pull away at 5.0 m/s -> enters buffering.
-      update = machine.onSample(
-        point: start,
-        speedMetersPerSecond: 5.0,
-        timestamp: t0.add(const Duration(seconds: 10)),
-      );
-      expect(update.state, AutoRideRecorderState.buffering);
-      expect(update.promotedToRecording, isFalse);
+        update = machine.onSample(
+          point: _northOf(start, 1500),
+          speedMetersPerSecond: 0.0,
+          timestamp: t0.add(const Duration(minutes: 4)),
+        );
+        expect(update.state, AutoRideRecorderState.paused);
+        expect(update.shouldFinalise, isFalse);
 
-      // 400 m -> still buffering.
-      update = machine.onSample(
-        point: _northOf(start, 400),
-        speedMetersPerSecond: 12.0,
-        timestamp: t0.add(const Duration(seconds: 40)),
-      );
-      expect(update.state, AutoRideRecorderState.buffering);
+        // Light turns green -> resumes recording cleanly.
+        update = machine.onSample(
+          point: _northOf(start, 1900),
+          speedMetersPerSecond: 12.0,
+          timestamp: t0.add(const Duration(minutes: 5)),
+        );
+        expect(update.state, AutoRideRecorderState.recording);
+        expect(update.shouldFinalise, isFalse);
 
-      // 800 m -> still buffering.
-      update = machine.onSample(
-        point: _northOf(start, 800),
-        speedMetersPerSecond: 14.0,
-        timestamp: t0.add(const Duration(seconds: 70)),
-      );
-      expect(update.state, AutoRideRecorderState.buffering);
+        // Rider parks at café (< 1.0 m/s) and stays stationary for 10 minutes.
+        update = machine.onSample(
+          point: _northOf(start, 2000),
+          speedMetersPerSecond: 0.0,
+          timestamp: t0.add(const Duration(minutes: 6)),
+        );
+        expect(update.state, AutoRideRecorderState.paused);
 
-      // 1100 m -> promotes to recording AND backfills all 4 buffered points!
-      update = machine.onSample(
-        point: _northOf(start, 1100),
-        speedMetersPerSecond: 15.0,
-        timestamp: t0.add(const Duration(seconds: 90)),
-      );
-      expect(update.state, AutoRideRecorderState.recording);
-      expect(update.promotedToRecording, isTrue);
-      expect(update.backfilledStartPoints, hasLength(4));
-      expect(update.backfilledStartPoints.first.latitude, start.latitude);
-      expect(update.recordedPoints, hasLength(4));
-      expect(update.recordedDistanceMeters, greaterThanOrEqualTo(1000));
+        update = machine.onSample(
+          point: _northOf(start, 2000),
+          speedMetersPerSecond: 0.0,
+          timestamp: t0.add(const Duration(minutes: 15, seconds: 59)),
+        );
+        expect(update.state, AutoRideRecorderState.paused);
+        expect(update.shouldFinalise, isFalse);
 
-      // Traffic light stop (< 1.0 m/s) for 2 minutes -> pauses, does NOT finalise.
-      update = machine.onSample(
-        point: _northOf(start, 1500),
-        speedMetersPerSecond: 0.2,
-        timestamp: t0.add(const Duration(minutes: 2)),
-      );
-      expect(update.state, AutoRideRecorderState.paused);
-      expect(update.shouldFinalise, isFalse);
+        update = machine.onSample(
+          point: _northOf(start, 2000),
+          speedMetersPerSecond: 0.0,
+          timestamp: t0.add(const Duration(minutes: 16)),
+        );
+        expect(update.state, AutoRideRecorderState.readyToFinalise);
+        expect(update.shouldFinalise, isTrue);
 
-      update = machine.onSample(
-        point: _northOf(start, 1500),
-        speedMetersPerSecond: 0.0,
-        timestamp: t0.add(const Duration(minutes: 4)),
-      );
-      expect(update.state, AutoRideRecorderState.paused);
-      expect(update.shouldFinalise, isFalse);
-
-      // Light turns green -> resumes recording cleanly.
-      update = machine.onSample(
-        point: _northOf(start, 1900),
-        speedMetersPerSecond: 12.0,
-        timestamp: t0.add(const Duration(minutes: 5)),
-      );
-      expect(update.state, AutoRideRecorderState.recording);
-      expect(update.shouldFinalise, isFalse);
-
-      // Rider parks at café (< 1.0 m/s) and stays stationary for 10 minutes.
-      update = machine.onSample(
-        point: _northOf(start, 2000),
-        speedMetersPerSecond: 0.0,
-        timestamp: t0.add(const Duration(minutes: 6)),
-      );
-      expect(update.state, AutoRideRecorderState.paused);
-
-      update = machine.onSample(
-        point: _northOf(start, 2000),
-        speedMetersPerSecond: 0.0,
-        timestamp: t0.add(const Duration(minutes: 15, seconds: 59)),
-      );
-      expect(update.state, AutoRideRecorderState.paused);
-      expect(update.shouldFinalise, isFalse);
-
-      update = machine.onSample(
-        point: _northOf(start, 2000),
-        speedMetersPerSecond: 0.0,
-        timestamp: t0.add(const Duration(minutes: 16)),
-      );
-      expect(update.state, AutoRideRecorderState.readyToFinalise);
-      expect(update.shouldFinalise, isTrue);
-
-      final track = machine.consumeFinalisedTrack();
-      expect(track.length, greaterThanOrEqualTo(6));
-      expect(track.first.latitude, start.latitude);
-      expect(machine.state, AutoRideRecorderState.idle);
-    });
+        final track = machine.consumeFinalisedTrack();
+        expect(track.length, greaterThanOrEqualTo(6));
+        expect(track.first.latitude, start.latitude);
+        expect(machine.state, AutoRideRecorderState.idle);
+      },
+    );
 
     test('discards short buffer if rider stops before reaching 1000 m', () {
       final machine = AutoRideRecorderStateMachine(
         settings: const AutoRideRecorderSettings(enabled: true),
       );
-      machine.onSample(
-        point: start,
-        speedMetersPerSecond: 6.0,
-        timestamp: t0,
-      );
+      machine.onSample(point: start, speedMetersPerSecond: 6.0, timestamp: t0);
       machine.onSample(
         point: _northOf(start, 300),
         speedMetersPerSecond: 0.0,

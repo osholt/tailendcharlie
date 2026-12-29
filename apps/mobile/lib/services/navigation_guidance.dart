@@ -298,9 +298,24 @@ class NavigationGuidancePlanner {
     final path = _primaryPath(route.paths);
     if (path.length < 2) return const [];
     final steps = <RouteInstructionStep>[];
-    for (final instruction in collapseManeuvers(route.maneuvers, path: path)) {
+    final instructions = collapseManeuvers(route.maneuvers, path: path);
+    for (final instruction in instructions) {
       if (!instruction.isGuidance) continue;
-      final projection = _project(instruction.position, path);
+      // On a loop the finish also projects onto the first segment. Anchor
+      // only the final arrival before sorting, leaving the rider's progress
+      // and all intermediate stops on their usual forward projections.
+      final atFinish =
+          instruction.kind == ManeuverKind.arrive &&
+          identical(instruction, instructions.last) &&
+          _distance(path.first, path.last) <= 250 &&
+          _distance(instruction.position, path.last) <=
+              stopArrivalToleranceMeters;
+      final projection = atFinish
+          ? _Projection(
+              distanceMeters: _distance(instruction.position, path.last),
+              progressMeters: _pathLength(path),
+            )
+          : _project(instruction.position, path);
       steps.add(
         RouteInstructionStep(
           instruction: instruction,

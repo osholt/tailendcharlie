@@ -317,7 +317,10 @@ class _ServiceWarning extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Card(
-    color: const Color(0xFF2B2115),
+    color: TecColors.surface2,
+    shape: RoundedRectangleBorder(
+      borderRadius: BorderRadius.circular(TecRadius.card),
+    ),
     child: ListTile(
       leading: const Icon(Icons.info_outline, color: TecColors.caution),
       title: const Text('Service limitation'),

@@ -14,39 +14,42 @@ void main() {
   final darkWorstSurface = RouteTrailStyle.darkBasemapSurfaces['motorway']!;
   final darkTypicalSurface = RouteTrailStyle.darkBasemapSurfaces['background']!;
 
-  test('darkBasemapSurfaces stays in sync with MapStyleRepository.darkBasemapPalette', () {
-    Color hex(String value) =>
-        Color(0xFF000000 | int.parse(value.substring(1), radix: 16));
+  test(
+    'darkBasemapSurfaces stays in sync with MapStyleRepository.darkBasemapPalette',
+    () {
+      Color hex(String value) =>
+          Color(0xFF000000 | int.parse(value.substring(1), radix: 16));
 
-    expect(
-      RouteTrailStyle.darkBasemapSurfaces['background'],
-      hex(MapStyleRepository.darkBasemapPalette['background']!),
-    );
-    expect(
-      RouteTrailStyle.darkBasemapSurfaces['residential'],
-      hex(MapStyleRepository.darkBasemapPalette['residential landuse']!),
-    );
-    expect(
-      RouteTrailStyle.darkBasemapSurfaces['water'],
-      hex(MapStyleRepository.darkBasemapPalette['water']!),
-    );
-    expect(
-      RouteTrailStyle.darkBasemapSurfaces['park'],
-      hex(MapStyleRepository.darkBasemapPalette['park']!),
-    );
-    expect(
-      RouteTrailStyle.darkBasemapSurfaces['minor road'],
-      hex(MapStyleRepository.darkBasemapPalette['minor']!),
-    );
-    expect(
-      RouteTrailStyle.darkBasemapSurfaces['major road'],
-      hex(MapStyleRepository.darkBasemapPalette['primary']!),
-    );
-    expect(
-      RouteTrailStyle.darkBasemapSurfaces['motorway'],
-      hex(MapStyleRepository.darkBasemapPalette['motorway']!),
-    );
-  });
+      expect(
+        RouteTrailStyle.darkBasemapSurfaces['background'],
+        hex(MapStyleRepository.darkBasemapPalette['background']!),
+      );
+      expect(
+        RouteTrailStyle.darkBasemapSurfaces['residential'],
+        hex(MapStyleRepository.darkBasemapPalette['residential landuse']!),
+      );
+      expect(
+        RouteTrailStyle.darkBasemapSurfaces['water'],
+        hex(MapStyleRepository.darkBasemapPalette['water']!),
+      );
+      expect(
+        RouteTrailStyle.darkBasemapSurfaces['park'],
+        hex(MapStyleRepository.darkBasemapPalette['park']!),
+      );
+      expect(
+        RouteTrailStyle.darkBasemapSurfaces['minor road'],
+        hex(MapStyleRepository.darkBasemapPalette['minor']!),
+      );
+      expect(
+        RouteTrailStyle.darkBasemapSurfaces['major road'],
+        hex(MapStyleRepository.darkBasemapPalette['primary']!),
+      );
+      expect(
+        RouteTrailStyle.darkBasemapSurfaces['motorway'],
+        hex(MapStyleRepository.darkBasemapPalette['motorway']!),
+      );
+    },
+  );
 
   test('the reference contrast ratios in the palette docs are accurate', () {
     // The documented table, line by line: dark worst, dark typical, casing.

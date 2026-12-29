@@ -355,9 +355,7 @@ class TouringTripBundle {
       throw FormatException('Touring trip bundle is not valid JSON: $error');
     }
     if (decoded is! Map) {
-      throw const FormatException(
-        'Touring trip bundle must be a JSON object.',
-      );
+      throw const FormatException('Touring trip bundle must be a JSON object.');
     }
     return TouringTripBundle.fromJson(Map<String, Object?>.from(decoded));
   }
@@ -387,11 +385,20 @@ class TouringTripBundle {
     if (rawTrip is! Map) {
       throw const FormatException('Touring trip bundle is missing trip data.');
     }
+    final parsedTrip = TouringTrip.fromJson(Map<String, Object?>.from(rawTrip));
+    // Downloaded map tiles never travel inside a shared JSON bundle; reset
+    // offline readiness so the receiving phone downloads its own corridors.
+    final importedTrip = parsedTrip.copyWith(
+      days: [
+        for (final day in parsedTrip.days)
+          day.offlineMapReady ? day.copyWith(offlineMapReady: false) : day,
+      ],
+    );
     return TouringTripBundle(
       schemaVersion: version!,
       exportedAt: _requiredDateTime(json, 'exportedAt'),
       exportedBy: _optionalString(json['exportedBy']),
-      trip: TouringTrip.fromJson(Map<String, Object?>.from(rawTrip)),
+      trip: importedTrip,
     );
   }
 }

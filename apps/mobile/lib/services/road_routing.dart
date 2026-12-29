@@ -1397,8 +1397,9 @@ class ValhallaMotorcycleRoutingService
           double? exitBearing;
           int? exitIndex;
           if (pairedExit != null && pairedExit['begin_shape_index'] is num) {
-            exitIndex = (offset + (pairedExit['begin_shape_index'] as num).toInt())
-                .clamp(0, route.length - 1);
+            exitIndex =
+                (offset + (pairedExit['begin_shape_index'] as num).toInt())
+                    .clamp(0, route.length - 1);
             exitBearing =
                 _bearingLeaving(route, exitIndex) ??
                 OsrmRoadRoutingService._bearing(pairedExit['bearing_after']);
@@ -1849,9 +1850,7 @@ List<DestinationMatch> _rankMatchesByProximity(
       ).compareTo(_distanceMeters(reference, second.$2.point));
       return byDistance != 0 ? byDistance : first.$1.compareTo(second.$1);
     });
-  return List<DestinationMatch>.unmodifiable(
-    indexed.map((entry) => entry.$2),
-  );
+  return List<DestinationMatch>.unmodifiable(indexed.map((entry) => entry.$2));
 }
 
 String _biasedCacheKey(String normalizedQuery, GeoPoint? near) => near == null

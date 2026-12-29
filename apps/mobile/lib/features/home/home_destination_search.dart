@@ -43,6 +43,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../../app/tec_theme.dart';
 import '../map/destination_search_field.dart';
 import '../map/place_memory_panel.dart';
 import '../map/place_search_sheet.dart';
@@ -195,6 +196,7 @@ class _HomeDestinationSearchSheetState
   final _controller = TextEditingController();
   List<DestinationMatch>? _results;
   bool _searching = false;
+  int _queryRevision = 0;
   String? _error;
   PlaceMemory? _memory;
   PlaceMemoryActions? _actions;
@@ -211,7 +213,15 @@ class _HomeDestinationSearchSheetState
   /// Filters the saved places and history as the rider types. Local only: the
   /// search itself still waits for the rider to submit it.
   void _onTyped() {
-    if (_controller.text != _typed) setState(() => _typed = _controller.text);
+    if (_controller.text == _typed) return;
+    setState(() {
+      _typed = _controller.text;
+      // Invalidate in-flight results even if the rider retypes the same query.
+      _queryRevision++;
+      _searching = false;
+      _results = null;
+      _error = null;
+    });
   }
 
   Future<void> _openMemory() async {
@@ -262,8 +272,10 @@ class _HomeDestinationSearchSheetState
   Future<void> _search() async {
     final query = _controller.text.trim();
     if (query.isEmpty || _searching) return;
+    final revision = _queryRevision;
     setState(() {
       _searching = true;
+      _results = null;
       _error = null;
     });
     try {
@@ -272,18 +284,19 @@ class _HomeDestinationSearchSheetState
         query,
         near: widget.currentPoint,
       );
-      if (!mounted) return;
+      if (!mounted || revision != _queryRevision) return;
       setState(() {
-        _results = results;
-        // Said rather than shown as an empty list: "nothing found" and "not
-        // searched yet" look identical otherwise.
+        _searching = false;
+        _results = results.isEmpty ? null : results;
         _error = results.isEmpty ? 'Nothing found for “$query”.' : null;
       });
     } on Object catch (error) {
-      if (!mounted) return;
-      setState(() => _error = _readable(error));
-    } finally {
-      if (mounted) setState(() => _searching = false);
+      if (!mounted || revision != _queryRevision) return;
+      setState(() {
+        _searching = false;
+        _results = null;
+        _error = _readable(error);
+      });
     }
   }
 
@@ -331,7 +344,8 @@ class _HomeDestinationSearchSheetState
   @override
   Widget build(BuildContext context) {
     final results = _results;
-    return Padding(
+    return Container(
+      height: MediaQuery.sizeOf(context).height * .92,
       padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
       child: Column(
         mainAxisSize: MainAxisSize.min,
@@ -370,7 +384,7 @@ class _HomeDestinationSearchSheetState
                 'Your location is not known yet. Choose a destination anyway: '
                 'the route starts from you once you are found, or from a start '
                 'you choose.',
-                style: TextStyle(color: Color(0xFFFFB59A), fontSize: 13),
+                style: TextStyle(color: TecColors.caution, fontSize: 13),
               ),
             ),
           if (_error case final message?)
@@ -379,123 +393,135 @@ class _HomeDestinationSearchSheetState
               child: Text(
                 key: const Key('home-search-error'),
                 message,
-                style: const TextStyle(color: Color(0xFFFF8A6B), fontSize: 13),
+                style: const TextStyle(
+                  color: TecColors.dangerText,
+                  fontSize: 13,
+                ),
               ),
             ),
-          Flexible(
-            child: ListView(
-              shrinkWrap: true,
-              children: [
-                if (results != null)
-                  for (final match in results)
-                    ListTile(
-                      key: Key('home-search-result-${match.label}'),
-                      leading: const Icon(Icons.place_outlined),
-                      title: Text(match.label),
-                      onTap: () => _choose(match),
-                      trailing: _actions == null
-                          ? null
-                          : IconButton(
-                              key: Key('home-search-save-${match.label}'),
-                              tooltip: 'Save this place',
-                              icon: const Icon(Icons.bookmark_add_outlined),
-                              onPressed: () => unawaited(
-                                _actions!.saveAs(
-                                  context,
-                                  RidePlanPlace.fromSearchResult(
-                                    label: match.label,
-                                    point: match.point,
+          Expanded(
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  if (results != null)
+                    for (final match in results)
+                      ListTile(
+                        key: Key('home-search-result-${match.label}'),
+                        leading: const Icon(Icons.place_outlined),
+                        title: Text(match.label),
+                        onTap: () => _choose(match),
+                        trailing: _actions == null
+                            ? null
+                            : IconButton(
+                                key: Key('home-search-save-${match.label}'),
+                                tooltip: 'Save this place',
+                                icon: const Icon(Icons.bookmark_add_outlined),
+                                onPressed: () => unawaited(
+                                  _actions!.saveAs(
+                                    context,
+                                    RidePlanPlace.fromSearchResult(
+                                      label: match.label,
+                                      point: match.point,
+                                    ),
                                   ),
                                 ),
                               ),
-                            ),
+                      ),
+                  if (_actions case final actions?)
+                    PlaceMemoryPanel(
+                      actions: actions,
+                      query: _typed,
+                      keyPrefix: 'home-search',
+                      onPickSaved: (saved) => _chooseKnown(saved.toPlanPlace()),
+                      onPickRecent: (recent) {
+                        unawaited(_memory?.remember(recent.toPlanPlace()));
+                        _chooseKnown(recent.toPlanPlace());
+                      },
                     ),
-                if (_actions case final actions?)
-                  PlaceMemoryPanel(
-                    actions: actions,
+                  LocalPoiSearchPanel(
                     query: _typed,
                     keyPrefix: 'home-search',
-                    onPickSaved: (saved) => _chooseKnown(saved.toPlanPlace()),
-                    onPickRecent: (recent) {
-                      unawaited(_memory?.remember(recent.toPlanPlace()));
-                      _chooseKnown(recent.toPlanPlace());
+                    near: widget.currentPoint,
+                    bikerPlaces: widget.bikerPlaces,
+                    discoveries: widget.discoveries,
+                    actions: _actions,
+                    onPickPlace: (place) {
+                      unawaited(_memory?.remember(place));
+                      _chooseKnown(place);
                     },
                   ),
-                LocalPoiSearchPanel(
-                  query: _typed,
-                  keyPrefix: 'home-search',
-                  near: widget.currentPoint,
-                  bikerPlaces: widget.bikerPlaces,
-                  discoveries: widget.discoveries,
-                  actions: _actions,
-                  onPickPlace: (place) {
-                    unawaited(_memory?.remember(place));
-                    _chooseKnown(place);
-                  },
-                ),
-                const Divider(height: 12),
-                // Searching for "petrol" would ask the geocoder for a place
-                // called that. This asks the bundled station map instead, for
-                // the rider's own fuel, ranked by distance and price (#951).
-                if (widget.fuelSearchLabel case final label?)
-                  ListTile(
-                    key: const Key('home-search-fuel-stop'),
-                    leading: Icon(
-                      label == 'Navigate to charger'
-                          ? Icons.ev_station_outlined
-                          : Icons.local_gas_station_outlined,
+                  const Divider(height: 12),
+                  // Searching for "petrol" would ask the geocoder for a place
+                  // called that. This asks the bundled station map instead, for
+                  // the rider's own fuel, ranked by distance and price (#951).
+                  if (widget.fuelSearchLabel case final label?)
+                    ListTile(
+                      key: const Key('home-search-fuel-stop'),
+                      leading: Icon(
+                        label == 'Navigate to charger'
+                            ? Icons.ev_station_outlined
+                            : Icons.local_gas_station_outlined,
+                      ),
+                      title: Text(label),
+                      subtitle: const Text(
+                        'Nearby, or ahead on the route you are riding',
+                      ),
+                      onTap: () => Navigator.of(context).pop(
+                        const HomeSearchHandoff(HomeSearchHandoffKind.fuelStop),
+                      ),
                     ),
-                    title: Text(label),
+                  ListTile(
+                    key: const Key('home-search-circular-ride'),
+                    leading: const Icon(Icons.roundabout_right_outlined),
+                    title: const Text('Create a circular ride'),
                     subtitle: const Text(
-                      'Nearby, or ahead on the route you are riding',
+                      'Choose distance, direction, stops and road preferences',
                     ),
                     onTap: () => Navigator.of(context).pop(
-                      const HomeSearchHandoff(HomeSearchHandoffKind.fuelStop),
+                      const HomeSearchHandoff(
+                        HomeSearchHandoffKind.circularRide,
+                      ),
                     ),
                   ),
-                ListTile(
-                  key: const Key('home-search-circular-ride'),
-                  leading: const Icon(Icons.roundabout_right_outlined),
-                  title: const Text('Create a circular ride'),
-                  subtitle: const Text(
-                    'Choose distance, direction, stops and road preferences',
-                  ),
-                  onTap: () => Navigator.of(context).pop(
-                    const HomeSearchHandoff(HomeSearchHandoffKind.circularRide),
-                  ),
-                ),
-                // The code-driven ways in, named in words beside the search
-                // rather than behind it. #431 asked for these specifically.
-                ListTile(
-                  key: const Key('home-search-planned-code'),
-                  leading: const Icon(Icons.route_outlined),
-                  title: const Text('Recall a planned route'),
-                  subtitle: const Text('With a code from the web planner'),
-                  onTap: () => Navigator.of(context).pop(
-                    const HomeSearchHandoff(
-                      HomeSearchHandoffKind.plannedRouteCode,
+                  // The code-driven ways in, named in words beside the search
+                  // rather than behind it. #431 asked for these specifically.
+                  ListTile(
+                    key: const Key('home-search-planned-code'),
+                    leading: const Icon(Icons.route_outlined),
+                    title: const Text('Recall a planned route'),
+                    subtitle: const Text('With a code from the web planner'),
+                    onTap: () => Navigator.of(context).pop(
+                      const HomeSearchHandoff(
+                        HomeSearchHandoffKind.plannedRouteCode,
+                      ),
                     ),
                   ),
-                ),
-                ListTile(
-                  key: const Key('home-search-join-code'),
-                  leading: const Icon(Icons.group_add_outlined),
-                  title: const Text('Join a ride with a code'),
-                  subtitle: const Text('Six digits from whoever is leading'),
-                  onTap: () => Navigator.of(context).pop(
-                    const HomeSearchHandoff(HomeSearchHandoffKind.joinWithCode),
+                  ListTile(
+                    key: const Key('home-search-join-code'),
+                    leading: const Icon(Icons.group_add_outlined),
+                    title: const Text('Join a ride with a code'),
+                    subtitle: const Text('Six digits from whoever is leading'),
+                    onTap: () => Navigator.of(context).pop(
+                      const HomeSearchHandoff(
+                        HomeSearchHandoffKind.joinWithCode,
+                      ),
+                    ),
                   ),
-                ),
-                ListTile(
-                  key: const Key('home-search-stored-route'),
-                  leading: const Icon(Icons.bookmark_outline),
-                  title: const Text('A route already on this phone'),
-                  subtitle: const Text('Previous rides and recorded routes'),
-                  onTap: () => Navigator.of(context).pop(
-                    const HomeSearchHandoff(HomeSearchHandoffKind.storedRoute),
+                  ListTile(
+                    key: const Key('home-search-stored-route'),
+                    leading: const Icon(Icons.bookmark_outline),
+                    title: const Text('A route already on this phone'),
+                    subtitle: const Text('Previous rides and recorded routes'),
+                    onTap: () => Navigator.of(context).pop(
+                      const HomeSearchHandoff(
+                        HomeSearchHandoffKind.storedRoute,
+                      ),
+                    ),
                   ),
-                ),
-              ],
+                ],
+              ),
             ),
           ),
         ],

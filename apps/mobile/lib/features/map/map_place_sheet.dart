@@ -210,8 +210,14 @@ class _MapPlaceSheetState extends State<MapPlaceSheet> {
     super.dispose();
   }
 
+  /// Saving is one tap. Taking a place out of My places loses its notes too, so
+  /// that asks first.
   Future<void> _toggleSave() async {
     final wanted = !_saved;
+    if (!wanted && !await confirmDeletePlace(context, widget.data.title)) {
+      return;
+    }
+    if (!mounted) return;
     setState(() {
       _saving = true;
       _error = null;
@@ -268,21 +274,8 @@ class _MapPlaceSheetState extends State<MapPlaceSheet> {
     final theme = Theme.of(context);
     final url = data.externalUrl;
     final more = [
-      if (widget.onSubmitPublicSuggestion != null) _buildSuggestion(theme),
-      if (widget.onShareWithGroup case final share?)
-        _MoreAction(
-          key: const Key('place-share-group'),
-          icon: Icons.groups_outlined,
-          label: 'Share with group',
-          onTap: share,
-        ),
-      if (url != null && widget.onOpenLink != null)
-        _MoreAction(
-          key: const Key('place-open-link'),
-          icon: Icons.open_in_new,
-          label: 'Open website',
-          onTap: () => widget.onOpenLink!(url),
-        ),
+      // The rider's own copy first. What is sent to the public map comes after
+      // it, so the two are not taken for each other.
       if (data.kind == MapPlaceKind.personal) ...[
         if (widget.onEdit case final edit?)
           _MoreAction(
@@ -299,6 +292,21 @@ class _MapPlaceSheetState extends State<MapPlaceSheet> {
             onTap: _delete,
           ),
       ],
+      if (widget.onSubmitPublicSuggestion != null) _buildSuggestion(theme),
+      if (widget.onShareWithGroup case final share?)
+        _MoreAction(
+          key: const Key('place-share-group'),
+          icon: Icons.groups_outlined,
+          label: 'Share with group',
+          onTap: share,
+        ),
+      if (url != null && widget.onOpenLink != null)
+        _MoreAction(
+          key: const Key('place-open-link'),
+          icon: Icons.open_in_new,
+          label: 'Open website',
+          onTap: () => widget.onOpenLink!(url),
+        ),
     ];
     return SafeArea(
       child: Padding(
@@ -496,7 +504,10 @@ Future<bool> confirmDeletePlace(BuildContext context, String name) async =>
       context: context,
       builder: (dialogContext) => AlertDialog(
         title: const Text('Delete this place?'),
-        content: Text('“$name” will be removed from My places.'),
+        content: Text(
+          '“$name” will be removed from My places, with any notes on it. '
+          'This cannot be undone.',
+        ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(dialogContext, false),
@@ -504,6 +515,10 @@ Future<bool> confirmDeletePlace(BuildContext context, String name) async =>
           ),
           FilledButton(
             key: const Key('confirm-delete-place'),
+            style: FilledButton.styleFrom(
+              backgroundColor: TecColors.danger,
+              foregroundColor: TecColors.onDanger,
+            ),
             onPressed: () => Navigator.pop(dialogContext, true),
             child: const Text('Delete'),
           ),

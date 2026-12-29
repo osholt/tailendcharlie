@@ -49,45 +49,55 @@ void main() {
     }
   });
 
-  test('followers and safety features stay unlocked when monetisation is on', () {
-    final service = LocalEntitlementService(
-      monetisationEnabled: true,
-      initialTier: TecSubscriptionTier.free,
-    );
+  test(
+    'followers and safety features stay unlocked when monetisation is on',
+    () {
+      final service = LocalEntitlementService(
+        monetisationEnabled: true,
+        initialTier: TecSubscriptionTier.free,
+      );
 
-    for (final feature in alwaysFree) {
-      final result = service.gate(feature);
-      expect(result.allowed, isTrue, reason: feature.name);
-      expect(result.reason, EntitlementDenialReason.none, reason: feature.name);
-    }
+      for (final feature in alwaysFree) {
+        final result = service.gate(feature);
+        expect(result.allowed, isTrue, reason: feature.name);
+        expect(
+          result.reason,
+          EntitlementDenialReason.none,
+          reason: feature.name,
+        );
+      }
 
-    expect(service.isUnlocked(TecFeature.groupRideJoinAndLead), isTrue);
-    expect(service.isUnlocked(TecFeature.markerDropOffSystem), isTrue);
-    expect(service.isUnlocked(TecFeature.safetyAlertsAndSos), isTrue);
-    expect(service.isUnlocked(TecFeature.soloNavigation), isTrue);
-  });
+      expect(service.isUnlocked(TecFeature.groupRideJoinAndLead), isTrue);
+      expect(service.isUnlocked(TecFeature.markerDropOffSystem), isTrue);
+      expect(service.isUnlocked(TecFeature.safetyAlertsAndSos), isTrue);
+      expect(service.isUnlocked(TecFeature.soloNavigation), isTrue);
+    },
+  );
 
-  test('Pro features lock only when monetisation is on and the rider is free', () {
-    final locked = LocalEntitlementService(
-      monetisationEnabled: true,
-      initialTier: TecSubscriptionTier.free,
-    );
-    for (final feature in proFeatures) {
-      final result = locked.gate(feature);
-      expect(result.allowed, isFalse, reason: feature.name);
-      expect(result.reason, EntitlementDenialReason.requiresPro);
-    }
+  test(
+    'Pro features lock only when monetisation is on and the rider is free',
+    () {
+      final locked = LocalEntitlementService(
+        monetisationEnabled: true,
+        initialTier: TecSubscriptionTier.free,
+      );
+      for (final feature in proFeatures) {
+        final result = locked.gate(feature);
+        expect(result.allowed, isFalse, reason: feature.name);
+        expect(result.reason, EntitlementDenialReason.requiresPro);
+      }
 
-    final beta = LocalEntitlementService(monetisationEnabled: false);
-    for (final feature in [...alwaysFree, ...proFeatures]) {
-      expect(beta.isUnlocked(feature), isTrue, reason: feature.name);
-    }
+      final beta = LocalEntitlementService(monetisationEnabled: false);
+      for (final feature in [...alwaysFree, ...proFeatures]) {
+        expect(beta.isUnlocked(feature), isTrue, reason: feature.name);
+      }
 
-    locked.setDebugOverride(TecSubscriptionTier.pro);
-    for (final feature in proFeatures) {
-      expect(locked.isUnlocked(feature), isTrue, reason: feature.name);
-    }
-  });
+      locked.setDebugOverride(TecSubscriptionTier.pro);
+      for (final feature in proFeatures) {
+        expect(locked.isUnlocked(feature), isTrue, reason: feature.name);
+      }
+    },
+  );
 
   test('free personal places stop at 25 only after monetisation is on', () {
     final beta = LocalEntitlementService(monetisationEnabled: false);
@@ -109,93 +119,105 @@ void main() {
     expect(live.gatePersonalPoiSave(currentCount: 80).allowed, isTrue);
   });
 
-  test('paywall is refused whenever the rider is moving, joining, in SOS or marking', () {
-    expect(
-      canPresentPaywall(
-        isMoving: false,
-        isJoiningGroup: false,
-        isEmergencyActive: false,
-        isInMarkerMode: false,
-      ),
-      isTrue,
-    );
-    expect(
-      canPresentPaywall(
-        isMoving: true,
-        isJoiningGroup: false,
-        isEmergencyActive: false,
-        isInMarkerMode: false,
-      ),
-      isFalse,
-    );
-    expect(
-      canPresentPaywall(
-        isMoving: false,
-        isJoiningGroup: true,
-        isEmergencyActive: false,
-        isInMarkerMode: false,
-      ),
-      isFalse,
-    );
-    expect(
-      canPresentPaywall(
-        isMoving: false,
-        isJoiningGroup: false,
-        isEmergencyActive: true,
-        isInMarkerMode: false,
-      ),
-      isFalse,
-    );
-    expect(
-      canPresentPaywall(
-        isMoving: false,
-        isJoiningGroup: false,
-        isEmergencyActive: false,
-        isInMarkerMode: true,
-      ),
-      isFalse,
-    );
-    expect(
-      canPresentPaywall(
-        isMoving: true,
-        isJoiningGroup: true,
-        isEmergencyActive: true,
-        isInMarkerMode: true,
-      ),
-      isFalse,
-    );
-  });
+  test(
+    'paywall is refused whenever the rider is moving, joining, in SOS or marking',
+    () {
+      expect(
+        canPresentPaywall(
+          isMoving: false,
+          isJoiningGroup: false,
+          isEmergencyActive: false,
+          isInMarkerMode: false,
+        ),
+        isTrue,
+      );
+      expect(
+        canPresentPaywall(
+          isMoving: true,
+          isJoiningGroup: false,
+          isEmergencyActive: false,
+          isInMarkerMode: false,
+        ),
+        isFalse,
+      );
+      expect(
+        canPresentPaywall(
+          isMoving: false,
+          isJoiningGroup: true,
+          isEmergencyActive: false,
+          isInMarkerMode: false,
+        ),
+        isFalse,
+      );
+      expect(
+        canPresentPaywall(
+          isMoving: false,
+          isJoiningGroup: false,
+          isEmergencyActive: true,
+          isInMarkerMode: false,
+        ),
+        isFalse,
+      );
+      expect(
+        canPresentPaywall(
+          isMoving: false,
+          isJoiningGroup: false,
+          isEmergencyActive: false,
+          isInMarkerMode: true,
+        ),
+        isFalse,
+      );
+      expect(
+        canPresentPaywall(
+          isMoving: true,
+          isJoiningGroup: true,
+          isEmergencyActive: true,
+          isInMarkerMode: true,
+        ),
+        isFalse,
+      );
+    },
+  );
 
-  test('restore and refresh read the store and keep the debug override', () async {
-    final store = MemoryEntitlementStore(tier: TecSubscriptionTier.free);
-    final service = LocalEntitlementService(
-      store: store,
-      monetisationEnabled: true,
-    );
+  test(
+    'restore and refresh read the store and keep the debug override',
+    () async {
+      final store = MemoryEntitlementStore(tier: TecSubscriptionTier.free);
+      final service = LocalEntitlementService(
+        store: store,
+        monetisationEnabled: true,
+      );
 
-    store.tier = TecSubscriptionTier.pro;
-    await service.restorePurchases();
-    expect(store.restoreCount, 1);
-    expect(store.refreshCount, 1);
-    expect(service.tier, TecSubscriptionTier.pro);
+      store.tier = TecSubscriptionTier.pro;
+      await service.restorePurchases();
+      expect(store.restoreCount, 1);
+      expect(store.refreshCount, 1);
+      expect(service.tier, TecSubscriptionTier.pro);
 
-    service.setDebugOverride(TecSubscriptionTier.free);
-    store.tier = TecSubscriptionTier.pro;
-    await service.refresh();
-    expect(service.tier, TecSubscriptionTier.free);
-    expect(service.debugOverride, TecSubscriptionTier.free);
+      service.setDebugOverride(TecSubscriptionTier.free);
+      store.tier = TecSubscriptionTier.pro;
+      await service.refresh();
+      expect(service.tier, TecSubscriptionTier.free);
+      expect(service.debugOverride, TecSubscriptionTier.free);
 
-    service.setDebugOverride(null);
-    expect(service.tier, TecSubscriptionTier.pro);
-  });
+      service.setDebugOverride(null);
+      expect(service.tier, TecSubscriptionTier.pro);
+    },
+  );
 
   test('TecEntitlements facade mirrors the local service', () async {
     final entitlements = TecEntitlements(
       service: LocalEntitlementService(monetisationEnabled: false),
     );
-    expect(entitlements.isUnlocked(TecFeature.circularAndAdvancedRouting), isTrue);
+    expect(
+      entitlements.isUnlocked(TecFeature.circularAndAdvancedRouting),
+      isTrue,
+    );
     entitlements.setMonetisationEnabled(true);
-    expect(entitlements.isUnlocked(TecFeature.circularAndAdvancedRouting), isFalse);
+    expect(
+      entitlements.isUnlocked(TecFeature.circularAndAdvancedRouting),
+      isFalse,
+    );
     expect(entitlements.isUnlocked(TecFeature.groupRideJoinAndLead), isTrue);
     entitlements.dispose();
   });

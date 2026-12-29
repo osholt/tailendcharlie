@@ -1026,8 +1026,10 @@ class _RouteReviewScreenState extends State<RouteReviewScreen> {
     final add = await showModalBottomSheet<bool>(
       context: context,
       showDragHandle: true,
+      isScrollControlled: true,
+      useSafeArea: true,
       builder: (sheetContext) => SafeArea(
-        child: Padding(
+        child: SingleChildScrollView(
           padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
           child: Column(
             mainAxisSize: MainAxisSize.min,
@@ -1112,8 +1114,10 @@ class _RouteReviewScreenState extends State<RouteReviewScreen> {
     final add = await showModalBottomSheet<bool>(
       context: context,
       showDragHandle: true,
+      isScrollControlled: true,
+      useSafeArea: true,
       builder: (sheetContext) => SafeArea(
-        child: Padding(
+        child: SingleChildScrollView(
           padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
           child: Column(
             mainAxisSize: MainAxisSize.min,
@@ -1276,6 +1280,7 @@ class _RouteReviewScreenState extends State<RouteReviewScreen> {
       context: context,
       showDragHandle: true,
       isScrollControlled: true,
+      useSafeArea: true,
       builder: (sheetContext) => SafeArea(
         child: ListView(
           key: const Key('marker-plan-candidates'),
@@ -1426,11 +1431,12 @@ class _RouteReviewScreenState extends State<RouteReviewScreen> {
                   icon: Icons.schedule,
                   label: _durationLabel(calibratedDuration),
                 ),
-              // The same score, thresholds and wording the web
-              // planner shows for the same geometry (#46, #182).
+              // The same score and thresholds the web planner uses for the same
+              // geometry (#46, #182), in words only: degrees per kilometre
+              // means nothing to a rider choosing a road.
               _SummaryItem(
                 icon: Icons.moving,
-                label: RouteTwistiness.describe(
+                label: _twistinessLabel(
                   twistinessScore ??
                       RouteTwistiness.score(
                         previewPaths
@@ -1458,6 +1464,9 @@ class _RouteReviewScreenState extends State<RouteReviewScreen> {
     );
     final landscape =
         MediaQuery.orientationOf(context) == Orientation.landscape;
+    // A phone held sideways has no height to share between the map and the
+    // details. A tablet does.
+    final sideBySide = landscape && MediaQuery.sizeOf(context).height < 500;
     final hasSecondaryActions =
         widget.canGenerateAlternative ||
         (canEditStops && plan == null) ||
@@ -1585,7 +1594,11 @@ class _RouteReviewScreenState extends State<RouteReviewScreen> {
               ),
       ),
       body: SafeArea(
-        child: Column(
+        // A Flex that turns rather than a Row or a Column, so that the map is
+        // not built again when the phone is.
+        child: Flex(
+          key: const Key('route-review-body'),
+          direction: sideBySide ? Axis.horizontal : Axis.vertical,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Expanded(
@@ -1596,9 +1609,7 @@ class _RouteReviewScreenState extends State<RouteReviewScreen> {
                     child: ColoredBox(
                       color: TecColors.background,
                       child: allPoints.isEmpty
-                          ? const Center(
-                              child: Text('No route geometry to review.'),
-                            )
+                          ? const Center(child: Text('No route to review yet.'))
                           : basemapConfiguration.usesMapLibre
                           ? ResolvedRouteMapPreview(
                               key: const Key('route-review-map'),
@@ -2005,7 +2016,8 @@ class _RouteReviewScreenState extends State<RouteReviewScreen> {
                                 '$maneuverCount turn '
                                 'instruction${maneuverCount == 1 ? '' : 's'}',
                           ),
-                        if (route.maneuvers.isNotEmpty)
+                        // Never "0": a solo ride has no markers to place.
+                        if (markerPlan.likelyMarkers.isNotEmpty)
                           _SummaryItem(
                             icon: Icons.person_pin_circle_outlined,
                             label:
@@ -2040,7 +2052,7 @@ class _RouteReviewScreenState extends State<RouteReviewScreen> {
                       !basemapConfiguration.usesLegacyRaster) ...[
                     const SizedBox(height: 10),
                     const Text(
-                      'Route-only preview: geometry and pins remain available without map tiles.',
+                      'No background map here. The route and its pins are still shown.',
                       style: TextStyle(color: TecColors.textMuted),
                     ),
                   ],
@@ -2306,7 +2318,7 @@ class _RouteReviewScreenState extends State<RouteReviewScreen> {
                           const Align(
                             alignment: Alignment.centerLeft,
                             child: Text(
-                              'This imported route has geometry but no named waypoints.',
+                              'This imported route has no named stops.',
                               style: TextStyle(color: TecColors.textMuted),
                             ),
                           )
@@ -2354,6 +2366,7 @@ class _RouteReviewScreenState extends State<RouteReviewScreen> {
                       route: _route,
                       duration: calibratedDuration,
                       countryCodes: _verification?.countryCodes ?? const [],
+                      distanceUnit: distanceUnit,
                     ),
                   ],
                   const SizedBox(height: 18),
@@ -2531,21 +2544,24 @@ List<RouteWaypoint> _reviewWaypoints(ImportedRoute route) {
     return [
       RouteWaypoint(
         point: first,
-        description: 'Derived from imported route geometry.',
+        description: 'Taken from the imported route line.',
       ),
     ];
   }
   return [
     RouteWaypoint(
       point: first,
-      description: 'Derived from imported route geometry.',
+      description: 'Taken from the imported route line.',
     ),
     RouteWaypoint(
       point: last,
-      description: 'Derived from imported route geometry.',
+      description: 'Taken from the imported route line.',
     ),
   ];
 }
+
+String _twistinessLabel(double score) =>
+    score.isFinite && score >= 0 ? RouteTwistiness.label(score) : '—';
 
 String _durationLabel(Duration duration) {
   final minutes = (duration.inSeconds / 60).round();
@@ -2605,22 +2621,18 @@ class _WarningCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Container(
-    padding: const EdgeInsets.all(12),
+    padding: const EdgeInsets.all(TecSize.margin),
     decoration: BoxDecoration(
-      color: const Color(0xFF2A2115),
-      borderRadius: BorderRadius.circular(12),
-      border: Border.all(color: const Color(0xFF7A5A2B)),
+      color: TecColors.surface2,
+      borderRadius: BorderRadius.circular(TecRadius.card),
     ),
     child: Row(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        const Icon(Icons.warning_amber, color: Color(0xFFFFC857)),
+        const Icon(Icons.warning_amber, color: TecColors.caution),
         const SizedBox(width: 10),
         Expanded(
-          child: Text(
-            warning,
-            style: const TextStyle(color: Color(0xFFFFD89A)),
-          ),
+          child: Text(warning, style: const TextStyle(color: TecColors.text)),
         ),
       ],
     ),

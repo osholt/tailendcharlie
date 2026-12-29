@@ -14,7 +14,8 @@ import '../services/external_hazard_provider.dart';
 import '../services/hazard_deduplicator.dart';
 import '../services/route_deviation_detector.dart';
 import '../services/leader_track_exemption.dart';
-import '../services/country_road_rules.dart' show EnforcementAlertPolicy;
+import '../services/country_road_rules.dart'
+    show CountryRoadRulesRegistry, EnforcementAlertPolicy;
 import '../services/road_jurisdiction.dart';
 import '../services/situation_event_factory.dart';
 
@@ -27,18 +28,8 @@ export '../services/country_road_rules.dart' show EnforcementAlertPolicy;
 /// boundaries loaded yet must not ask (see
 /// [SituationalAwarenessController.enforcementPolicyAt]).
 EnforcementAlertPolicy enforcementPolicyForCountry(String? countryCode) =>
-    switch (countryCode?.trim().toUpperCase()) {
-      // DE: § 23 Abs. 1c StVO. CH: Art. 98a SVG (formerly Art. 57b).
-      'FR' ||
-      'DE' ||
-      'CH' ||
-      'CY' ||
-      'BA' ||
-      'MK' => EnforcementAlertPolicy.prohibited,
-      // The DGT publishes fixed and section-control radar positions.
-      'ES' => EnforcementAlertPolicy.fixedCamerasOnly,
-      _ => EnforcementAlertPolicy.allowed,
-    };
+    CountryRoadRulesRegistry.lookup(countryCode)?.enforcementPolicy ??
+    EnforcementAlertPolicy.allowed;
 
 class SituationalAwarenessController extends ChangeNotifier {
   SituationalAwarenessController(

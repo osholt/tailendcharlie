@@ -61,6 +61,64 @@ void main() {
     expect(find.text('80 mi north-west circular ride'), findsOneWidget);
   });
 
+  testWidgets('a ride with no markers is told nothing about them', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        home: RouteReviewScreen(
+          route: _route(0.02),
+          distanceUnit: DistanceUnit.miles,
+          basemapConfiguration: const BasemapConfiguration(),
+        ),
+      ),
+    );
+    await tester.pump();
+    expect(find.textContaining('likely marker'), findsNothing);
+    expect(find.textContaining('geometry'), findsNothing);
+    expect(find.textContaining('°/km'), findsNothing);
+  });
+
+  testWidgets('held sideways the map and the details are side by side', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    for (final (size, axis) in [
+      (const Size(844, 390), Axis.horizontal),
+      (const Size(390, 844), Axis.vertical),
+    ]) {
+      tester.view.physicalSize = size;
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: tecTheme(),
+          home: RouteReviewScreen(
+            route: _route(0.02),
+            distanceUnit: DistanceUnit.miles,
+            basemapConfiguration: const BasemapConfiguration(),
+          ),
+        ),
+      );
+      await tester.pump();
+      expect(
+        tester
+            .widget<Flex>(find.byKey(const Key('route-review-body')))
+            .direction,
+        axis,
+      );
+      expect(
+        tester.getSize(find.byType(FlutterMap)).height,
+        greaterThan(size.height / 4),
+      );
+      expect(
+        find.byKey(const Key('confirm-reviewed-route')).hitTestable(),
+        findsOneWidget,
+      );
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    }
+  });
+
   testWidgets('Another replaces the route without closing the review', (
     tester,
   ) async {

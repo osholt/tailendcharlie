@@ -121,9 +121,6 @@ void main() {
     expect(hits.map((p) => p.id), ['near-cafe', 'far-cafe', 'address-only']);
 
     // Alias matching works too.
-    expect(
-      catalogue.search('horseshoe cafe').map((p) => p.id),
-      ['near-cafe'],
-    );
+    expect(catalogue.search('horseshoe cafe').map((p) => p.id), ['near-cafe']);
   });
 }

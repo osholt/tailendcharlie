@@ -16,6 +16,7 @@ import 'package:ride_relay/features/map/discovery_layer_toggles.dart';
 import 'package:ride_relay/features/map/ride_map.dart';
 import 'package:ride_relay/services/basemap_configuration.dart';
 import 'package:ride_relay/services/gpx_import_source.dart';
+import 'package:ride_relay/services/handlebar_controller.dart';
 import 'package:ride_relay/services/offline_tile_cache.dart';
 import 'package:ride_relay/services/rain_lock_controller.dart';
 import 'package:ride_relay/services/received_quick_message.dart';
@@ -64,6 +65,64 @@ void main() {
       await tester.pump();
       expect(rider.sos, 1);
       expect(lock.locked, isTrue, reason: 'asking for help unlocks nothing');
+      await _finish(tester);
+    });
+
+    testWidgets('its pill stands on the dock, clear of the map and of SOS', (
+      tester,
+    ) async {
+      for (final size in const [
+        Size(390, 844),
+        Size(360, 640),
+        Size(844, 390),
+      ]) {
+        final lock = RainLockController();
+        addTearDown(lock.dispose);
+        await _pumpMap(tester, _Rider(), rainLock: lock, size: size);
+        final dock = find.byKey(const Key('ride-dock'));
+        final before = tester.getRect(dock);
+        lock.lock();
+        await tester.pump();
+        await tester.pump();
+        final pill = tester.getRect(find.byKey(const Key('rain-lock-pill')));
+        final sos = tester.getRect(
+          find.byKey(const Key('emergency-alert-button')),
+        );
+        expect(pill.height, 72, reason: '$size');
+        expect(tester.getRect(dock), before, reason: 'the dock stays put');
+        expect(pill.bottom, lessThanOrEqualTo(before.top), reason: '$size');
+        expect(before.top - pill.bottom, lessThan(24), reason: '$size');
+        expect(pill.overlaps(sos), isFalse, reason: '$size');
+        expect(pill.contains(size.center(Offset.zero)), isFalse);
+        tester.takeException();
+        await _finish(tester);
+      }
+    });
+
+    testWidgets('fades what it switches off, and never SOS', (tester) async {
+      final lock = RainLockController();
+      addTearDown(lock.dispose);
+      await _pumpMap(tester, _Rider(), rainLock: lock);
+      double opacityOf(String key) => tester
+          .widgetList<Opacity>(
+            find.ancestor(
+              of: find.descendant(
+                of: find.byKey(Key(key)),
+                matching: find.byType(Text),
+              ),
+              matching: find.byType(Opacity),
+            ),
+          )
+          .fold(1, (total, widget) => total * widget.opacity);
+
+      for (final locked in [false, true, false]) {
+        locked ? lock.lock() : lock.unlock();
+        await tester.pump();
+        for (final key in ['report-sighting-button', 'leave-ride-button']) {
+          expect(opacityOf(key), locked ? 0.45 : 1, reason: '$key $locked');
+        }
+        expect(opacityOf('emergency-alert-button'), 1);
+      }
       await _finish(tester);
     });
 
@@ -164,6 +223,27 @@ void main() {
       await _finish(tester);
     });
 
+    testWidgets('a layout chosen in Settings works on the way back', (
+      tester,
+    ) async {
+      await _pumpMap(tester, _Rider());
+      final camera = _map(tester);
+      final zoom = camera.camera.zoom;
+      final navigator = tester.state<NavigatorState>(find.byType(Navigator));
+      navigator.push(MaterialPageRoute<void>(builder: (_) => const Scaffold()));
+      await tester.pumpAndSettle();
+      final settings = await HandlebarControllerPreferences.load();
+      addTearDown(settings.dispose);
+      await settings.setPreset(HandlebarControllerPreset.disabled);
+      navigator.pop();
+      await tester.pumpAndSettle();
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.minus);
+      await tester.pump();
+      expect(camera.camera.zoom, zoom, reason: 'switched off in Settings');
+      await _finish(tester);
+    });
+
     testWidgets('acknowledge answers the rider asking for help', (
       tester,
     ) async {
@@ -239,10 +319,10 @@ void main() {
       );
       await tester.pump();
       final toggle = find.byKey(const Key('rain-radar-layer-toggle'));
-      expect(tester.widget<CheckboxListTile>(toggle).value, isFalse);
+      expect(tester.widget<SwitchListTile>(toggle).value, isFalse);
       await tester.tap(toggle);
       await tester.pump();
-      expect(tester.widget<CheckboxListTile>(toggle).value, isTrue);
+      expect(tester.widget<SwitchListTile>(toggle).value, isTrue);
       expect(await RainRadarLayerPreference.load(), isTrue);
     });
 

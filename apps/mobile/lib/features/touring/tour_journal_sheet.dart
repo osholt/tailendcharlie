@@ -109,10 +109,10 @@ class _TourJournalSheetState extends State<TourJournalSheet> {
   bool _loading = true;
   String? _loadError;
   bool _savingPin = false;
+  bool _showCoordinates = false;
   String? _formError;
 
   final _noteController = TextEditingController();
-  final _photoPathController = TextEditingController();
   final _countryController = TextEditingController();
   final _elevationController = TextEditingController();
   late final TextEditingController _latController;
@@ -156,7 +156,6 @@ class _TourJournalSheetState extends State<TourJournalSheet> {
   @override
   void dispose() {
     _noteController.dispose();
-    _photoPathController.dispose();
     _countryController.dispose();
     _elevationController.dispose();
     _latController.dispose();
@@ -258,10 +257,17 @@ class _TourJournalSheetState extends State<TourJournalSheet> {
       return;
     }
     final elevationText = _elevationController.text.trim();
-    final elevationMeters = elevationText.isEmpty
-        ? null
-        : double.tryParse(elevationText);
-    final photoPath = _photoPathController.text.trim();
+    double? elevationMeters;
+    if (elevationText.isNotEmpty) {
+      final parsedElevation = double.tryParse(elevationText);
+      if (parsedElevation == null || !parsedElevation.isFinite) {
+        setState(() => _formError = 'Enter a valid elevation value.');
+        return;
+      }
+      elevationMeters = widget.distanceUnit == DistanceUnit.miles
+          ? parsedElevation / _metersToFeet
+          : parsedElevation;
+    }
     final country = _countryController.text.trim();
 
     setState(() {
@@ -282,7 +288,6 @@ class _TourJournalSheetState extends State<TourJournalSheet> {
           elevationMeters: elevationMeters,
         ),
         note: note,
-        localPhotoPath: photoPath.isEmpty ? null : photoPath,
         elevationMeters: elevationMeters,
         countryCode: country.isEmpty ? null : country,
         tags: _selectedTags.toList(growable: false),
@@ -294,7 +299,6 @@ class _TourJournalSheetState extends State<TourJournalSheet> {
         _entries = updated;
         _savingPin = false;
         _noteController.clear();
-        _photoPathController.clear();
         _countryController.clear();
         _elevationController.clear();
         _selectedTags.clear();
@@ -344,155 +348,165 @@ class _TourJournalSheetState extends State<TourJournalSheet> {
     final recap = _recap;
     final formatter = MeasurementFormatter(recap.distanceUnit);
 
-    return Column(
-      key: const Key('tour-journal-sheet'),
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(20, 4, 20, 12),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                'Tour journal & recap',
-                style: Theme.of(context).textTheme.headlineSmall,
-              ),
-              const SizedBox(height: 4),
-              Text(
-                recap.title,
-                style: const TextStyle(color: TecColors.textMuted),
-              ),
-            ],
-          ),
-        ),
-        Expanded(
-          child: _loading
-              ? const Center(child: CircularProgressIndicator())
-              : ListView(
-                  padding: EdgeInsets.fromLTRB(20, 4, 20, 24 + bottomInset),
-                  children: [
-                    if (_loadError != null)
-                      Padding(
-                        padding: const EdgeInsets.only(bottom: 12),
-                        child: Text(
-                          _loadError!,
-                          style: const TextStyle(color: TecColors.dangerText),
-                        ),
-                      ),
-                    _buildRecapCard(recap, formatter),
-                    const SizedBox(height: 20),
-                    SettingsGroup(
-                      title: 'Journal pins (${_entries.length})',
-                      children: [
-                        if (_entries.isEmpty)
-                          const Padding(
-                            padding: EdgeInsets.symmetric(vertical: 8),
-                            child: Text(
-                              'No stop pins yet. Add café stops, passes, or '
-                              'viewpoints below — photos stay strictly on this '
-                              'device.',
-                              style: TextStyle(
-                                color: TecColors.textMuted,
-                                height: 1.4,
-                              ),
-                            ),
-                          )
-                        else
-                          for (var i = 0; i < _entries.length; i += 1) ...[
-                            _buildJournalEntryTile(_entries[i]),
-                            if (i < _entries.length - 1)
-                              const Divider(height: 20),
-                          ],
-                      ],
-                    ),
-                    _buildAddPinForm(),
-                  ],
+    return SafeArea(
+      top: false,
+      child: Column(
+        key: const Key('tour-journal-sheet'),
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(20, 4, 20, 12),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'Tour journal & recap',
+                  style: Theme.of(context).textTheme.headlineSmall,
                 ),
-        ),
-      ],
+                const SizedBox(height: 4),
+                Text(
+                  recap.title,
+                  style: const TextStyle(color: TecColors.textMuted),
+                ),
+              ],
+            ),
+          ),
+          Expanded(
+            child: _loading
+                ? const Center(child: CircularProgressIndicator())
+                : ListView(
+                    padding: EdgeInsets.fromLTRB(20, 4, 20, 24 + bottomInset),
+                    children: [
+                      if (_loadError != null)
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: 12),
+                          child: Text(
+                            _loadError!,
+                            style: const TextStyle(color: TecColors.dangerText),
+                          ),
+                        ),
+                      _buildRecapCard(recap, formatter),
+                      const SizedBox(height: 20),
+                      SettingsGroup(
+                        title: 'Journal pins (${_entries.length})',
+                        surfaceColor: TecColors.surface2,
+                        children: [
+                          if (_entries.isEmpty)
+                            const Padding(
+                              padding: EdgeInsets.symmetric(vertical: 8),
+                              child: Text(
+                                'No stop pins yet. Add café stops, passes, or '
+                                'viewpoints below — photos stay strictly on this '
+                                'device.',
+                                style: TextStyle(
+                                  color: TecColors.textMuted,
+                                  height: 1.4,
+                                ),
+                              ),
+                            )
+                          else
+                            for (var i = 0; i < _entries.length; i += 1) ...[
+                              _buildJournalEntryTile(_entries[i]),
+                              if (i < _entries.length - 1)
+                                const Divider(height: 20),
+                            ],
+                        ],
+                      ),
+                      _buildAddPinForm(),
+                    ],
+                  ),
+          ),
+        ],
+      ),
     );
   }
 
-  Widget _buildRecapCard(TourRecap recap, MeasurementFormatter formatter) =>
-      Container(
-        key: const Key('tour-recap-card'),
-        padding: const EdgeInsets.all(16),
-        decoration: BoxDecoration(
-          color: TecColors.surface2,
-          borderRadius: BorderRadius.circular(TecRadius.card),
-          border: Border.all(color: TecColors.hairline),
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Row(
-              children: [
-                const Icon(
-                  Icons.auto_awesome_outlined,
-                  color: TecColors.brand,
-                  size: 20,
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Text(
-                    'Tour recap',
-                    style: Theme.of(context).textTheme.titleMedium,
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 14),
-            Wrap(
-              spacing: 10,
-              runSpacing: 10,
-              children: [
-                _RecapStatTile(
-                  label: 'Distance',
-                  value: formatter.distance(recap.totalDistanceMeters),
-                ),
-                _RecapStatTile(
-                  label: 'Moving time',
-                  value: _formatDuration(recap.movingDuration),
-                ),
-                _RecapStatTile(
-                  label: 'Countries',
-                  value: recap.countriesCrossed.isEmpty
-                      ? '—'
-                      : recap.countriesCrossed.join(' → '),
-                ),
-                _RecapStatTile(
-                  label: 'Highest point',
-                  value: _formatElevation(recap.highestElevationMeters),
-                ),
-                _RecapStatTile(
-                  label: 'Hairpins',
-                  value: '${recap.hairpinCount}',
-                ),
-                _RecapStatTile(
-                  label: 'Journal pins',
-                  value: '${recap.journalEntryCount}',
-                ),
-              ],
-            ),
-            const SizedBox(height: 16),
-            SizedBox(
-              height: TecSize.control,
-              child: FilledButton.icon(
-                key: const Key('tour-journal-share-recap-button'),
-                onPressed: () => unawaited(_shareRecap(recap)),
-                icon: const Icon(Icons.ios_share),
-                label: const Text('Share recap'),
+  Widget _buildRecapCard(TourRecap recap, MeasurementFormatter formatter) {
+    final stats = [
+      (label: 'Distance', value: formatter.distance(recap.totalDistanceMeters)),
+      (label: 'Moving time', value: _formatDuration(recap.movingDuration)),
+      (
+        label: 'Countries',
+        value: recap.countriesCrossed.isEmpty
+            ? '—'
+            : recap.countriesCrossed.join(' → '),
+      ),
+      (
+        label: 'Highest point',
+        value: _formatElevation(recap.highestElevationMeters),
+      ),
+      (label: 'Hairpins', value: '${recap.hairpinCount}'),
+      (label: 'Journal pins', value: '${recap.journalEntryCount}'),
+    ];
+    return Container(
+      key: const Key('tour-recap-card'),
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: TecColors.surface2,
+        borderRadius: BorderRadius.circular(TecRadius.card),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              const Icon(
+                Icons.auto_awesome_outlined,
+                color: TecColors.brand,
+                size: 20,
               ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  'Tour recap',
+                  style: Theme.of(context).textTheme.titleMedium,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 14),
+          LayoutBuilder(
+            builder: (context, constraints) {
+              const spacing = 10.0;
+              final columns = constraints.maxWidth >= 460 ? 3 : 2;
+              final tileWidth =
+                  (constraints.maxWidth - spacing * (columns - 1)) / columns;
+              return Wrap(
+                spacing: spacing,
+                runSpacing: spacing,
+                children: [
+                  for (final stat in stats)
+                    SizedBox(
+                      width: tileWidth,
+                      child: _RecapStatTile(
+                        label: stat.label,
+                        value: stat.value,
+                      ),
+                    ),
+                ],
+              );
+            },
+          ),
+          const SizedBox(height: 16),
+          SizedBox(
+            height: TecSize.control,
+            child: FilledButton.icon(
+              key: const Key('tour-journal-share-recap-button'),
+              onPressed: () => unawaited(_shareRecap(recap)),
+              icon: const Icon(Icons.ios_share),
+              label: const Text('Share recap'),
             ),
-            const SizedBox(height: 8),
-            const Text(
-              'Shares summary stats only — local photo paths stay private on '
-              'your phone.',
-              style: TextStyle(color: TecColors.textMuted, fontSize: 12),
-            ),
-          ],
-        ),
-      );
+          ),
+          const SizedBox(height: 8),
+          const Text(
+            'Shares summary stats only — local photo attachments stay private on '
+            'your phone.',
+            style: TextStyle(color: TecColors.textMuted, fontSize: 12),
+          ),
+        ],
+      ),
+    );
+  }
 
   Widget _buildJournalEntryTile(TourJournalEntry entry) => Column(
     key: Key('tour-journal-entry-${entry.id}'),
@@ -566,11 +580,7 @@ class _TourJournalSheetState extends State<TourJournalSheet> {
                   const SizedBox(height: 8),
                   const Row(
                     children: [
-                      Icon(
-                        Icons.lock_outline,
-                        size: 14,
-                        color: TecColors.ok,
-                      ),
+                      Icon(Icons.lock_outline, size: 14, color: TecColors.ok),
                       SizedBox(width: 5),
                       Flexible(
                         child: Text(
@@ -603,141 +613,179 @@ class _TourJournalSheetState extends State<TourJournalSheet> {
     ],
   );
 
-  Widget _buildAddPinForm() => SettingsGroup(
-    title: 'Add note / stop pin',
-    children: [
-      TextField(
-        key: const Key('tour-journal-note-field'),
-        controller: _noteController,
-        maxLines: 2,
-        textCapitalization: TextCapitalization.sentences,
-        decoration: const InputDecoration(
-          labelText: 'Note',
-          hintText: 'Coffee at Stelvio summit, great viewpoint…',
+  Widget _buildAddPinForm() {
+    final isImperial = widget.distanceUnit == DistanceUnit.miles;
+    return SettingsGroup(
+      title: 'Add note / stop pin',
+      surfaceColor: TecColors.surface2,
+      children: [
+        TextField(
+          key: const Key('tour-journal-note-field'),
+          controller: _noteController,
+          maxLines: 2,
+          textCapitalization: TextCapitalization.sentences,
+          decoration: const InputDecoration(
+            labelText: 'Note',
+            hintText: 'Coffee at Stelvio summit, great viewpoint…',
+          ),
         ),
-      ),
-      const SizedBox(height: 12),
-      const SettingsLabel('Tags (optional)'),
-      Wrap(
-        spacing: 8,
-        runSpacing: 8,
-        children: [
-          for (final tag in TourJournalSheet.suggestedTags)
-            FilterChip(
-              key: Key('tour-journal-tag-$tag'),
-              label: Text(tag),
-              selected: _selectedTags.contains(tag),
-              onSelected: (selected) => setState(() {
-                if (selected) {
-                  _selectedTags.add(tag);
-                } else {
-                  _selectedTags.remove(tag);
-                }
-              }),
-            ),
-        ],
-      ),
-      const SizedBox(height: 12),
-      TextField(
-        key: const Key('tour-journal-photo-field'),
-        controller: _photoPathController,
-        decoration: const InputDecoration(
-          labelText: 'Local photo path (optional)',
-          hintText: '/path/to/photo.jpg — never uploaded',
+        const SizedBox(height: 12),
+        const SettingsLabel('Tags (optional)'),
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            for (final tag in TourJournalSheet.suggestedTags)
+              FilterChip(
+                key: Key('tour-journal-tag-$tag'),
+                label: Text(tag),
+                selected: _selectedTags.contains(tag),
+                onSelected: (selected) => setState(() {
+                  if (selected) {
+                    _selectedTags.add(tag);
+                  } else {
+                    _selectedTags.remove(tag);
+                  }
+                }),
+              ),
+          ],
         ),
-      ),
-      const SizedBox(height: 10),
-      Row(
-        children: [
-          Expanded(
-            child: TextField(
-              key: const Key('tour-journal-country-field'),
-              controller: _countryController,
-              maxLength: 3,
-              textCapitalization: TextCapitalization.characters,
-              decoration: const InputDecoration(
-                labelText: 'Country (optional)',
-                hintText: 'e.g. CH',
-                counterText: '',
+        const SizedBox(height: 12),
+        Row(
+          children: [
+            Expanded(
+              child: TextField(
+                key: const Key('tour-journal-country-field'),
+                controller: _countryController,
+                maxLength: 3,
+                textCapitalization: TextCapitalization.characters,
+                decoration: const InputDecoration(
+                  labelText: 'Country (optional)',
+                  hintText: 'e.g. CH',
+                  counterText: '',
+                ),
               ),
             ),
-          ),
-          const SizedBox(width: TecSize.gap),
-          Expanded(
-            child: TextField(
-              key: const Key('tour-journal-elevation-field'),
-              controller: _elevationController,
-              keyboardType: const TextInputType.numberWithOptions(
-                decimal: true,
-              ),
-              decoration: const InputDecoration(
-                labelText: 'Elevation m (optional)',
-                hintText: 'e.g. 2757',
+            const SizedBox(width: TecSize.gap),
+            Expanded(
+              child: TextField(
+                key: const Key('tour-journal-elevation-field'),
+                controller: _elevationController,
+                keyboardType: const TextInputType.numberWithOptions(
+                  decimal: true,
+                ),
+                decoration: InputDecoration(
+                  labelText: isImperial
+                      ? 'Elevation ft (optional)'
+                      : 'Elevation m (optional)',
+                  hintText: isImperial ? 'e.g. 9045' : 'e.g. 2757',
+                ),
               ),
             ),
-          ),
-        ],
-      ),
-      const SizedBox(height: 10),
-      Row(
-        children: [
-          Expanded(
-            child: TextField(
-              key: const Key('tour-journal-lat-field'),
-              controller: _latController,
-              keyboardType: const TextInputType.numberWithOptions(
-                decimal: true,
-                signed: true,
-              ),
-              decoration: const InputDecoration(labelText: 'Latitude'),
-            ),
-          ),
-          const SizedBox(width: TecSize.gap),
-          Expanded(
-            child: TextField(
-              key: const Key('tour-journal-lon-field'),
-              controller: _lonController,
-              keyboardType: const TextInputType.numberWithOptions(
-                decimal: true,
-                signed: true,
-              ),
-              decoration: const InputDecoration(labelText: 'Longitude'),
-            ),
-          ),
-        ],
-      ),
-      Padding(
-        padding: const EdgeInsets.only(top: 8),
-        child: Text(
-          'Timestamp: ${_formatTimestamp(_now())}',
-          style: const TextStyle(color: TecColors.textMuted, fontSize: 12),
+          ],
         ),
-      ),
-      if (_formError != null) ...[
         const SizedBox(height: 8),
-        Text(
-          _formError!,
-          key: const Key('tour-journal-form-error'),
-          style: const TextStyle(color: TecColors.dangerText),
+        Align(
+          alignment: Alignment.centerLeft,
+          child: TextButton.icon(
+            key: const Key('tour-journal-edit-coordinates-toggle'),
+            onPressed: () =>
+                setState(() => _showCoordinates = !_showCoordinates),
+            icon: Icon(
+              _showCoordinates ? Icons.expand_less : Icons.expand_more,
+              size: 20,
+            ),
+            label: const Text('Edit coordinates'),
+          ),
+        ),
+        if (_showCoordinates) ...[
+          const SizedBox(height: 6),
+          Row(
+            children: [
+              Expanded(
+                child: TextField(
+                  key: const Key('tour-journal-lat-field'),
+                  controller: _latController,
+                  keyboardType: const TextInputType.numberWithOptions(
+                    decimal: true,
+                    signed: true,
+                  ),
+                  decoration: const InputDecoration(labelText: 'Latitude'),
+                ),
+              ),
+              const SizedBox(width: TecSize.gap),
+              Expanded(
+                child: TextField(
+                  key: const Key('tour-journal-lon-field'),
+                  controller: _lonController,
+                  keyboardType: const TextInputType.numberWithOptions(
+                    decimal: true,
+                    signed: true,
+                  ),
+                  decoration: const InputDecoration(labelText: 'Longitude'),
+                ),
+              ),
+            ],
+          ),
+        ],
+        const Padding(
+          padding: EdgeInsets.only(top: 8),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Icon(
+                Icons.photo_library_outlined,
+                size: 16,
+                color: TecColors.textMuted,
+              ),
+              SizedBox(width: 6),
+              Expanded(
+                child: Text(
+                  'On-device gallery photo attachments require gallery picker '
+                  'integration and stay strictly private on your phone.',
+                  style: TextStyle(
+                    color: TecColors.textMuted,
+                    fontSize: 12,
+                    height: 1.35,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+        Padding(
+          padding: const EdgeInsets.only(top: 6),
+          child: Text(
+            'Timestamp: ${_formatTimestamp(_now())}',
+            style: const TextStyle(color: TecColors.textMuted, fontSize: 12),
+          ),
+        ),
+        if (_formError != null) ...[
+          const SizedBox(height: 8),
+          Text(
+            _formError!,
+            key: const Key('tour-journal-form-error'),
+            style: const TextStyle(color: TecColors.dangerText),
+          ),
+        ],
+        const SizedBox(height: 14),
+        SizedBox(
+          height: TecSize.control,
+          child: OutlinedButton.icon(
+            key: const Key('tour-journal-save-pin-button'),
+            onPressed: _savingPin ? null : () => unawaited(_addPin()),
+            icon: _savingPin
+                ? const SizedBox.square(
+                    dimension: 18,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                : const Icon(Icons.add_location_alt_outlined),
+            label: const Text('Add note / stop pin'),
+          ),
         ),
       ],
-      const SizedBox(height: 14),
-      SizedBox(
-        height: TecSize.control,
-        child: FilledButton.icon(
-          key: const Key('tour-journal-save-pin-button'),
-          onPressed: _savingPin ? null : () => unawaited(_addPin()),
-          icon: _savingPin
-              ? const SizedBox.square(
-                  dimension: 18,
-                  child: CircularProgressIndicator(strokeWidth: 2),
-                )
-              : const Icon(Icons.add_location_alt_outlined),
-          label: const Text('Add note / stop pin'),
-        ),
-      ),
-    ],
-  );
+    );
+  }
 }
 
 class _RecapStatTile extends StatelessWidget {
@@ -748,7 +796,6 @@ class _RecapStatTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Container(
-    width: 148,
     padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
     decoration: BoxDecoration(
       color: TecColors.surface1,

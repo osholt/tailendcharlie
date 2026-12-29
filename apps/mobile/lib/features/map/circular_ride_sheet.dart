@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../../app/tec_theme.dart';
@@ -46,6 +48,7 @@ class CircularRideSheet extends StatefulWidget {
     context: context,
     isScrollControlled: true,
     showDragHandle: true,
+    useSafeArea: true,
     builder: (_) => CircularRideSheet(
       start: start,
       distanceUnit: distanceUnit,
@@ -62,6 +65,8 @@ class CircularRideSheet extends StatefulWidget {
 
 class _CircularRideSheetState extends State<CircularRideSheet> {
   final _formKey = GlobalKey<FormState>();
+  final _startKey = GlobalKey();
+  final _distanceKey = GlobalKey();
   late final TextEditingController _distanceController;
   CircularRideDirection _direction = CircularRideDirection.north;
   RideDayLength _dayLength = RideDayLength.custom;
@@ -89,8 +94,19 @@ class _CircularRideSheetState extends State<CircularRideSheet> {
 
   GeoPoint? get _start => _chosenStart?.point ?? widget.start;
 
-  double get _unitMetres =>
-      widget.distanceUnit == DistanceUnit.miles ? 1609.344 : 1000;
+  bool get _miles => widget.distanceUnit == DistanceUnit.miles;
+
+  double get _unitMetres => _miles ? 1609.344 : 1000;
+
+  /// The planner takes 8 to 800 km. In miles, the round numbers inside that.
+  static const _plannerMetres = (min: 8000.0, max: 800000.0);
+  ({int min, int max}) get _distanceLimits =>
+      _miles ? (min: 5, max: 500) : (min: 8, max: 800);
+
+  /// Whether the loop could lean on these roads from where it will start, which
+  /// need not be where the rider is.
+  bool _heatmapAvailable(List<CircularRideHeatCell> cells) =>
+      circularRideHeatmapBiasAvailable(cells, start: _start);
 
   @override
   void initState() {
@@ -219,11 +235,53 @@ class _CircularRideSheetState extends State<CircularRideSheet> {
     },
   );
 
+  /// Two rows of four, N to SE over S to NW, so every target is the same size
+  /// and none is left alone on a line.
+  Widget _compass() => Column(
+    children: [
+      for (final row in [
+        CircularRideDirection.values.sublist(0, 4),
+        CircularRideDirection.values.sublist(4),
+      ]) ...[
+        if (row.first != CircularRideDirection.values.first)
+          const SizedBox(height: TecSize.gap),
+        Row(
+          children: [
+            for (final direction in row) ...[
+              if (direction != row.first) const SizedBox(width: TecSize.gap),
+              Expanded(
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(minHeight: TecSize.control),
+                  child: ChoiceChip(
+                    key: Key('circular-direction-${direction.label}'),
+                    materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    padding: const EdgeInsets.symmetric(vertical: 18),
+                    labelPadding: EdgeInsets.zero,
+                    label: SizedBox(
+                      width: double.infinity,
+                      child: Text(direction.label, textAlign: TextAlign.center),
+                    ),
+                    selected: _direction == direction,
+                    onSelected: (_) => setState(() {
+                      _clearPreset();
+                      _direction = direction;
+                    }),
+                  ),
+                ),
+              ),
+            ],
+          ],
+        ),
+      ],
+    ],
+  );
+
   String _summary(SpontaneousLoopPlanSpec spec) {
     final label = spec.preset == SpontaneousLoopPreset.viaBikerCafe
-        ? spec.selectedCafe?.name ?? 'No café nearby · twisty loop'
+        ? spec.selectedCafe?.name ??
+              'No café ${_miles ? '12–43 mi' : '20–70 km'} away'
         : _labels[spec.preset]!;
-    final unit = widget.distanceUnit == DistanceUnit.miles ? 'mi' : 'km';
+    final unit = _miles ? 'mi' : 'km';
     return '${_direction.label} · ${_distanceController.text} $unit · $label';
   }
 
@@ -258,7 +316,29 @@ class _CircularRideSheetState extends State<CircularRideSheet> {
         PlaceSearchPlace(:final place) => place,
       };
       _startError = null;
+      // The new start may have none of the roads the choice was made for.
+      final cells = switch (_heatmapPreference) {
+        CircularRideHeatmapPreference.personal => widget.personalHeatmapCells,
+        CircularRideHeatmapPreference.global => widget.globalHeatmapCells,
+        CircularRideHeatmapPreference.none => null,
+      };
+      if (cells != null && !_heatmapAvailable(cells)) {
+        _heatmapPreference = CircularRideHeatmapPreference.none;
+      }
     });
+  }
+
+  /// The button is always on screen and what it is complaining about may not be.
+  void _reveal(GlobalKey key) {
+    final target = key.currentContext;
+    if (target == null) return;
+    unawaited(
+      Scrollable.ensureVisible(
+        target,
+        alignment: 0.1,
+        duration: const Duration(milliseconds: 200),
+      ),
+    );
   }
 
   void _submit() {
@@ -270,15 +350,22 @@ class _CircularRideSheetState extends State<CircularRideSheet> {
             ? 'Enable location so the circular ride can start and finish here.'
             : 'Choose where the loop starts, or allow location access.',
       );
+      _reveal(_startKey);
       return;
     }
-    if (!formValid) return;
+    if (!formValid) {
+      _reveal(_distanceKey);
+      return;
+    }
     final distance =
         double.parse(_distanceController.text.trim()) * _unitMetres;
     Navigator.of(context).pop(
       CircularRideRequest(
         start: start,
-        distanceMeters: _preset?.request.distanceMeters ?? distance,
+        distanceMeters:
+            _preset?.request.distanceMeters ??
+            // 500 mi is a little over the longest loop the planner takes.
+            distance.clamp(_plannerMetres.min, _plannerMetres.max),
         plannedStops: _preset?.request.plannedStops ?? const [],
         direction: _direction,
         preferences: RoutePreferences(
@@ -302,44 +389,53 @@ class _CircularRideSheetState extends State<CircularRideSheet> {
 
   @override
   Widget build(BuildContext context) => SafeArea(
-    child: SingleChildScrollView(
-      padding: EdgeInsets.fromLTRB(
-        20,
-        0,
-        20,
-        20 + MediaQuery.viewInsetsOf(context).bottom,
-      ),
-      child: Form(
-        key: _formKey,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Text(
-              'Create a circular ride',
-              style: Theme.of(context).textTheme.headlineSmall,
+    child: Padding(
+      padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Flexible(child: _options(context)),
+          // Pinned, with one name, so it is in the same place whatever has been
+          // chosen above it.
+          Padding(
+            padding: const EdgeInsets.fromLTRB(20, TecSize.gap, 20, 20),
+            child: FilledButton.icon(
+              key: const Key('generate-circular-ride'),
+              onPressed: _loadingCafe ? null : _submit,
+              icon: const Icon(Icons.route),
+              label: const Text('Plan ride'),
             ),
+          ),
+        ],
+      ),
+    ),
+  );
+
+  Widget _options(BuildContext context) => SingleChildScrollView(
+    padding: const EdgeInsets.symmetric(horizontal: 20),
+    child: Form(
+      key: _formKey,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(
+            'Create a circular ride',
+            style: Theme.of(context).textTheme.headlineSmall,
+          ),
+          const SizedBox(height: TecSize.gap),
+          _presets(),
+          if (_loadingCafe)
+            const LinearProgressIndicator()
+          else if (_preset case final spec?) ...[
             const SizedBox(height: TecSize.gap),
-            _presets(),
-            if (_loadingCafe)
-              const LinearProgressIndicator()
-            else if (_preset case final spec?) ...[
-              const SizedBox(height: TecSize.gap),
-              Text(
-                _summary(spec),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-              ),
-              const SizedBox(height: TecSize.gap),
-              FilledButton.icon(
-                key: const Key('generate-circular-ride'),
-                onPressed: _submit,
-                icon: const Icon(Icons.route),
-                label: const Text('Plan ride'),
-              ),
-            ],
-            const SizedBox(height: 8),
-            ListTile(
+            Text(_summary(spec), maxLines: 1, overflow: TextOverflow.ellipsis),
+          ],
+          const SizedBox(height: 8),
+          KeyedSubtree(
+            key: _startKey,
+            child: ListTile(
               key: const Key('circular-ride-start'),
               contentPadding: EdgeInsets.zero,
               leading: Icon(
@@ -366,19 +462,22 @@ class _CircularRideSheetState extends State<CircularRideSheet> {
                       child: const Text('Change'),
                     ),
             ),
-            const SizedBox(height: 8),
-            DropdownButtonFormField<RideDayLength>(
-              key: const Key('circular-day-length'),
-              initialValue: _dayLength,
-              decoration: const InputDecoration(labelText: 'Ride length'),
-              items: [
-                for (final value in RideDayLength.values)
-                  DropdownMenuItem(value: value, child: Text(value.label)),
-              ],
-              onChanged: _selectDayLength,
-            ),
-            const SizedBox(height: 12),
-            TextFormField(
+          ),
+          const SizedBox(height: 8),
+          DropdownButtonFormField<RideDayLength>(
+            key: const Key('circular-day-length'),
+            initialValue: _dayLength,
+            decoration: const InputDecoration(labelText: 'Ride length'),
+            items: [
+              for (final value in RideDayLength.values)
+                DropdownMenuItem(value: value, child: Text(value.label)),
+            ],
+            onChanged: _selectDayLength,
+          ),
+          const SizedBox(height: 12),
+          KeyedSubtree(
+            key: _distanceKey,
+            child: TextFormField(
               key: const Key('circular-distance'),
               controller: _distanceController,
               onChanged: (_) => setState(_clearPreset),
@@ -394,178 +493,141 @@ class _CircularRideSheetState extends State<CircularRideSheet> {
               validator: (value) {
                 final number = double.tryParse(value?.trim() ?? '');
                 if (number == null) return 'Enter a distance.';
-                final metres = number * _unitMetres;
-                if (metres < 8000 || metres > 800000) {
-                  return 'Choose between 8 km and 800 km.';
+                final limits = _distanceLimits;
+                if (number < limits.min || number > limits.max) {
+                  final unit = _miles ? 'mi' : 'km';
+                  return 'Choose between ${limits.min} $unit and '
+                      '${limits.max} $unit.';
                 }
                 return null;
               },
             ),
-            const SizedBox(height: 16),
-            Text('Direction', style: Theme.of(context).textTheme.titleMedium),
-            const SizedBox(height: 6),
-            Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              children: [
-                for (final direction in CircularRideDirection.values)
-                  ChoiceChip(
-                    key: Key('circular-direction-${direction.label}'),
-                    label: Text(direction.label),
-                    selected: _direction == direction,
-                    onSelected: (_) => setState(() {
-                      _clearPreset();
-                      _direction = direction;
-                    }),
-                  ),
-              ],
-            ),
-            const SizedBox(height: 16),
-            DropdownButtonFormField<RouteStyle>(
-              key: const Key('circular-road-style'),
-              initialValue: _style,
-              decoration: const InputDecoration(labelText: 'Road character'),
-              items: [
-                for (final style in RouteStyle.values)
-                  DropdownMenuItem(
-                    value: style,
-                    child: Text(
-                      style == RouteStyle.quickest ? 'Direct' : style.label,
-                    ),
-                  ),
-              ],
-              onChanged: (value) => setState(() {
-                if (_preset?.selectedCafe == null) _clearPreset();
-                _style = value ?? _style;
-              }),
-            ),
-            CheckboxListTile(
-              value: _avoidMotorways,
-              contentPadding: EdgeInsets.zero,
-              title: const Text('Avoid motorways'),
-              onChanged: (value) =>
-                  setState(() => _avoidMotorways = value ?? false),
-            ),
-            const SizedBox(height: 8),
-            DropdownButtonFormField<CircularRideHeatmapPreference>(
-              key: const Key('circular-heatmap-preference'),
-              initialValue: _heatmapPreference,
-              isExpanded: true,
-              decoration: const InputDecoration(
-                labelText: 'Road popularity preference',
-                helperText: 'A gentle preference, never a required road.',
-              ),
-              items: [
-                const DropdownMenuItem(
-                  value: CircularRideHeatmapPreference.none,
-                  child: Text('Off'),
-                ),
+          ),
+          const SizedBox(height: 16),
+          Text('Direction', style: Theme.of(context).textTheme.titleMedium),
+          const SizedBox(height: 6),
+          _compass(),
+          const SizedBox(height: 16),
+          DropdownButtonFormField<RouteStyle>(
+            key: const Key('circular-road-style'),
+            initialValue: _style,
+            isExpanded: true,
+            decoration: const InputDecoration(labelText: 'Road character'),
+            items: [
+              for (final style in RouteStyle.values)
                 DropdownMenuItem(
-                  value: CircularRideHeatmapPreference.personal,
-                  enabled: circularRideHeatmapBiasAvailable(
-                    widget.personalHeatmapCells,
-                    start: widget.start,
-                  ),
+                  value: style,
                   child: Text(
-                    circularRideHeatmapBiasAvailable(
-                          widget.personalHeatmapCells,
-                          start: widget.start,
-                        )
-                        ? 'Prefer my ridden roads'
-                        : 'My ridden roads · not enough coverage',
+                    style == RouteStyle.quickest ? 'Direct' : style.label,
                   ),
                 ),
-                DropdownMenuItem(
-                  value: CircularRideHeatmapPreference.global,
-                  enabled: circularRideHeatmapBiasAvailable(
-                    widget.globalHeatmapCells,
-                    start: widget.start,
-                  ),
-                  child: Text(
-                    circularRideHeatmapBiasAvailable(
-                          widget.globalHeatmapCells,
-                          start: widget.start,
-                        )
-                        ? 'Prefer popular public roads'
-                        : 'Popular public roads · not enough coverage',
-                  ),
-                ),
-              ],
-              onChanged: (value) => setState(
-                () => _heatmapPreference =
-                    value ?? CircularRideHeatmapPreference.none,
-              ),
+            ],
+            onChanged: (value) => setState(() {
+              if (_preset?.selectedCafe == null) _clearPreset();
+              _style = value ?? _style;
+            }),
+          ),
+          SwitchListTile(
+            value: _avoidMotorways,
+            contentPadding: EdgeInsets.zero,
+            title: const Text('Avoid motorways'),
+            onChanged: (value) => setState(() => _avoidMotorways = value),
+          ),
+          const SizedBox(height: 8),
+          DropdownButtonFormField<CircularRideHeatmapPreference>(
+            key: const Key('circular-heatmap-preference'),
+            initialValue: _heatmapPreference,
+            isExpanded: true,
+            decoration: const InputDecoration(
+              labelText: 'Road popularity preference',
+              helperText: 'A gentle preference, never a required road.',
             ),
-            CheckboxListTile(
-              value: _avoidMajorRoads,
-              contentPadding: EdgeInsets.zero,
-              title: const Text('Prefer quieter roads'),
-              onChanged: (value) =>
-                  setState(() => _avoidMajorRoads = value ?? false),
-            ),
-            if (_dayLength != RideDayLength.custom) ...[
-              DropdownButtonFormField<Duration>(
-                key: const Key('circular-fuel-frequency'),
-                initialValue: _fuelEvery,
-                decoration: const InputDecoration(
-                  labelText: 'Fuel about every',
-                ),
-                items: _intervalItems,
-                onChanged: (value) =>
-                    setState(() => _fuelEvery = value ?? _fuelEvery),
+            items: [
+              const DropdownMenuItem(
+                value: CircularRideHeatmapPreference.none,
+                child: Text('Off'),
               ),
-              const SizedBox(height: 12),
-              DropdownButtonFormField<Duration>(
-                key: const Key('circular-comfort-frequency'),
-                initialValue: _comfortEvery,
-                decoration: const InputDecoration(
-                  labelText: 'Bathroom / comfort about every',
+              DropdownMenuItem(
+                value: CircularRideHeatmapPreference.personal,
+                enabled: _heatmapAvailable(widget.personalHeatmapCells),
+                child: Text(
+                  _heatmapAvailable(widget.personalHeatmapCells)
+                      ? 'Prefer my ridden roads'
+                      : 'My ridden roads · not enough coverage',
                 ),
-                items: _intervalItems,
-                onChanged: (value) =>
-                    setState(() => _comfortEvery = value ?? _comfortEvery),
               ),
-              const SizedBox(height: 12),
-              DropdownButtonFormField<Duration>(
-                key: const Key('circular-meal-time'),
-                initialValue: _mealAfter,
-                decoration: const InputDecoration(
-                  labelText: 'Meal after about',
-                  helperText:
-                      'A nearby biker café is preferred when available.',
+              DropdownMenuItem(
+                value: CircularRideHeatmapPreference.global,
+                enabled: _heatmapAvailable(widget.globalHeatmapCells),
+                child: Text(
+                  _heatmapAvailable(widget.globalHeatmapCells)
+                      ? 'Prefer popular public roads'
+                      : 'Popular public roads · not enough coverage',
                 ),
-                items: const [
-                  DropdownMenuItem(
-                    value: Duration(hours: 2),
-                    child: Text('2 hours'),
-                  ),
-                  DropdownMenuItem(
-                    value: Duration(hours: 3),
-                    child: Text('3 hours'),
-                  ),
-                  DropdownMenuItem(
-                    value: Duration(hours: 4),
-                    child: Text('4 hours'),
-                  ),
-                  DropdownMenuItem(
-                    value: Duration(hours: 5),
-                    child: Text('5 hours'),
-                  ),
-                ],
-                onChanged: (value) =>
-                    setState(() => _mealAfter = value ?? _mealAfter),
               ),
             ],
-            const SizedBox(height: 18),
-            if (_preset == null && !_loadingCafe)
-              FilledButton.icon(
-                key: const Key('generate-circular-ride'),
-                onPressed: _submit,
-                icon: const Icon(Icons.sync),
-                label: const Text('Generate ride'),
+            onChanged: (value) => setState(
+              () => _heatmapPreference =
+                  value ?? CircularRideHeatmapPreference.none,
+            ),
+          ),
+          SwitchListTile(
+            value: _avoidMajorRoads,
+            contentPadding: EdgeInsets.zero,
+            title: const Text('Prefer quieter roads'),
+            onChanged: (value) => setState(() => _avoidMajorRoads = value),
+          ),
+          if (_dayLength != RideDayLength.custom) ...[
+            DropdownButtonFormField<Duration>(
+              key: const Key('circular-fuel-frequency'),
+              initialValue: _fuelEvery,
+              decoration: const InputDecoration(labelText: 'Fuel about every'),
+              items: _intervalItems,
+              onChanged: (value) =>
+                  setState(() => _fuelEvery = value ?? _fuelEvery),
+            ),
+            const SizedBox(height: 12),
+            DropdownButtonFormField<Duration>(
+              key: const Key('circular-comfort-frequency'),
+              initialValue: _comfortEvery,
+              decoration: const InputDecoration(
+                labelText: 'Bathroom / comfort about every',
               ),
+              items: _intervalItems,
+              onChanged: (value) =>
+                  setState(() => _comfortEvery = value ?? _comfortEvery),
+            ),
+            const SizedBox(height: 12),
+            DropdownButtonFormField<Duration>(
+              key: const Key('circular-meal-time'),
+              initialValue: _mealAfter,
+              decoration: const InputDecoration(
+                labelText: 'Meal after about',
+                helperText: 'A nearby biker café is preferred when available.',
+              ),
+              items: const [
+                DropdownMenuItem(
+                  value: Duration(hours: 2),
+                  child: Text('2 hours'),
+                ),
+                DropdownMenuItem(
+                  value: Duration(hours: 3),
+                  child: Text('3 hours'),
+                ),
+                DropdownMenuItem(
+                  value: Duration(hours: 4),
+                  child: Text('4 hours'),
+                ),
+                DropdownMenuItem(
+                  value: Duration(hours: 5),
+                  child: Text('5 hours'),
+                ),
+              ],
+              onChanged: (value) =>
+                  setState(() => _mealAfter = value ?? _mealAfter),
+            ),
           ],
-        ),
+        ],
       ),
     ),
   );

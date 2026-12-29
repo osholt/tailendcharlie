@@ -9,10 +9,16 @@ import '../../app/tec_theme.dart';
 /// what belonged to them, and a row of buttons at the top to find a way through
 /// it. The card is what says where one subject stops and the next starts.
 class SettingsGroup extends StatelessWidget {
-  const SettingsGroup({super.key, required this.title, required this.children});
+  const SettingsGroup({
+    super.key,
+    required this.title,
+    required this.children,
+    this.surfaceColor = TecColors.surface1,
+  });
 
   final String title;
   final List<Widget> children;
+  final Color surfaceColor;
 
   @override
   Widget build(BuildContext context) => Padding(
@@ -22,7 +28,7 @@ class SettingsGroup extends StatelessWidget {
       children: [
         SettingsGroupTitle(title),
         Material(
-          color: TecColors.surface1,
+          color: surfaceColor,
           borderRadius: BorderRadius.circular(TecRadius.card),
           clipBehavior: Clip.antiAlias,
           child: Padding(

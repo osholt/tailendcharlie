@@ -1,7 +1,9 @@
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:ride_relay/data/touring_trip_store.dart';
 import 'package:ride_relay/domain/completed_ride.dart';
 import 'package:ride_relay/domain/completed_ride_store.dart';
 import 'package:ride_relay/domain/distance_unit.dart';
@@ -9,6 +11,7 @@ import 'package:ride_relay/domain/imported_route.dart';
 import 'package:ride_relay/domain/recorded_route_store.dart';
 import 'package:ride_relay/domain/ride_role.dart';
 import 'package:ride_relay/domain/ride_library_organisation.dart';
+import 'package:ride_relay/domain/touring_trip.dart';
 import 'package:ride_relay/features/map/stored_route_picker.dart';
 import 'package:ride_relay/features/map/flutter_vector_route_preview.dart';
 import 'package:ride_relay/services/approximate_place_index.dart';
@@ -318,6 +321,153 @@ void main() {
     );
     expect(find.text('Phone recording'), findsOneWidget);
   });
+
+  testWidgets(
+    'empty library still exposes Multi-day trips and omits stale home-screen/geometry copy',
+    (tester) async {
+      await _pump(
+        tester,
+        recorded: InMemoryRecordedRouteStore(),
+        places: places,
+      );
+
+      expect(find.text('No saved routes yet'), findsOneWidget);
+      expect(
+        find.byKey(const Key('ride-library-trips-button')),
+        findsOneWidget,
+      );
+      expect(find.textContaining('Record a route'), findsNothing);
+      expect(find.textContaining('geometry'), findsNothing);
+      expect(find.textContaining('Menu → Plan & map'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'generated circular loops are labelled Circular loop rather than Recorded route',
+    (tester) async {
+      final recorded = InMemoryRecordedRouteStore();
+      await recorded.save(
+        _route(
+          id: '44',
+          name: 'Cotswolds Loop',
+          sourceFileName: 'circular-planner',
+        ),
+      );
+
+      await _pump(tester, recorded: recorded, places: places);
+
+      expect(find.textContaining('Circular loop'), findsOneWidget);
+      expect(find.textContaining('Recorded route'), findsNothing);
+
+      await tester.tap(
+        find.byKey(const Key('stored-route-candidate-recorded:44')),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.textContaining('generated circular loop'), findsOneWidget);
+      expect(find.textContaining('roads the bike actually took'), findsNothing);
+      expect(find.textContaining('Tidied: a recording'), findsNothing);
+    },
+  );
+
+  testWidgets(
+    'Multi-day trips loads an embeddedRoute day even when the Ride library is empty',
+    (tester) async {
+      final tempDir = Directory.systemTemp.createTempSync(
+        'stored_picker_trips_',
+      );
+      addTearDown(() {
+        if (tempDir.existsSync()) tempDir.deleteSync(recursive: true);
+      });
+      final tripStore = TouringTripStore(File('${tempDir.path}/trips.json'));
+      await tester.runAsync(
+        () => tripStore.upsert(
+          TouringTrip(
+            id: 'trip-embedded',
+            name: 'Shared Tour',
+            createdAt: DateTime.utc(2026, 8, 1),
+            updatedAt: DateTime.utc(2026, 8, 1),
+            days: [
+              TouringTripDay(
+                dayNumber: 1,
+                title: 'Embedded Leg',
+                embeddedRoute: _route(
+                  id: '99',
+                  name: 'Embedded Leg',
+                  sourceFileName: 'shared-leg.gpx',
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+
+      StoredRouteSelection? returned;
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: ThemeData.dark(useMaterial3: true),
+          home: Builder(
+            builder: (context) => Scaffold(
+              body: Center(
+                child: FilledButton(
+                  onPressed: () async {
+                    returned = await StoredRoutePickerScreen.show(
+                      context,
+                      library: StoredRouteLibrary(
+                        recordedRoutes: InMemoryRecordedRouteStore(),
+                        completedRides: InMemoryCompletedRideStore(),
+                        approximatePlaceIndex: places,
+                      ),
+                      distanceUnit: DistanceUnit.miles,
+                      touringTripStore: tripStore,
+                    );
+                  },
+                  child: const Text('Open'),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.text('Open'));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const Key('ride-library-trips-button')));
+      for (var i = 0; i < 100; i += 1) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 10)),
+        );
+        await tester.pump(const Duration(milliseconds: 20));
+        if (find.text('Shared Tour').evaluate().isNotEmpty &&
+            find.byType(CircularProgressIndicator).evaluate().isEmpty) {
+          break;
+        }
+      }
+      await tester.pumpAndSettle();
+
+      final loadBtn = find.byKey(
+        const Key('touring-trip-load-day-trip-embedded-1'),
+      );
+      await tester.scrollUntilVisible(
+        loadBtn,
+        200,
+        scrollable: find.descendant(
+          of: find.byKey(const Key('touring-trips-sheet')),
+          matching: find.byType(Scrollable),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(loadBtn);
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const Key('use-stored-route')));
+      await tester.pumpAndSettle();
+
+      expect(returned, isNotNull);
+      expect(returned!.candidate.title, 'Embedded Leg');
+      expect(returned!.candidate.geometry.id, '99');
+    },
+  );
 }
 
 Future<void> _pump(

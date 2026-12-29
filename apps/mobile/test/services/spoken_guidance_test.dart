@@ -1,10 +1,13 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_tts/flutter_tts.dart';
+import 'package:ride_relay/services/intercom_audio_policy.dart';
 import 'package:ride_relay/services/spoken_audio_mode.dart';
 import 'package:ride_relay/services/spoken_guidance.dart';
 import 'package:ride_relay/services/spoken_guidance_audio_focus.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 /// The engine is behind an interface so these decisions - what to say, when, and
 /// how often - can be tested without a platform channel. They are the part that
@@ -492,6 +495,178 @@ void main() {
       expect(lifecycle, [SpokenGuidanceLifecycleEvent.focusDenied]);
     },
   );
+
+  test('a phrase the phone refuses is not reported as spoken', () async {
+    final voiceEngine = FlutterTtsSpokenGuidanceEngine(
+      tts: _VoiceRecordingTts(speakResult: 0),
+      intercom: IntercomAudioPreferences.inMemory(),
+    );
+
+    await expectLater(
+      voiceEngine.speak('Turn right'),
+      throwsA(isA<SpokenGuidancePlaybackFailed>()),
+    );
+  });
+
+  group('helmet audio choices', () {
+    const mix = IosTextToSpeechAudioCategoryOptions.mixWithOthers;
+    const duck = IosTextToSpeechAudioCategoryOptions.duckOthers;
+
+    test(
+      'other audio is lowered only while the rider wants it to be',
+      () async {
+        final intercom = IntercomAudioPreferences.inMemory();
+        final tts = _VoiceRecordingTts();
+        final voiceEngine = FlutterTtsSpokenGuidanceEngine(
+          tts: tts,
+          intercom: intercom,
+        );
+
+        await voiceEngine.configure();
+        await voiceEngine.speak('Turn left');
+        expect(tts.sessions.single.$1, IosTextToSpeechAudioCategory.playback);
+        expect(tts.sessions.single.$2, [mix, duck]);
+
+        await intercom.setDuckBackgroundAudio(false);
+        await voiceEngine.speak('Turn right');
+        expect(tts.sessions, hasLength(2));
+        expect(tts.sessions.last.$2, [mix]);
+      },
+    );
+
+    test('call audio is asked for, and given back after the prompt', () async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+      addTearDown(() => debugDefaultTargetPlatformOverride = null);
+      final tts = _VoiceRecordingTts();
+      final voiceEngine = FlutterTtsSpokenGuidanceEngine(
+        tts: tts,
+        intercom: IntercomAudioPreferences.inMemory(
+          duckBackgroundAudio: false,
+          bluetoothScoFallback: true,
+        ),
+      );
+
+      await voiceEngine.configure();
+      expect(tts.sessionActive, [true, false]);
+      await voiceEngine.speak('Turn left');
+
+      final (category, options) = tts.sessions.single;
+      expect(category, IosTextToSpeechAudioCategory.playAndRecord);
+      expect(
+        options,
+        contains(IosTextToSpeechAudioCategoryOptions.allowBluetooth),
+      );
+      expect(options, isNot(contains(duck)));
+      expect(tts.sessionActive.last, isFalse);
+    });
+
+    test('a switch saved in Settings reaches the next prompt', () async {
+      SharedPreferences.setMockInitialValues({});
+      final tone = _RecordingTone();
+      final voiceEngine = FlutterTtsSpokenGuidanceEngine(
+        tts: _VoiceRecordingTts(),
+        wakeTone: tone,
+      );
+
+      await voiceEngine.speak('Turn left');
+      expect(tone.played, isEmpty);
+
+      final settings = await IntercomAudioPreferences.load();
+      await settings.setHfpPreambleEnabled(true);
+      await voiceEngine.speak('Turn right');
+      expect(tone.played, [const Duration(milliseconds: 450)]);
+    });
+
+    test('the wake tone finishes before the words start', () async {
+      final tone = _RecordingTone(waits: true);
+      final tts = _VoiceRecordingTts();
+      final voiceEngine = FlutterTtsSpokenGuidanceEngine(
+        tts: tts,
+        wakeTone: tone,
+        intercom: IntercomAudioPreferences.inMemory(hfpPreambleEnabled: true),
+      );
+
+      final speaking = voiceEngine.speak('Turn left');
+      await pumpEventQueue();
+      expect(tone.played, hasLength(1));
+      expect(tts.spoken, isEmpty);
+
+      tone.finish();
+      await speaking;
+      expect(tts.spoken, ['Turn left']);
+    });
+
+    test('speech stopped during the wake tone stays stopped', () async {
+      final tone = _RecordingTone(waits: true);
+      final tts = _VoiceRecordingTts();
+      final voiceEngine = FlutterTtsSpokenGuidanceEngine(
+        tts: tts,
+        wakeTone: tone,
+        intercom: IntercomAudioPreferences.inMemory(hfpPreambleEnabled: true),
+      );
+
+      final speaking = expectLater(
+        voiceEngine.speak('Turn left'),
+        throwsA(isA<SpokenGuidanceSuperseded>()),
+      );
+      await pumpEventQueue();
+      await voiceEngine.stop();
+      await speaking;
+      expect(tts.spoken, isEmpty);
+    });
+
+    test('a wake tone that cannot play does not cost the prompt', () async {
+      final tts = _VoiceRecordingTts();
+      final voiceEngine = FlutterTtsSpokenGuidanceEngine(
+        tts: tts,
+        wakeTone: _RecordingTone(fails: true),
+        intercom: IntercomAudioPreferences.inMemory(hfpPreambleEnabled: true),
+      );
+
+      await voiceEngine.speak('Turn left');
+      expect(tts.spoken, ['Turn left']);
+    });
+
+    test('the wake tone is joined to the front of rendered speech', () {
+      const leadIn = Duration(milliseconds: 450);
+      final speech = headsetWakeToneWav(const Duration(seconds: 1));
+      final joined = prependHeadsetWakeTone(speech, leadIn)!;
+      const toneBytes = 24000 * 450 ~/ 1000 * 2;
+
+      expect(joined, hasLength(speech.length + toneBytes));
+      expect(joined.sublist(44 + toneBytes), speech.sublist(44));
+      final header = ByteData.sublistView(joined);
+      expect(header.getUint32(4, Endian.little), joined.length - 8);
+      expect(header.getUint32(24, Endian.little), 24000);
+      expect(header.getUint32(40, Endian.little), joined.length - 44);
+      // Sound, not silence.
+      expect(joined.sublist(44, 44 + toneBytes).any((b) => b != 0), isTrue);
+      expect(prependHeadsetWakeTone(Uint8List(100), leadIn), isNull);
+    });
+  });
+}
+
+class _RecordingTone implements HeadsetWakeTone {
+  _RecordingTone({this.waits = false, this.fails = false});
+
+  final bool waits;
+  final bool fails;
+  final played = <Duration>[];
+  final _finished = Completer<void>();
+
+  void finish() => _finished.complete();
+
+  @override
+  Future<void> play(Duration duration) async {
+    played.add(duration);
+    if (fails) throw StateError('no player');
+    if (waits) await _finished.future;
+  }
+
+  @override
+  Future<void> stop() async {
+    if (!_finished.isCompleted) _finished.complete();
+  }
 }
 
 class _RecordingEngine implements SpokenGuidanceEngine {
@@ -600,9 +775,18 @@ class _VoiceListTts extends FlutterTts {
 }
 
 class _VoiceRecordingTts extends FlutterTts {
-  _VoiceRecordingTts({this.voiceResult = 1});
+  _VoiceRecordingTts({this.voiceResult = 1, this.speakResult = 1});
 
   final int voiceResult;
+  final int speakResult;
+  final sessionActive = <bool>[];
+  final sessions =
+      <
+        (
+          IosTextToSpeechAudioCategory,
+          List<IosTextToSpeechAudioCategoryOptions>,
+        )
+      >[];
   final voices = <Map<String, String>>[];
   final spoken = <String>[];
   int clearVoiceCalls = 0;
@@ -621,8 +805,31 @@ class _VoiceRecordingTts extends FlutterTts {
   Future<dynamic> speak(String text, {bool focus = false}) async {
     spoken.add(text);
     focusValues.add(focus);
-    return 1;
+    return speakResult;
   }
+
+  @override
+  Future<dynamic> stop() async => 1;
+
+  @override
+  Future<dynamic> setSharedInstance(bool sharedSession) async =>
+      sessionActive.add(sharedSession);
+
+  @override
+  Future<dynamic> setIosAudioCategory(
+    IosTextToSpeechAudioCategory category,
+    List<IosTextToSpeechAudioCategoryOptions> options, [
+    IosTextToSpeechAudioMode mode = IosTextToSpeechAudioMode.defaultMode,
+  ]) async => sessions.add((category, options));
+
+  @override
+  Future<dynamic> setAudioAttributesForNavigation() async {}
+
+  @override
+  Future<dynamic> setSpeechRate(double rate) async {}
+
+  @override
+  Future<dynamic> awaitSpeakCompletion(bool awaitCompletion) async {}
 }
 
 class _RecordingAudioFocus implements SpokenGuidanceAudioFocus {

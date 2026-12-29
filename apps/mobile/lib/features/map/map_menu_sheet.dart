@@ -187,14 +187,12 @@ class _MapMenuRow extends StatelessWidget {
     final labelColor = enabled
         ? (entry.labelColor ?? defaultColor)
         : defaultColor;
-    final iconColor = enabled
-        ? (entry.iconColor ?? (entry.selected ? TecColors.brand : labelColor))
-        : defaultColor;
+    final iconColor = enabled ? (entry.iconColor ?? labelColor) : defaultColor;
     return Semantics(
       button: true,
       enabled: enabled,
       selected: entry.selected,
-      checked: entry.checked,
+      toggled: entry.checked,
       child: Material(
         color: entry.selected ? TecColors.surface3 : Colors.transparent,
         child: InkWell(
@@ -243,18 +241,23 @@ class _MapMenuRow extends StatelessWidget {
                     ),
                   ),
                   if (entry.checked case final checked?)
-                    Icon(
-                      checked
-                          ? Icons.check_circle_rounded
-                          : Icons.radio_button_unchecked_rounded,
-                      size: 24,
-                      color: checked ? TecColors.brand : TecColors.textMuted,
+                    // The same switch as Settings. The row is what is pressed,
+                    // so this only shows the state.
+                    ExcludeSemantics(
+                      child: IgnorePointer(
+                        child: Switch(
+                          value: checked,
+                          materialTapTargetSize:
+                              MaterialTapTargetSize.shrinkWrap,
+                          onChanged: enabled ? (_) {} : null,
+                        ),
+                      ),
                     )
                   else if (entry.selected)
                     const Icon(
                       Icons.check_rounded,
                       size: 22,
-                      color: TecColors.brand,
+                      color: TecColors.text,
                     ),
                 ],
               ),

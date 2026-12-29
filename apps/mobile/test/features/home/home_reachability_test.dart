@@ -679,7 +679,9 @@ void main() {
 
       await tester.tap(find.byKey(const Key('home-search-bar')));
       await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const Key('home-search-planned-code')));
+      final plannedCode = find.byKey(const Key('home-search-planned-code'));
+      await tester.ensureVisible(plannedCode);
+      await tester.tap(plannedCode);
       await tester.pumpAndSettle();
       expect(find.byKey(const Key('ride-form-scroll-view')), findsNothing);
       await tester.enterText(

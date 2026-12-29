@@ -6,7 +6,7 @@ import 'package:vector_map_tiles/vector_map_tiles.dart' as vmt;
 import '../../data/touring_trip_store.dart';
 import '../../domain/distance_unit.dart';
 import '../../domain/ride_library_organisation.dart';
-import '../../domain/imported_route.dart' show GeoPoint;
+import '../../domain/imported_route.dart' show GeoPoint, ImportedRoute;
 import '../../services/basemap_configuration.dart';
 import '../../services/flutter_vector_style.dart';
 import '../../services/measurement_formatter.dart';
@@ -121,6 +121,8 @@ class RideLibraryBrowser extends StatefulWidget {
     required this.listBuilder,
     this.allowRating = false,
     this.touringTripStore,
+    this.tripLibraryEntries,
+    this.routesById = const {},
     this.onLoadTripDay,
   });
   final List<RideLibraryEntry> entries;
@@ -129,6 +131,8 @@ class RideLibraryBrowser extends StatefulWidget {
   final bool allowRating;
   final Widget Function(Set<String> ids, bool filtered) listBuilder;
   final TouringTripStore? touringTripStore;
+  final List<RideLibraryEntry>? tripLibraryEntries;
+  final Map<String, ImportedRoute> routesById;
   final TouringTripDayLoader? onLoadTripDay;
   @override
   State<RideLibraryBrowser> createState() => _RideLibraryBrowserState();
@@ -273,7 +277,9 @@ class _RideLibraryBrowserState extends State<RideLibraryBrowser> {
                       context,
                       store: widget.touringTripStore,
                       distanceUnit: widget.distanceUnit,
-                      libraryEntries: widget.entries,
+                      libraryEntries:
+                          widget.tripLibraryEntries ?? widget.entries,
+                      routesById: widget.routesById,
                       onLoadDay: widget.onLoadTripDay,
                     );
                   },
@@ -431,9 +437,7 @@ class _RideLibraryBrowserState extends State<RideLibraryBrowser> {
         .map((point) => LatLng(point.latitude, point.longitude))
         .toList(growable: false);
     if (allPoints.isEmpty) {
-      return const Center(
-        child: Text('No saved route geometry to show on the map.'),
-      );
+      return const Center(child: Text('No saved routes to show on the map.'));
     }
     final selected = entries
         .where((entry) => entry.id == _selected)
@@ -602,6 +606,7 @@ class _RideLibraryBrowserState extends State<RideLibraryBrowser> {
     }
     final id = await showModalBottomSheet<String>(
       context: context,
+      useSafeArea: true,
       showDragHandle: true,
       builder: (context) => SafeArea(
         child: ListView(

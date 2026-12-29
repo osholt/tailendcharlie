@@ -1004,7 +1004,7 @@ void main() {
 
     expect(
       tester
-          .widget<CheckboxListTile>(
+          .widget<SwitchListTile>(
             find.byKey(const Key('biker-cafes-layer-toggle')),
           )
           .value,
@@ -1012,7 +1012,7 @@ void main() {
     );
     expect(
       tester
-          .widget<CheckboxListTile>(
+          .widget<SwitchListTile>(
             find.byKey(const Key('discovery-layer-twisty_highlight')),
           )
           .value,
@@ -2346,6 +2346,12 @@ void main() {
         contains('Finding your road'),
       ),
     );
+    // Dashes, muted: a white ringed disc with a bar in it is "no entry".
+    final unknown = tester.widget<Text>(
+      find.byKey(const Key('posted-speed-limit-value')),
+    );
+    expect(unknown.data, '--');
+    expect(unknown.style?.color, TecColors.textMuted);
   });
 
   testWidgets('the mapped speed limit appears in the map view', (tester) async {
@@ -4841,6 +4847,7 @@ void main() {
             routeImporter: RouteImporter(source: const _NoFileSource()),
             offlineTileCache: cache,
             navigationPosition: navigation,
+            distanceUnit: DistanceUnit.miles,
             overlayMarkers: riders,
             groupRiderCount: 1,
             riderTrails: traces,
@@ -4874,7 +4881,14 @@ void main() {
       expect(find.text('3 riders'), findsOneWidget);
       expect(find.byKey(const Key('mini-map-you-legend')), findsOneWidget);
       expect(find.byKey(const Key('mini-map-north-indicator')), findsOneWidget);
-      expect(find.byKey(const Key('mini-map-scale')), findsOneWidget);
+      final scale = tester.widget<Text>(
+        find.descendant(
+          of: find.byKey(const Key('mini-map-scale')),
+          matching: find.byType(Text),
+        ),
+      );
+      expect(scale.data, matches(r'^[\d.]+ (yd|mi)$'));
+      expect(scale.style?.fontSize, greaterThanOrEqualTo(10));
       expect(
         find.byKey(const Key('navigation-guidance-banner')),
         findsOneWidget,
@@ -8191,11 +8205,12 @@ void main() {
         circularRideRequestToken: Object(),
       );
 
+      await tester.ensureVisible(
+        find.byKey(const Key('circular-direction-NW')),
+      );
+      await tester.pumpAndSettle();
       await tester.tap(find.byKey(const Key('circular-direction-NW')));
       await tester.enterText(find.byKey(const Key('circular-distance')), '100');
-      await tester.ensureVisible(
-        find.byKey(const Key('generate-circular-ride')),
-      );
       await tester.tap(find.byKey(const Key('generate-circular-ride')));
       await tester.pumpAndSettle();
 

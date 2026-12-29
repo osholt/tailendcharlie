@@ -243,6 +243,7 @@ const _litresPerUsGallon = 3.785411784;
 String formatFuelPrice(double minorPerLitre, String currency) {
   final code = currency.trim().toUpperCase();
   return switch (code) {
+    '999' => 'Price unavailable',
     'GBP' => '${minorPerLitre.toStringAsFixed(1)}p',
     'EUR' => '€${(minorPerLitre / 100).toStringAsFixed(3)}',
     'USD' =>
@@ -287,7 +288,7 @@ String _day(DateTime time) {
 
 /// The words beside a price, per [fuelPriceFreshness]:
 ///
-/// - current: "142.9p · as of 14:05" (the relay's check);
+/// - current: use the station report, falling back to the relay check;
 /// - stale: "142.9p on 3 Oct, may have changed";
 /// - unconfirmed: "142.9p last reported 2 Aug".
 String describeFuelPrice({
@@ -298,6 +299,16 @@ String describeFuelPrice({
 }) {
   final price = formatFuelPrice(quote.minorPerLitre, source.currency);
   final checked = source.checkedAt;
+  final reported = quote.reportedAt ?? quote.effectiveAt;
+  bool showTime(DateTime time) {
+    final local = time.toLocal();
+    final today = now.toLocal();
+    return local.year == today.year &&
+        local.month == today.month &&
+        local.day == today.day &&
+        now.difference(time) < const Duration(days: 1);
+  }
+
   switch (fuelPriceFreshness(
     quote: quote,
     checkedAt: checked,
@@ -305,16 +316,15 @@ String describeFuelPrice({
     now: now,
   )) {
     case FuelPriceFreshness.current:
-      return '$price · as of ${_clock(checked!)}';
+      final asOf = reported ?? checked!;
+      return showTime(asOf)
+          ? '$price · as of ${_clock(asOf)}'
+          : '$price · ${_day(asOf)}';
     case FuelPriceFreshness.stale:
-      final asOf = checked == null
-          ? fetchedAt
-          : (checked.isBefore(fetchedAt) ? checked : fetchedAt);
-      final sameDay =
-          asOf.toLocal().year == now.toLocal().year &&
-          asOf.toLocal().month == now.toLocal().month &&
-          asOf.toLocal().day == now.toLocal().day;
-      return '$price ${sameDay ? 'at ${_clock(asOf)}' : 'on ${_day(asOf)}'}, '
+      final asOf =
+          reported ??
+          (checked == null || checked.isAfter(fetchedAt) ? fetchedAt : checked);
+      return '$price ${showTime(asOf) ? 'at ${_clock(asOf)}' : 'on ${_day(asOf)}'}, '
           'may have changed';
     case FuelPriceFreshness.unconfirmed:
       return '$price last reported ${_day(quote.reportedAt!)}';
@@ -631,19 +641,22 @@ class FuelStopOption {
   /// The name to show: the source's trading name for a priced forecourt or
   /// observed charger with no better one mapped, otherwise the map's.
   String get label {
-    final mapped = station.label.trim();
-    if (mapped.isNotEmpty && mapped != 'Fuel station' && mapped != 'Charger') {
-      return mapped;
-    }
     String? nonEmpty(String? value) {
       final trimmed = value?.trim();
-      return trimmed == null || trimmed.isEmpty ? null : trimmed;
+      return trimmed == null || trimmed.isEmpty || trimmed == '999'
+          ? null
+          : trimmed;
     }
 
+    final mapped = nonEmpty(station.label);
+    if (mapped != null && mapped != 'Fuel station' && mapped != 'Charger') {
+      return mapped;
+    }
     return nonEmpty(priced?.name) ??
         nonEmpty(priced?.brand) ??
         nonEmpty(charging?.name) ??
-        (mapped.isEmpty ? 'Fuel station' : mapped);
+        mapped ??
+        (station.kind == FuelStationKind.charging ? 'Charger' : 'Fuel station');
   }
 
   FuelPriceFreshness? freshness(DateTime now) {

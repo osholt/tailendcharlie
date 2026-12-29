@@ -1,8 +1,15 @@
 import 'dart:async';
+import 'dart:io';
+import 'dart:math' as math;
+import 'dart:typed_data';
 
+import 'package:audioplayers/audioplayers.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_tts/flutter_tts.dart';
+import 'package:path/path.dart' as path;
+import 'package:path_provider/path_provider.dart';
 
+import 'intercom_audio_policy.dart';
 import 'spoken_audio_mode.dart';
 import 'spoken_guidance_audio_focus.dart';
 
@@ -276,6 +283,208 @@ class SpokenGuidanceFocusDenied implements Exception {
   const SpokenGuidanceFocusDenied();
 }
 
+/// The phone's speech engine refused or failed the phrase, so nothing was heard.
+///
+/// A kind of [SpokenGuidanceFocusDenied] because a ride treats both the same
+/// way: the prompt was not delivered, and is offered again while it is true.
+class SpokenGuidancePlaybackFailed extends SpokenGuidanceFocusDenied {
+  const SpokenGuidancePlaybackFailed();
+}
+
+/// The helmet audio choices to use for the next prompt.
+///
+/// Read again for every prompt when none are [supplied]. Settings holds its own
+/// copy and writes through to storage, so a switch changed during a ride applies
+/// to the next thing said. Unreadable storage gives the defaults: a preference
+/// must never cost a rider the prompt.
+Future<IntercomAudioPreferences> currentIntercomAudioPreferences(
+  IntercomAudioPreferences? supplied,
+) async {
+  if (supplied != null) return supplied;
+  try {
+    return await IntercomAudioPreferences.load();
+  } on Object {
+    return IntercomAudioPreferences.inMemory();
+  }
+}
+
+bool get _isIos => !kIsWeb && defaultTargetPlatform == TargetPlatform.iOS;
+
+/// Hands the iOS audio session back once a prompt is over.
+///
+/// Other audio stays lowered, and a headset stays on the call channel, for as
+/// long as this app's session is active rather than for as long as it speaks.
+Future<void> releaseIosSpokenAudioSession(
+  IntercomAudioPreferences intercom, [
+  FlutterTts? tts,
+]) async {
+  if (!_isIos) return;
+  if (!intercom.duckBackgroundAudio && !intercom.bluetoothScoFallback) return;
+  try {
+    await (tts ?? FlutterTts()).setSharedInstance(false);
+  } on Object {
+    // The prompt has already been heard.
+  }
+}
+
+/// The sound that opens a sleeping headset's channel before the first word.
+abstract interface class HeadsetWakeTone {
+  /// Completes when the tone has finished, or was stopped.
+  Future<void> play(Duration duration);
+
+  Future<void> stop();
+}
+
+/// Plays the tone on the same output as the prompt.
+///
+/// It is real audio because waiting is not enough: a headset wakes on sound.
+/// Android's own "silent utterance" is only a timer and iOS has no equivalent.
+class AudioPlayerHeadsetWakeTone implements HeadsetWakeTone {
+  AudioPlayer? _player;
+  Completer<void>? _stopped;
+
+  @override
+  Future<void> play(Duration duration) async {
+    if (duration <= Duration.zero) return;
+    final stopped = _stopped = Completer<void>();
+    try {
+      final file = File(
+        path.join(
+          (await getTemporaryDirectory()).path,
+          'headset-wake-${duration.inMilliseconds}.wav',
+        ),
+      );
+      if (!file.existsSync()) {
+        await file.writeAsBytes(headsetWakeToneWav(duration), flush: true);
+      }
+      final player = _player ??= AudioPlayer();
+      if (!_isIos) {
+        // Focus belongs to the prompt. On iOS the speech engine has already set
+        // the shared session, and setting it again would drop its mode.
+        await player.setAudioContext(
+          AudioContext(
+            android: const AudioContextAndroid(
+              contentType: AndroidContentType.speech,
+              usageType: AndroidUsageType.assistanceNavigationGuidance,
+              audioFocus: AndroidAudioFocus.none,
+            ),
+          ),
+        );
+      }
+      await player.setReleaseMode(ReleaseMode.stop);
+      final finished = player.onPlayerComplete.first..ignore();
+      if (stopped.isCompleted) return;
+      await player.play(DeviceFileSource(file.path));
+      await Future.any(
+        [finished, stopped.future],
+      ).timeout(duration + const Duration(milliseconds: 750), onTimeout: () {});
+    } finally {
+      if (identical(_stopped, stopped)) _stopped = null;
+    }
+  }
+
+  @override
+  Future<void> stop() async {
+    final stopped = _stopped;
+    if (stopped == null || stopped.isCompleted) return;
+    stopped.complete();
+    await _player?.stop();
+  }
+}
+
+const _wakeToneHertz = 440;
+
+/// Quiet beside speech, but not silence, which some headsets do not wake for.
+const _wakeToneAmplitude = 0.05;
+
+Int16List _wakeToneSamples(int sampleRate, int channels, Duration duration) {
+  final frames = sampleRate * duration.inMilliseconds ~/ 1000;
+  final fade = math.max(1, sampleRate ~/ 50);
+  final samples = Int16List(frames * channels);
+  for (var frame = 0; frame < frames; frame += 1) {
+    // Eased in and out, so it does not click.
+    final envelope = math.min(1.0, math.min(frame, frames - 1 - frame) / fade);
+    final value =
+        (math.sin(2 * math.pi * _wakeToneHertz * frame / sampleRate) *
+                envelope *
+                _wakeToneAmplitude *
+                32767)
+            .round();
+    for (var channel = 0; channel < channels; channel += 1) {
+      samples[frame * channels + channel] = value;
+    }
+  }
+  return samples;
+}
+
+Uint8List _pcm16Wav(int sampleRate, int channels, List<Uint8List> audio) {
+  final dataLength = audio.fold<int>(0, (total, part) => total + part.length);
+  final header = ByteData(44);
+  void tag(int offset, String value) {
+    for (var i = 0; i < 4; i += 1) {
+      header.setUint8(offset + i, value.codeUnitAt(i));
+    }
+  }
+
+  tag(0, 'RIFF');
+  header.setUint32(4, 36 + dataLength, Endian.little);
+  tag(8, 'WAVE');
+  tag(12, 'fmt ');
+  header.setUint32(16, 16, Endian.little);
+  header.setUint16(20, 1, Endian.little);
+  header.setUint16(22, channels, Endian.little);
+  header.setUint32(24, sampleRate, Endian.little);
+  header.setUint32(28, sampleRate * channels * 2, Endian.little);
+  header.setUint16(32, channels * 2, Endian.little);
+  header.setUint16(34, 16, Endian.little);
+  tag(36, 'data');
+  header.setUint32(40, dataLength, Endian.little);
+  final wav = BytesBuilder(copy: false)..add(header.buffer.asUint8List());
+  audio.forEach(wav.add);
+  return wav.toBytes();
+}
+
+@visibleForTesting
+Uint8List headsetWakeToneWav(Duration duration, {int sampleRate = 24000}) =>
+    _pcm16Wav(sampleRate, 1, [
+      _wakeToneSamples(sampleRate, 1, duration).buffer.asUint8List(),
+    ]);
+
+/// [wav] with the wake tone in front, so both are one uninterrupted sound.
+/// Null when it is not the 16-bit PCM a natural voice writes.
+Uint8List? prependHeadsetWakeTone(Uint8List wav, Duration duration) {
+  if (wav.length < 12) return null;
+  final data = ByteData.sublistView(wav);
+  String tag(int offset) =>
+      String.fromCharCodes(Uint8List.sublistView(wav, offset, offset + 4));
+  if (tag(0) != 'RIFF' || tag(8) != 'WAVE') return null;
+  int? sampleRate;
+  int? channels;
+  var offset = 12;
+  while (offset + 8 <= wav.length) {
+    final size = data.getUint32(offset + 4, Endian.little);
+    final body = offset + 8;
+    switch (tag(offset)) {
+      case 'fmt ':
+        if (size < 16 || body + 16 > wav.length) return null;
+        if (data.getUint16(body, Endian.little) != 1) return null;
+        if (data.getUint16(body + 14, Endian.little) != 16) return null;
+        channels = data.getUint16(body + 2, Endian.little);
+        sampleRate = data.getUint32(body + 4, Endian.little);
+      case 'data':
+        if (sampleRate == null || channels == null || channels == 0) {
+          return null;
+        }
+        return _pcm16Wav(sampleRate, channels, [
+          _wakeToneSamples(sampleRate, channels, duration).buffer.asUint8List(),
+          Uint8List.sublistView(wav, body, math.min(body + size, wav.length)),
+        ]);
+    }
+    offset = body + size + (size.isOdd ? 1 : 0);
+  }
+  return null;
+}
+
 /// Optional work that can be brought forward from the first urgent prompt.
 abstract interface class WarmableSpokenGuidanceEngine {
   Future<void> warmUp();
@@ -288,6 +497,7 @@ abstract interface class WarmableSpokenGuidanceEngine {
 /// - **iOS must duck rather than take over.** Most riders have an intercom
 ///   carrying music or another navigation app. `.mixWithOthers` plus
 ///   `duckOthers` lowers the other source for the phrase instead of stopping it.
+///   A rider can turn the lowering off, which leaves only `.mixWithOthers`.
 ///   Getting this wrong makes the feature actively unwelcome, because a prompt
 ///   that kills the music is worse than no prompt.
 /// - **Android must not request audio focus permanently**, for the same reason.
@@ -304,22 +514,33 @@ class FlutterTtsSpokenGuidanceEngine
     this.voiceProvider,
     this._audioFocus,
     this.onLifecycle,
-  }) : _tts = tts ?? FlutterTts();
+    this.intercom,
+    HeadsetWakeTone? wakeTone,
+  }) : _tts = tts ?? FlutterTts(),
+       _wakeTone = wakeTone ?? AudioPlayerHeadsetWakeTone();
 
   final FlutterTts _tts;
+  final HeadsetWakeTone _wakeTone;
+
+  /// Null reads the saved choices for each prompt.
+  final IntercomAudioPreferences? intercom;
   final SpokenGuidanceAudioFocus? _audioFocus;
   final SpokenGuidanceVoice? Function()? voiceProvider;
   final SpokenGuidanceLifecycleObserver? onLifecycle;
   SpokenGuidanceVoice? _appliedVoice;
   String? _activePhrase;
+  ({bool duck, bool callChannel})? _appliedSession;
+
+  /// Moves on whenever speech is stopped, so a prompt still waiting for the wake
+  /// tone knows not to speak over whatever stopped it.
+  int _stopCount = 0;
 
   @override
   Future<void> configure() async {
+    final choices = await currentIntercomAudioPreferences(intercom);
     await _tts.setSharedInstance(true);
-    await _tts.setIosAudioCategory(IosTextToSpeechAudioCategory.playback, [
-      IosTextToSpeechAudioCategoryOptions.mixWithOthers,
-      IosTextToSpeechAudioCategoryOptions.duckOthers,
-    ], IosTextToSpeechAudioMode.voicePrompt);
+    await _applyAudioSession(choices);
+    await releaseIosSpokenAudioSession(choices, _tts);
     if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
       // FlutterTTS otherwise uses media attributes. The focus itself is owned
       // by the app bridge below so a denied call/Assistant request cannot be
@@ -347,9 +568,12 @@ class FlutterTtsSpokenGuidanceEngine
     SpokenAudioClass audioClass = SpokenAudioClass.navigation,
   }) async {
     var phrase = requireCurrentSpokenPhrase(currentPhrase);
+    final stopCount = _stopCount;
     // Settings can change during a ride. Read the selection at the next phrase
     // rather than requiring the ride shell to rebuild its speaker.
     await _applyVoice();
+    final choices = await currentIntercomAudioPreferences(intercom);
+    if (_appliedSession != null) await _applyAudioSession(choices);
     // The map needs compact labels such as "55 yd", but those same labels are
     // not safe speech input: at least one installed voice read `yd` as "id"
     // (#503). Expand only complete unit tokens here, at the final boundary, so
@@ -360,10 +584,12 @@ class FlutterTtsSpokenGuidanceEngine
       final acquired = await focus.acquire(
         audioClass: audioClass,
         onLost: () async {
+          _stopCount += 1;
           _notifyLifecycle(
             _activePhrase ?? phrase,
             SpokenGuidanceLifecycleEvent.playbackCancelled,
           );
+          await _wakeTone.stop();
           await _tts.stop();
         },
       );
@@ -374,27 +600,81 @@ class FlutterTtsSpokenGuidanceEngine
       _notifyLifecycle(phrase, SpokenGuidanceLifecycleEvent.focusAcquired);
     }
     try {
+      if (choices.leadInDuration > Duration.zero) {
+        await _playWakeTone(choices.leadInDuration);
+        if (stopCount != _stopCount) throw const SpokenGuidanceSuperseded();
+      }
       phrase = requireCurrentSpokenPhrase(currentPhrase);
       _activePhrase = phrase;
-      await _tts.speak(
-        _expandSpokenAbbreviations(phrase),
+      final result = await _tts.speak(
+        choices.prepareSpokenText(_expandSpokenAbbreviations(phrase)),
         // Direct/test engines still use the plugin's short-lived focus. The
         // production Android engine uses the app bridge, which can reject and
         // interrupt playback correctly.
         focus:
+            choices.duckBackgroundAudio &&
             !managesFocus &&
             !kIsWeb &&
             defaultTargetPlatform == TargetPlatform.android,
       );
+      if (result == 0) {
+        _notifyLifecycle(
+          phrase,
+          SpokenGuidanceLifecycleEvent.playbackCancelled,
+        );
+        throw const SpokenGuidancePlaybackFailed();
+      }
       _notifyLifecycle(phrase, SpokenGuidanceLifecycleEvent.playbackCompleted);
     } finally {
       _activePhrase = null;
       await focus?.abandon();
+      await releaseIosSpokenAudioSession(choices, _tts);
     }
+  }
+
+  /// Best effort: a tone that cannot play must not cost the rider the words.
+  Future<void> _playWakeTone(Duration duration) async {
+    try {
+      await _wakeTone.play(duration);
+    } on Object {
+      return;
+    }
+  }
+
+  Future<void> _applyAudioSession(IntercomAudioPreferences choices) async {
+    final session = (
+      duck: choices.duckBackgroundAudio,
+      callChannel: choices.bluetoothScoFallback,
+    );
+    if (session == _appliedSession) return;
+    final mixing = [
+      IosTextToSpeechAudioCategoryOptions.mixWithOthers,
+      if (session.duck) IosTextToSpeechAudioCategoryOptions.duckOthers,
+    ];
+    if (session.callChannel) {
+      // iOS only offers the hands-free channel to a play-and-record session.
+      // Nothing is recorded. A2DP and the speaker keep a prompt audible when
+      // the headset has no hands-free channel or is not there at all.
+      await _tts
+          .setIosAudioCategory(IosTextToSpeechAudioCategory.playAndRecord, [
+            ...mixing,
+            IosTextToSpeechAudioCategoryOptions.allowBluetooth,
+            IosTextToSpeechAudioCategoryOptions.allowBluetoothA2DP,
+            IosTextToSpeechAudioCategoryOptions.defaultToSpeaker,
+          ]);
+    } else {
+      await _tts.setIosAudioCategory(
+        IosTextToSpeechAudioCategory.playback,
+        mixing,
+        IosTextToSpeechAudioMode.voicePrompt,
+      );
+    }
+    _appliedSession = session;
   }
 
   @override
   Future<void> stop() async {
+    _stopCount += 1;
     final activePhrase = _activePhrase;
     if (activePhrase != null) {
       _notifyLifecycle(
@@ -402,6 +682,7 @@ class FlutterTtsSpokenGuidanceEngine
         SpokenGuidanceLifecycleEvent.playbackCancelled,
       );
     }
+    await _wakeTone.stop();
     await _tts.stop();
     await _audioFocus?.abandon();
   }

@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:ride_relay/app/tec_theme.dart';
 import 'package:ride_relay/features/map/map_place_sheet.dart';
 import 'package:ride_relay/features/map/place_editor_sheet.dart';
 
@@ -103,7 +104,21 @@ void main() {
       expect(calls, ['go', 'stop', 'save true']);
       expect(find.text('Saved'), findsOneWidget);
 
+      // Taking it back out loses its notes, so that is asked about first.
       await tapKey(tester, 'place-toggle-save');
+      expect(calls.last, 'save true');
+      await tester.tap(find.text('Cancel'));
+      await tester.pumpAndSettle();
+      expect(calls.last, 'save true');
+      expect(find.text('Saved'), findsOneWidget);
+
+      await tapKey(tester, 'place-toggle-save');
+      final confirm = tester.widget<FilledButton>(
+        find.byKey(const Key('confirm-delete-place')),
+      );
+      expect(confirm.style?.backgroundColor?.resolve({}), TecColors.danger);
+      expect(confirm.style?.foregroundColor?.resolve({}), TecColors.onDanger);
+      await tapKey(tester, 'confirm-delete-place');
       expect(calls.last, 'save false');
       expect(find.text('Save'), findsOneWidget);
     });
@@ -262,6 +277,28 @@ void main() {
       await tapKey(tester, 'place-delete');
       await tapKey(tester, 'confirm-delete-place');
       expect(calls.last, 'delete');
+    });
+
+    testWidgets("editing the rider's own copy comes before the public map", (
+      tester,
+    ) async {
+      await pump(
+        tester,
+        MapPlaceSheet(
+          data: _place(kind: MapPlaceKind.personal),
+          onNavigate: () {},
+          onEdit: () {},
+          onDelete: () {},
+          onSubmitPublicSuggestion: (_) async {},
+        ),
+      );
+      await tapKey(tester, 'place-more');
+      expect(
+        tester.getTopLeft(find.byKey(const Key('place-edit'))).dy,
+        lessThan(
+          tester.getTopLeft(find.byKey(const Key('place-suggestion-send'))).dy,
+        ),
+      );
     });
 
     testWidgets(

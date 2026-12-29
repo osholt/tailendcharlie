@@ -1,7 +1,10 @@
 import 'dart:async';
+import 'dart:io';
 
+import 'package:audioplayers/audioplayers.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter/services.dart';
+import 'package:ride_relay/services/intercom_audio_policy.dart';
 import 'package:ride_relay/services/natural_voice_pack.dart';
 import 'package:ride_relay/services/neural_spoken_guidance.dart';
 import 'package:ride_relay/services/spoken_audio_mode.dart';
@@ -24,6 +27,67 @@ void main() {
     expect(backend.prepareCalls, 1);
     expect(backend.generatedPhrases, ['Ready.']);
     expect(backend.allowCachedAudio, [isFalse]);
+  });
+
+  group('helmet audio choices', () {
+    AudioContext context(
+      IntercomAudioPreferences intercom, {
+      bool managed = false,
+    }) => NeuralSpokenGuidanceEngine.spokenAudioContext(
+      intercom: intercom,
+      audioClass: SpokenAudioClass.navigation,
+      platformFocusManaged: managed,
+    );
+
+    test('decide the audio session', () {
+      final usual = context(IntercomAudioPreferences.inMemory());
+      expect(usual.iOS.category, AVAudioSessionCategory.playback);
+      expect(usual.iOS.options, {
+        AVAudioSessionOptions.mixWithOthers,
+        AVAudioSessionOptions.duckOthers,
+      });
+      expect(usual.android.audioFocus, AndroidAudioFocus.gainTransientMayDuck);
+
+      final full = context(
+        IntercomAudioPreferences.inMemory(duckBackgroundAudio: false),
+      );
+      expect(full.iOS.options, {AVAudioSessionOptions.mixWithOthers});
+      expect(full.android.audioFocus, AndroidAudioFocus.none);
+
+      final call = context(
+        IntercomAudioPreferences.inMemory(bluetoothScoFallback: true),
+      );
+      expect(call.iOS.category, AVAudioSessionCategory.playAndRecord);
+      expect(call.iOS.options, contains(AVAudioSessionOptions.allowBluetooth));
+    });
+
+    test('put the wake tone in the same file as the words', () async {
+      final directory = await Directory.systemTemp.createTemp('wake-tone');
+      addTearDown(() => directory.delete(recursive: true));
+      final speech = headsetWakeToneWav(const Duration(seconds: 1));
+      final rendered = File('${directory.path}/speech.wav');
+      await rendered.writeAsBytes(speech);
+
+      for (final enabled in [false, true]) {
+        final player = _RecordingPlayer();
+        final engine = NeuralSpokenGuidanceEngine(
+          backend: _FileBackend(rendered.path),
+          voiceProvider: () => NaturalNavigationVoice.george,
+          audioConfigurator: () async {},
+          player: player,
+          intercom: IntercomAudioPreferences.inMemory(
+            hfpPreambleEnabled: enabled,
+          ),
+        );
+        await engine.speak('Turn left');
+
+        final played = File((player.played.single as DeviceFileSource).path);
+        expect(
+          played.lengthSync(),
+          speech.length + (enabled ? 24000 * 450 ~/ 1000 * 2 : 0),
+        );
+      }
+    });
   });
 
   test('a rendered prompt that is no longer what the ride says is dropped, '
@@ -428,4 +492,51 @@ class _RecordingBackend implements NeuralSpeechBackend {
 
   @override
   Future<void> abort() async {}
+}
+
+class _FileBackend implements NeuralSpeechBackend {
+  _FileBackend(this.file);
+
+  final String file;
+
+  @override
+  Future<void> prepare() async {}
+
+  @override
+  Future<String> generate({
+    required String phrase,
+    required NaturalNavigationVoice voice,
+    bool allowCachedAudio = true,
+  }) async => file;
+
+  @override
+  Future<void> abort() async {}
+}
+
+/// Finishes each file as soon as it is played.
+class _RecordingPlayer extends Fake implements AudioPlayer {
+  final _completions = StreamController<void>.broadcast();
+  final played = <Source>[];
+
+  @override
+  Stream<void> get onPlayerComplete => _completions.stream;
+
+  @override
+  Future<void> setAudioContext(AudioContext ctx) async {}
+
+  @override
+  Future<void> setReleaseMode(ReleaseMode releaseMode) async {}
+
+  @override
+  Future<void> play(
+    Source source, {
+    double? volume,
+    double? balance,
+    AudioContext? ctx,
+    Duration? position,
+    PlayerMode? mode,
+  }) async {
+    played.add(source);
+    _completions.add(null);
+  }
 }

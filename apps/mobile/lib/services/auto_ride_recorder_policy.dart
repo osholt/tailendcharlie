@@ -271,8 +271,7 @@ class AutoRideRecorderStateMachine {
     }
     _lastTimestampUtc = nowUtc;
 
-    final safeSpeed =
-        speedMetersPerSecond.isFinite && speedMetersPerSecond > 0
+    final safeSpeed = speedMetersPerSecond.isFinite && speedMetersPerSecond > 0
         ? speedMetersPerSecond
         : 0.0;
     final stampedPoint = GeoPoint(
@@ -421,8 +420,8 @@ double _haversineMeters(GeoPoint first, GeoPoint second) {
   final lat1 = first.latitude * toRadians;
   final lat2 = second.latitude * toRadians;
   final dLat = lat2 - lat1;
-  final dLon = (((second.longitude - first.longitude + 540) % 360) - 180) *
-      toRadians;
+  final dLon =
+      (((second.longitude - first.longitude + 540) % 360) - 180) * toRadians;
   final a =
       math.sin(dLat / 2) * math.sin(dLat / 2) +
       math.cos(lat1) * math.cos(lat2) * math.sin(dLon / 2) * math.sin(dLon / 2);

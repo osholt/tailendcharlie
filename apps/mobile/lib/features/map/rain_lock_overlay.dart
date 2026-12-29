@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 
 import '../../app/tec_theme.dart';
 import '../../services/rain_lock_controller.dart';
+import 'ride_dock.dart';
 
 /// Stops rain from panning the map, and says how to get it back.
 ///
@@ -26,8 +27,12 @@ class RainLockOverlay extends StatelessWidget {
     this.sosAlignment = Alignment.bottomRight,
     this.sosKey,
     this.sosExclusionRect,
-    this.pillAlignment = Alignment.center,
+    this.pillAlignment = Alignment.bottomCenter,
+    this.pillLink,
   });
+
+  /// Tall enough for a wet glove: this is held while the bike is moving.
+  static const double pillHeight = TecSize.riding;
 
   final RainLockController controller;
   final Widget? child;
@@ -42,7 +47,14 @@ class RainLockOverlay extends StatelessWidget {
   /// Where an SOS control underneath this overlay is, in its own coordinates.
   final Rect? sosExclusionRect;
 
+  /// Where the pill stands when nothing under this overlay keeps a place for it.
+  /// Never the middle: that is the road ahead of the rider.
   final Alignment pillAlignment;
+
+  /// Leads to a [CompositedTransformTarget] of [pillHeight] that the screen
+  /// underneath has made room for. The pill is drawn over it, so it cannot cover
+  /// what stands beside that place, whatever the dock is doing.
+  final LayerLink? pillLink;
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
@@ -63,11 +75,25 @@ class RainLockOverlay extends StatelessWidget {
               fit: StackFit.expand,
               children: [
                 const Listener(behavior: HitTestBehavior.opaque),
-                Padding(
-                  padding: const EdgeInsets.all(TecSize.margin),
+                SafeArea(
+                  minimum: const EdgeInsets.all(TecSize.margin),
                   child: Align(
                     alignment: pillAlignment,
-                    child: _HoldToUnlockPill(onUnlock: controller.unlock),
+                    child: switch (pillLink) {
+                      final link? => CompositedTransformFollower(
+                        link: link,
+                        targetAnchor: Alignment.center,
+                        followerAnchor: Alignment.center,
+                        child: ConstrainedBox(
+                          // The narrowest place it is given is the riding column.
+                          constraints: const BoxConstraints(
+                            maxWidth: rideHudColumnWidth,
+                          ),
+                          child: _HoldToUnlockPill(onUnlock: controller.unlock),
+                        ),
+                      ),
+                      null => _HoldToUnlockPill(onUnlock: controller.unlock),
+                    },
                   ),
                 ),
               ],
@@ -211,7 +237,7 @@ class _HoldToUnlockPillState extends State<_HoldToUnlockPill>
                 ),
               ),
               const SizedBox(
-                height: TecSize.control,
+                height: RainLockOverlay.pillHeight,
                 child: Padding(
                   padding: EdgeInsets.symmetric(horizontal: 18),
                   child: FittedBox(

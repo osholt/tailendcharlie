@@ -117,6 +117,7 @@ class _PlaceSearchSheetState extends State<PlaceSearchSheet> {
   final _controller = TextEditingController();
   List<DestinationMatch>? _results;
   bool _searching = false;
+  int _queryRevision = 0;
   String? _error;
   PlaceMemory? _memory;
   PlaceMemoryActions? _actions;
@@ -133,7 +134,15 @@ class _PlaceSearchSheetState extends State<PlaceSearchSheet> {
   /// Filters the saved places and history as the rider types. Local only: the
   /// search itself still waits for the rider to submit it.
   void _onTyped() {
-    if (_controller.text != _typed) setState(() => _typed = _controller.text);
+    if (_controller.text == _typed) return;
+    setState(() {
+      _typed = _controller.text;
+      // Invalidate in-flight results even if the rider retypes the same query.
+      _queryRevision++;
+      _searching = false;
+      _results = null;
+      _error = null;
+    });
   }
 
   Future<void> _openMemory() async {
@@ -184,8 +193,10 @@ class _PlaceSearchSheetState extends State<PlaceSearchSheet> {
   Future<void> _search() async {
     final query = _controller.text.trim();
     if (query.isEmpty || _searching) return;
+    final revision = _queryRevision;
     setState(() {
       _searching = true;
+      _results = null;
       _error = null;
     });
     try {
@@ -194,28 +205,30 @@ class _PlaceSearchSheetState extends State<PlaceSearchSheet> {
         query,
         near: widget.currentPoint,
       );
-      if (!mounted) return;
+      if (!mounted || revision != _queryRevision) return;
       setState(() {
-        _results = results;
+        _searching = false;
+        _results = results.isEmpty ? null : results;
         _error = results.isEmpty ? 'Nothing found for “$query”.' : null;
       });
     } on Object catch (error) {
-      if (!mounted) return;
-      setState(
-        () => _error = error is FormatException
+      if (!mounted || revision != _queryRevision) return;
+      setState(() {
+        _searching = false;
+        _results = null;
+        _error = error is FormatException
             ? error.message
             : 'Could not search online just now. Check your connection and '
-                  'try again, or pick a saved place or biker café offline.',
-      );
-    } finally {
-      if (mounted) setState(() => _searching = false);
+                  'try again, or pick a saved place or biker café offline.';
+      });
     }
   }
 
   @override
   Widget build(BuildContext context) {
     final results = _results;
-    return Padding(
+    return Container(
+      height: MediaQuery.sizeOf(context).height * .85,
       padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
       child: Column(
         mainAxisSize: MainAxisSize.min,
@@ -263,9 +276,8 @@ class _PlaceSearchSheetState extends State<PlaceSearchSheet> {
                 style: const TextStyle(color: Color(0xFFFF8A6B), fontSize: 13),
               ),
             ),
-          Flexible(
+          Expanded(
             child: ListView(
-              shrinkWrap: true,
               children: [
                 if (widget.offerCurrentLocation)
                   ListTile(

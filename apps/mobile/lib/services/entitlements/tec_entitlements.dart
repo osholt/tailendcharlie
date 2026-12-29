@@ -168,11 +168,7 @@ extension TecFeatureAccess on TecFeature {
 }
 
 /// Why a gate allowed or refused a feature.
-enum EntitlementDenialReason {
-  none,
-  requiresPro,
-  personalPoiLimitReached,
-}
+enum EntitlementDenialReason { none, requiresPro, personalPoiLimitReached }
 
 /// Result of asking whether a feature may be used.
 class EntitlementGateResult {
@@ -234,7 +230,8 @@ class LocalEntitlementService extends ChangeNotifier {
     bool? monetisationEnabled,
     TecSubscriptionTier initialTier = TecSubscriptionTier.free,
   }) : _store = store ?? MemoryEntitlementStore(tier: initialTier),
-       _monetisationEnabled = monetisationEnabled ?? TecMonetisationConfig.enabled,
+       _monetisationEnabled =
+           monetisationEnabled ?? TecMonetisationConfig.enabled,
        _tier = initialTier;
 
   final EntitlementStore _store;
@@ -273,10 +270,7 @@ class LocalEntitlementService extends ChangeNotifier {
   ///
   /// [personalPoiCount] is required when asking about personal places: free
   /// riders keep [TecFeature.basicPersonalPois] up to [freePersonalPoiLimit].
-  EntitlementGateResult gate(
-    TecFeature feature, {
-    int personalPoiCount = 0,
-  }) {
+  EntitlementGateResult gate(TecFeature feature, {int personalPoiCount = 0}) {
     if (feature.isAlwaysFree) {
       if (feature == TecFeature.basicPersonalPois &&
           _monetisationEnabled &&
@@ -297,10 +291,9 @@ class LocalEntitlementService extends ChangeNotifier {
         tier: tier,
         monetisationEnabled: _monetisationEnabled,
         remainingFreePersonalPois: feature == TecFeature.basicPersonalPois
-            ? (freePersonalPoiLimit - personalPoiCount).clamp(
-                0,
-                freePersonalPoiLimit,
-              ).toInt()
+            ? (freePersonalPoiLimit - personalPoiCount)
+                  .clamp(0, freePersonalPoiLimit)
+                  .toInt()
             : null,
       );
     }
@@ -371,10 +364,8 @@ class TecEntitlements extends ChangeNotifier {
 
   bool isUnlocked(TecFeature feature) => service.isUnlocked(feature);
 
-  EntitlementGateResult gate(
-    TecFeature feature, {
-    int personalPoiCount = 0,
-  }) => service.gate(feature, personalPoiCount: personalPoiCount);
+  EntitlementGateResult gate(TecFeature feature, {int personalPoiCount = 0}) =>
+      service.gate(feature, personalPoiCount: personalPoiCount);
 
   EntitlementGateResult gatePersonalPoiSave({required int currentCount}) =>
       service.gatePersonalPoiSave(currentCount: currentCount);

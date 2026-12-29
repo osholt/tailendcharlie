@@ -13,69 +13,72 @@ void main() {
 
   setUp(() => SharedPreferences.setMockInitialValues({}));
 
-  testWidgets('streamlined 4-step flow saves profile and merges welcome roles', (
-    tester,
-  ) async {
-    final profile = await RiderProfileController.load();
-    await tester.pumpWidget(_app(profile));
+  testWidgets(
+    'streamlined 4-step flow saves profile and merges welcome roles',
+    (tester) async {
+      final profile = await RiderProfileController.load();
+      await tester.pumpWidget(_app(profile));
 
-    // Step 1/4: Welcome + merged roles summary.
-    expect(find.text('1/4'), findsOneWidget);
-    expect(find.text('Keep the whole ride together'), findsOneWidget);
-    expect(find.text('Lead'), findsOneWidget);
-    expect(find.text('Rider'), findsOneWidget);
-    expect(find.text('Tail End Charlie'), findsOneWidget);
+      // Step 1/4: Welcome + merged roles summary.
+      expect(find.text('1/4'), findsOneWidget);
+      expect(find.text('Keep the whole ride together'), findsOneWidget);
+      expect(find.text('Lead'), findsOneWidget);
+      expect(find.text('Rider'), findsOneWidget);
+      expect(find.text('Tail End Charlie'), findsOneWidget);
 
-    await tester.tap(find.byKey(const Key('onboarding-continue')));
-    await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('onboarding-continue')));
+      await tester.pumpAndSettle();
 
-    // Step 2/4: Rider profile.
-    expect(find.text('2/4'), findsOneWidget);
-    await tester.enterText(
-      find.byKey(const Key('onboarding-name-field')),
-      'Oliver',
-    );
-    final initialsChoice = find.byKey(const Key('onboarding-symbol-initials'));
-    await tester.ensureVisible(initialsChoice);
-    await tester.tap(initialsChoice);
-    await tester.pumpAndSettle();
-    await tester.enterText(
-      find.byKey(const Key('rider-custom-initials')),
-      'TEC',
-    );
-    await tester.pump();
-    final purpleInk = find.byKey(
-      const Key('onboarding-symbol-initials-ink-purple'),
-    );
-    await tester.ensureVisible(purpleInk);
-    await tester.tap(purpleInk);
-    final purpleColour = find.byKey(const Key('onboarding-colour-purple'));
-    await tester.ensureVisible(purpleColour);
-    await tester.tap(purpleColour);
-    await tester.tap(find.byKey(const Key('skip-onboarding-tour')));
-    await tester.pumpAndSettle();
+      // Step 2/4: Rider profile.
+      expect(find.text('2/4'), findsOneWidget);
+      await tester.enterText(
+        find.byKey(const Key('onboarding-name-field')),
+        'Oliver',
+      );
+      final initialsChoice = find.byKey(
+        const Key('onboarding-symbol-initials'),
+      );
+      await tester.ensureVisible(initialsChoice);
+      await tester.tap(initialsChoice);
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.byKey(const Key('rider-custom-initials')),
+        'TEC',
+      );
+      await tester.pump();
+      final purpleInk = find.byKey(
+        const Key('onboarding-symbol-initials-ink-purple'),
+      );
+      await tester.ensureVisible(purpleInk);
+      await tester.tap(purpleInk);
+      final purpleColour = find.byKey(const Key('onboarding-colour-purple'));
+      await tester.ensureVisible(purpleColour);
+      await tester.tap(purpleColour);
+      await tester.tap(find.byKey(const Key('skip-onboarding-tour')));
+      await tester.pumpAndSettle();
 
-    // Step 3/4: Global heatmap opt-in (no permissions text wall in between).
-    expect(find.text('3/4'), findsOneWidget);
-    expect(find.text('Connections and permissions'), findsNothing);
-    expect(find.text('Help build better riding maps'), findsOneWidget);
-    await tester.tap(find.byKey(const Key('onboarding-continue')));
-    await tester.pumpAndSettle();
+      // Step 3/4: Global heatmap opt-in (no permissions text wall in between).
+      expect(find.text('3/4'), findsOneWidget);
+      expect(find.text('Connections and permissions'), findsNothing);
+      expect(find.text('Help build better riding maps'), findsOneWidget);
+      await tester.tap(find.byKey(const Key('onboarding-continue')));
+      await tester.pumpAndSettle();
 
-    // Step 4/4: Ready to ride.
-    expect(find.text('4/4'), findsOneWidget);
-    expect(find.text('You are ready to ride'), findsOneWidget);
+      // Step 4/4: Ready to ride.
+      expect(find.text('4/4'), findsOneWidget);
+      expect(find.text('You are ready to ride'), findsOneWidget);
 
-    await tester.tap(find.byKey(const Key('onboarding-join-ride')));
-    await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('onboarding-join-ride')));
+      await tester.pumpAndSettle();
 
-    expect(profile.onboardingCompleted, isTrue);
-    expect(profile.onboardingEducationSkipped, isTrue);
-    expect(profile.displayName, 'Oliver');
-    expect(profile.riderSymbol.storageValue, 'initials:v1:VEVD:purple');
-    expect(profile.riderColor.name, 'purple');
-    expect(profile.takePendingRideChoice(), OnboardingRideChoice.join);
-  });
+      expect(profile.onboardingCompleted, isTrue);
+      expect(profile.onboardingEducationSkipped, isTrue);
+      expect(profile.displayName, 'Oliver');
+      expect(profile.riderSymbol.storageValue, 'initials:v1:VEVD:purple');
+      expect(profile.riderColor.name, 'purple');
+      expect(profile.takePendingRideChoice(), OnboardingRideChoice.join);
+    },
+  );
 
   testWidgets(
     'Skip tour on profile does not block on blank name and falls back to Rider',

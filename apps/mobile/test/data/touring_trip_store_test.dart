@@ -107,67 +107,98 @@ void main() {
       expect(trip.nextDayAfter(0)?.dayNumber, 1);
     });
 
-    test('batchOfflineCorridorPoints collects all day legs and overnight pins', () {
-      final trip = _walesTrip(includeEmbedded: false);
-      final lookup = {
-        'wales-d1': _sampleRoute('wales-d1', const [
+    test(
+      'batchOfflineCorridorPoints collects all day legs and overnight pins',
+      () {
+        final trip = _walesTrip(includeEmbedded: false);
+        final lookup = {
+          'wales-d1': _sampleRoute('wales-d1', const [
+            GeoPoint(latitude: 51.4545, longitude: -2.5879),
+            GeoPoint(latitude: 51.9480, longitude: -3.3900),
+          ]),
+          'wales-d2': _sampleRoute('wales-d2', const [
+            GeoPoint(latitude: 51.9480, longitude: -3.3900),
+            GeoPoint(latitude: 52.4153, longitude: -4.0829),
+          ]),
+        };
+
+        final legs = trip.batchOfflineCorridorPoints(routeLookup: lookup);
+
+        expect(legs, hasLength(3));
+        expect(
+          legs[0],
+          hasLength(3),
+        ); // 2 route points + distinct overnight pin
+        expect(legs[1], hasLength(3));
+        // Day 3 has no route in lookup, so overnight point still yields a leg.
+        expect(legs[2], hasLength(1));
+        expect(legs[2].single.latitude, closeTo(53.0930, 1e-6));
+      },
+    );
+
+    test(
+      'bundle encode/decode hydrates embedded routes and validates schema',
+      () {
+        final trip = _walesTrip(includeEmbedded: false);
+        final d1Route = _sampleRoute('wales-d1', const [
           GeoPoint(latitude: 51.4545, longitude: -2.5879),
           GeoPoint(latitude: 51.9480, longitude: -3.3900),
-        ]),
-        'wales-d2': _sampleRoute('wales-d2', const [
-          GeoPoint(latitude: 51.9480, longitude: -3.3900),
-          GeoPoint(latitude: 52.4153, longitude: -4.0829),
-        ]),
-      };
+        ]);
 
-      final legs = trip.batchOfflineCorridorPoints(routeLookup: lookup);
+        final encoded = TouringTripBundle.encode(
+          trip,
+          routesById: {'wales-d1': d1Route},
+          exportedAt: DateTime.utc(2026, 6, 5, 9, 0),
+          exportedBy: 'Alice (Leader)',
+        );
+        final decoded = TouringTripBundle.decode(encoded);
 
-      expect(legs, hasLength(3));
-      expect(legs[0], hasLength(3)); // 2 route points + distinct overnight pin
-      expect(legs[1], hasLength(3));
-      // Day 3 has no route in lookup, so overnight point still yields a leg.
-      expect(legs[2], hasLength(1));
-      expect(legs[2].single.latitude, closeTo(53.0930, 1e-6));
-    });
+        expect(decoded.schemaVersion, TouringTripBundle.currentSchemaVersion);
+        expect(decoded.exportedBy, 'Alice (Leader)');
+        expect(decoded.trip.id, trip.id);
+        expect(decoded.trip.days, hasLength(3));
+        expect(decoded.trip.dayByNumber(1)?.embeddedRoute?.id, 'wales-d1');
+        expect(decoded.trip.dayByNumber(1)?.embeddedRoute?.pathPointCount, 2);
+        expect(decoded.trip.dayByNumber(2)?.embeddedRoute, isNull);
 
-    test('bundle encode/decode hydrates embedded routes and validates schema', () {
-      final trip = _walesTrip(includeEmbedded: false);
-      final d1Route = _sampleRoute('wales-d1', const [
-        GeoPoint(latitude: 51.4545, longitude: -2.5879),
-        GeoPoint(latitude: 51.9480, longitude: -3.3900),
-      ]);
+        final badVersion = jsonEncode({
+          'bundleType': TouringTripBundle.bundleType,
+          'schemaVersion': 99,
+          'exportedAt': DateTime.utc(2026, 6, 5).toIso8601String(),
+          'trip': trip.toJson(),
+        });
+        expect(
+          () => TouringTripBundle.decode(badVersion),
+          throwsFormatException,
+        );
+        expect(
+          () => TouringTripBundle.decode('{not-json'),
+          throwsFormatException,
+        );
+      },
+    );
 
-      final encoded = TouringTripBundle.encode(
-        trip,
-        routesById: {'wales-d1': d1Route},
-        exportedAt: DateTime.utc(2026, 6, 5, 9, 0),
-        exportedBy: 'Alice (Leader)',
-      );
-      final decoded = TouringTripBundle.decode(encoded);
+    test(
+      'bundle decode always resets offlineMapReady to false on imported days',
+      () {
+        final trip = _walesTrip(includeEmbedded: true);
+        final readyTrip = trip.copyWith(
+          days: [
+            for (final day in trip.days) day.copyWith(offlineMapReady: true),
+          ],
+        );
+        expect(readyTrip.allDaysOfflineReady, isTrue);
 
-      expect(decoded.schemaVersion, TouringTripBundle.currentSchemaVersion);
-      expect(decoded.exportedBy, 'Alice (Leader)');
-      expect(decoded.trip.id, trip.id);
-      expect(decoded.trip.days, hasLength(3));
-      expect(decoded.trip.dayByNumber(1)?.embeddedRoute?.id, 'wales-d1');
-      expect(decoded.trip.dayByNumber(1)?.embeddedRoute?.pathPointCount, 2);
-      expect(decoded.trip.dayByNumber(2)?.embeddedRoute, isNull);
+        final encoded = TouringTripBundle.encode(readyTrip);
+        final decoded = TouringTripBundle.decode(encoded);
 
-      final badVersion = jsonEncode({
-        'bundleType': TouringTripBundle.bundleType,
-        'schemaVersion': 99,
-        'exportedAt': DateTime.utc(2026, 6, 5).toIso8601String(),
-        'trip': trip.toJson(),
-      });
-      expect(
-        () => TouringTripBundle.decode(badVersion),
-        throwsFormatException,
-      );
-      expect(
-        () => TouringTripBundle.decode('{not-json'),
-        throwsFormatException,
-      );
-    });
+        expect(decoded.trip.allDaysOfflineReady, isFalse);
+        expect(decoded.trip.offlineReadyDayCount, 0);
+        for (final day in decoded.trip.days) {
+          expect(day.offlineMapReady, isFalse);
+        }
+      },
+    );
   });
 
   group('TouringTripStore', () {
@@ -189,76 +220,79 @@ void main() {
       }
     });
 
-    test('supports upsert, get, list ordering, markDayOfflineReady, and delete', () async {
-      final older = _walesTrip(
-        id: 'trip-older',
-        updatedAt: DateTime.utc(2026, 6, 1, 8, 0),
-      );
-      final newer = _walesTrip(
-        id: 'trip-newer',
-        updatedAt: DateTime.utc(2026, 6, 8, 8, 0),
-      );
+    test(
+      'supports upsert, get, list ordering, markDayOfflineReady, and delete',
+      () async {
+        final older = _walesTrip(
+          id: 'trip-older',
+          updatedAt: DateTime.utc(2026, 6, 1, 8, 0),
+        );
+        final newer = _walesTrip(
+          id: 'trip-newer',
+          updatedAt: DateTime.utc(2026, 6, 8, 8, 0),
+        );
 
-      await store.upsert(older);
-      await store.upsert(newer);
+        await store.upsert(older);
+        await store.upsert(newer);
 
-      final listed = await store.list();
-      expect(listed.map((t) => t.id).toList(), ['trip-newer', 'trip-older']);
+        final listed = await store.list();
+        expect(listed.map((t) => t.id).toList(), ['trip-newer', 'trip-older']);
 
-      final fetched = await store.get('trip-older');
-      expect(fetched?.name, '3-Day Wales Tour');
-      expect(fetched?.allDaysOfflineReady, isFalse);
+        final fetched = await store.get('trip-older');
+        expect(fetched?.name, '3-Day Wales Tour');
+        expect(fetched?.allDaysOfflineReady, isFalse);
 
-      currentTime = DateTime.utc(2026, 6, 11, 14, 30);
-      final updated = await store.markDayOfflineReady('trip-older', 1, true);
-      expect(updated, isNotNull);
-      expect(updated!.dayByNumber(1)!.offlineMapReady, isTrue);
-      expect(updated.dayByNumber(2)!.offlineMapReady, isFalse);
-      expect(updated.offlineReadyDayCount, 1);
-      expect(updated.updatedAt, currentTime);
+        currentTime = DateTime.utc(2026, 6, 11, 14, 30);
+        final updated = await store.markDayOfflineReady('trip-older', 1, true);
+        expect(updated, isNotNull);
+        expect(updated!.dayByNumber(1)!.offlineMapReady, isTrue);
+        expect(updated.dayByNumber(2)!.offlineMapReady, isFalse);
+        expect(updated.offlineReadyDayCount, 1);
+        expect(updated.updatedAt, currentTime);
 
-      // Re-reading from disk confirms atomic persistence with no leftover temp files.
-      final reloaded = await TouringTripStore(storeFile).get('trip-older');
-      expect(reloaded?.dayByNumber(1)?.offlineMapReady, isTrue);
-      expect(await File('${storeFile.path}.tmp').exists(), isFalse);
-      expect(await File('${storeFile.path}.bak').exists(), isFalse);
+        // Re-reading from disk confirms atomic persistence with no leftover temp files.
+        final reloaded = await TouringTripStore(storeFile).get('trip-older');
+        expect(reloaded?.dayByNumber(1)?.offlineMapReady, isTrue);
+        expect(await File('${storeFile.path}.tmp').exists(), isFalse);
+        expect(await File('${storeFile.path}.bak').exists(), isFalse);
 
-      expect(
-        await store.markDayOfflineReady('trip-older', 99, true),
-        isNull,
-      );
-      expect(await store.delete('trip-newer'), isTrue);
-      expect(await store.delete('missing'), isFalse);
-      expect((await store.list()).map((t) => t.id).toList(), ['trip-older']);
-    });
+        expect(await store.markDayOfflineReady('trip-older', 99, true), isNull);
+        expect(await store.delete('trip-newer'), isTrue);
+        expect(await store.delete('missing'), isFalse);
+        expect((await store.list()).map((t) => t.id).toList(), ['trip-older']);
+      },
+    );
 
-    test('recovers gracefully from corrupted primary JSON and damaged entries', () async {
-      await storeFile.writeAsString('{corrupted json!!!');
-      expect(await store.list(), isEmpty);
+    test(
+      'recovers gracefully from corrupted primary JSON and damaged entries',
+      () async {
+        await storeFile.writeAsString('{corrupted json!!!');
+        expect(await store.list(), isEmpty);
 
-      // Backup recovery when primary is corrupted.
-      final validTrip = _walesTrip(id: 'trip-backup');
-      await File('${storeFile.path}.bak').writeAsString(
-        jsonEncode({
-          'schemaVersion': 1,
-          'trips': [validTrip.toJson()],
-        }),
-      );
-      final recovered = await store.list();
-      expect(recovered.map((t) => t.id).toList(), ['trip-backup']);
+        // Backup recovery when primary is corrupted.
+        final validTrip = _walesTrip(id: 'trip-backup');
+        await File('${storeFile.path}.bak').writeAsString(
+          jsonEncode({
+            'schemaVersion': 1,
+            'trips': [validTrip.toJson()],
+          }),
+        );
+        final recovered = await store.list();
+        expect(recovered.map((t) => t.id).toList(), ['trip-backup']);
 
-      // Partial corruption: one bad entry skipped, valid entry preserved.
-      await storeFile.writeAsString(
-        jsonEncode({
-          'schemaVersion': 1,
-          'trips': [
-            {'id': 'broken', 'name': 123, 'days': 'not-a-list'},
-            validTrip.toJson(),
-          ],
-        }),
-      );
-      final partial = await store.list();
-      expect(partial.map((t) => t.id).toList(), ['trip-backup']);
-    });
+        // Partial corruption: one bad entry skipped, valid entry preserved.
+        await storeFile.writeAsString(
+          jsonEncode({
+            'schemaVersion': 1,
+            'trips': [
+              {'id': 'broken', 'name': 123, 'days': 'not-a-list'},
+              validTrip.toJson(),
+            ],
+          }),
+        );
+        final partial = await store.list();
+        expect(partial.map((t) => t.id).toList(), ['trip-backup']);
+      },
+    );
   });
 }

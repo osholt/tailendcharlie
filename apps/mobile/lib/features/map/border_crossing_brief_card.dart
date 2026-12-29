@@ -47,7 +47,7 @@ class _BorderCrossingBriefCardState extends State<BorderCrossingBriefCard> {
     if (briefs.isEmpty) return const SizedBox.shrink();
 
     return Material(
-      color: TecColors.surface1,
+      color: TecColors.surface3,
       borderRadius: BorderRadius.circular(TecRadius.card),
       child: InkWell(
         key: const Key('border-crossing-brief-toggle'),
@@ -182,8 +182,9 @@ class _CountryChip extends StatelessWidget {
         horizontal: TecSize.gap + 2,
         vertical: TecSize.gap,
       ),
+      // A line and no fill: the card is already the brightest step.
       decoration: BoxDecoration(
-        color: TecColors.surface2,
+        border: Border.all(color: TecColors.textMuted),
         borderRadius: BorderRadius.circular(TecRadius.chip),
       ),
       child: Text(
@@ -214,13 +215,8 @@ class _CountryDetail extends StatelessWidget {
       brief.enforcementSummary,
       brief.fuelAndEmergency,
     ];
-    return Container(
+    return SizedBox(
       width: double.infinity,
-      padding: const EdgeInsets.all(TecSize.gap + 4),
-      decoration: BoxDecoration(
-        color: TecColors.surface2,
-        borderRadius: BorderRadius.circular(TecRadius.control),
-      ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [

@@ -24,7 +24,10 @@ void main() {
       expect(roundTripped.id, ferryStop.id);
       expect(roundTripped.name, ferryStop.name);
       expect(roundTripped.kind, RouteStopKind.ferryCheckIn);
-      expect(roundTripped.plannedDwell, RouteStopKind.ferryCheckIn.defaultDwell);
+      expect(
+        roundTripped.plannedDwell,
+        RouteStopKind.ferryCheckIn.defaultDwell,
+      );
       expect(roundTripped.hardDeadlineUtc, DateTime.utc(2026, 7, 10, 17, 15));
     });
   });
@@ -69,46 +72,56 @@ void main() {
       hardDeadlineUtc: DateTime.utc(2026, 7, 10, 17, 15),
     );
 
-    test('auto-skips shaping points within 250 m radius or > 300 m past projection', () {
-      // Rider is 100 m from shapingNear and at 12,400 m (400 m past shapingBypassed).
-      final result = evaluator.evaluate(
-        riderPosition: const GeoPoint(latitude: 51.5009, longitude: -2.5000),
-        currentProgressAlongRouteMeters: 12_400,
-        upcomingStops: [shapingNear, shapingBypassed, shapingAhead],
-      );
+    test(
+      'auto-skips shaping points within 250 m radius or > 300 m past projection',
+      () {
+        // Rider is 100 m from shapingNear and at 12,400 m (400 m past shapingBypassed).
+        final result = evaluator.evaluate(
+          riderPosition: const GeoPoint(latitude: 51.5009, longitude: -2.5000),
+          currentProgressAlongRouteMeters: 12_400,
+          upcomingStops: [shapingNear, shapingBypassed, shapingAhead],
+        );
 
-      expect(result.autoSkippedStopIds, {'shape-near', 'shape-bypassed'});
-      expect(result.remainingStops.map((s) => s.id).toList(), ['shape-ahead']);
-      expect(result.nextActiveStop?.id, 'shape-ahead');
-    });
+        expect(result.autoSkippedStopIds, {'shape-near', 'shape-bypassed'});
+        expect(result.remainingStops.map((s) => s.id).toList(), [
+          'shape-ahead',
+        ]);
+        expect(result.nextActiveStop?.id, 'shape-ahead');
+      },
+    );
 
-    test('NEVER auto-skips mandatory stops until explicitly reached or dismissed', () {
-      // Rider is directly on top of fuelStop AND 2,000 m past ferryStop.
-      final result = evaluator.evaluate(
-        riderPosition: const GeoPoint(latitude: 51.5001, longitude: -2.5001),
-        currentProgressAlongRouteMeters: 13_000,
-        upcomingStops: [shapingNear, fuelStop, ferryStop],
-      );
+    test(
+      'NEVER auto-skips mandatory stops until explicitly reached or dismissed',
+      () {
+        // Rider is directly on top of fuelStop AND 2,000 m past ferryStop.
+        final result = evaluator.evaluate(
+          riderPosition: const GeoPoint(latitude: 51.5001, longitude: -2.5001),
+          currentProgressAlongRouteMeters: 13_000,
+          upcomingStops: [shapingNear, fuelStop, ferryStop],
+        );
 
-      expect(result.autoSkippedStopIds, {'shape-near'});
-      expect(
-        result.remainingStops.map((s) => s.id).toList(),
-        ['fuel-1', 'ferry-1'],
-      );
-      expect(
-        result.bypassedMandatoryStops.map((s) => s.id).toList(),
-        ['fuel-1', 'ferry-1'],
-      );
+        expect(result.autoSkippedStopIds, {'shape-near'});
+        expect(result.remainingStops.map((s) => s.id).toList(), [
+          'fuel-1',
+          'ferry-1',
+        ]);
+        expect(result.bypassedMandatoryStops.map((s) => s.id).toList(), [
+          'fuel-1',
+          'ferry-1',
+        ]);
 
-      // Once explicitly dismissed/reached, mandatory stops clear cleanly.
-      final afterDismiss = evaluator.evaluate(
-        riderPosition: const GeoPoint(latitude: 51.5001, longitude: -2.5001),
-        currentProgressAlongRouteMeters: 13_000,
-        upcomingStops: [shapingNear, fuelStop, ferryStop],
-        reachedOrDismissedStopIds: const {'fuel-1'},
-      );
-      expect(afterDismiss.remainingStops.map((s) => s.id).toList(), ['ferry-1']);
-    });
+        // Once explicitly dismissed/reached, mandatory stops clear cleanly.
+        final afterDismiss = evaluator.evaluate(
+          riderPosition: const GeoPoint(latitude: 51.5001, longitude: -2.5001),
+          currentProgressAlongRouteMeters: 13_000,
+          upcomingStops: [shapingNear, fuelStop, ferryStop],
+          reachedOrDismissedStopIds: const {'fuel-1'},
+        );
+        expect(afterDismiss.remainingStops.map((s) => s.id).toList(), [
+          'ferry-1',
+        ]);
+      },
+    );
   });
 
   group('TripEtaCalculator', () {

@@ -406,8 +406,8 @@ double _haversineMeters(GeoPoint first, GeoPoint second) {
   final lat1 = first.latitude * toRadians;
   final lat2 = second.latitude * toRadians;
   final dLat = lat2 - lat1;
-  final dLon = (((second.longitude - first.longitude + 540) % 360) - 180) *
-      toRadians;
+  final dLon =
+      (((second.longitude - first.longitude + 540) % 360) - 180) * toRadians;
   final a =
       math.sin(dLat / 2) * math.sin(dLat / 2) +
       math.cos(lat1) * math.cos(lat2) * math.sin(dLon / 2) * math.sin(dLon / 2);
@@ -418,8 +418,8 @@ double _bearingDegrees(GeoPoint from, GeoPoint to) {
   const toRadians = math.pi / 180;
   final lat1 = from.latitude * toRadians;
   final lat2 = to.latitude * toRadians;
-  final dLon = (((to.longitude - from.longitude + 540) % 360) - 180) *
-      toRadians;
+  final dLon =
+      (((to.longitude - from.longitude + 540) % 360) - 180) * toRadians;
   final y = math.sin(dLon) * math.cos(lat2);
   final x =
       math.cos(lat1) * math.sin(lat2) -

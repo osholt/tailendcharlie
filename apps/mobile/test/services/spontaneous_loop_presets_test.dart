@@ -37,26 +37,29 @@ void main() {
   const start = GeoPoint(latitude: 51.4545, longitude: -2.5879);
 
   group('SpontaneousLoopPresetBuilder time/distance presets', () {
-    test('quickTwisty1h and halfDay2h produce twisty motorway-free requests', () {
-      final quick = builder.build(
-        preset: SpontaneousLoopPreset.quickTwisty1h,
-        start: start,
-        preferredDirection: CircularRideDirection.west,
-      );
-      expect(quick.request.distanceMeters, 55_000);
-      expect(quick.request.direction, CircularRideDirection.west);
-      expect(quick.request.preferences.style, RouteStyle.twisty);
-      expect(quick.request.preferences.avoidMotorways, isTrue);
+    test(
+      'quickTwisty1h and halfDay2h produce twisty motorway-free requests',
+      () {
+        final quick = builder.build(
+          preset: SpontaneousLoopPreset.quickTwisty1h,
+          start: start,
+          preferredDirection: CircularRideDirection.west,
+        );
+        expect(quick.request.distanceMeters, 55_000);
+        expect(quick.request.direction, CircularRideDirection.west);
+        expect(quick.request.preferences.style, RouteStyle.twisty);
+        expect(quick.request.preferences.avoidMotorways, isTrue);
 
-      final halfDay = builder.build(
-        preset: SpontaneousLoopPreset.halfDay2h,
-        start: start,
-        preferredDirection: CircularRideDirection.southWest,
-      );
-      expect(halfDay.request.distanceMeters, 115_000);
-      expect(halfDay.request.direction, CircularRideDirection.southWest);
-      expect(halfDay.request.preferences.style, RouteStyle.twisty);
-    });
+        final halfDay = builder.build(
+          preset: SpontaneousLoopPreset.halfDay2h,
+          start: start,
+          preferredDirection: CircularRideDirection.southWest,
+        );
+        expect(halfDay.request.distanceMeters, 115_000);
+        expect(halfDay.request.direction, CircularRideDirection.southWest);
+        expect(halfDay.request.preferences.style, RouteStyle.twisty);
+      },
+    );
   });
 
   group('SpontaneousLoopPreset.viaBikerCafe', () {
@@ -178,61 +181,69 @@ void main() {
   });
 
   group('SpontaneousLoopPreset.exploreUnridden', () {
-    test('scores all 8 compass headings and selects the least-ridden direction', () {
-      const distanceMeters = 80_000.0;
-      final preferences = SpontaneousLoopPreset.exploreUnridden.defaultPreferences;
+    test(
+      'scores all 8 compass headings and selects the least-ridden direction',
+      () {
+        const distanceMeters = 80_000.0;
+        final preferences =
+            SpontaneousLoopPreset.exploreUnridden.defaultPreferences;
 
-      // Mark 7 of the 8 compass headings as heavily ridden, leaving only NW fresh!
-      final riddenPoints = <GeoPoint>[];
-      for (final direction in CircularRideDirection.values) {
-        if (direction == CircularRideDirection.northWest) continue;
-        final controls = circularRideShapingPoints(
-          CircularRideRequest(
-            start: start,
-            distanceMeters: distanceMeters,
-            direction: direction,
-            preferences: preferences,
-          ),
-        );
-        final vertices = [start, ...controls, start];
-        for (var i = 0; i < vertices.length - 1; i += 1) {
-          final a = vertices[i];
-          final b = vertices[i + 1];
-          for (var step = 0; step <= 40; step += 1) {
-            final t = step / 40;
-            riddenPoints.add(
-              GeoPoint(
-                latitude: a.latitude + (b.latitude - a.latitude) * t,
-                longitude: a.longitude + (b.longitude - a.longitude) * t,
-              ),
-            );
+        // Mark 7 of the 8 compass headings as heavily ridden, leaving only NW fresh!
+        final riddenPoints = <GeoPoint>[];
+        for (final direction in CircularRideDirection.values) {
+          if (direction == CircularRideDirection.northWest) continue;
+          final controls = circularRideShapingPoints(
+            CircularRideRequest(
+              start: start,
+              distanceMeters: distanceMeters,
+              direction: direction,
+              preferences: preferences,
+            ),
+          );
+          final vertices = [start, ...controls, start];
+          for (var i = 0; i < vertices.length - 1; i += 1) {
+            final a = vertices[i];
+            final b = vertices[i + 1];
+            for (var step = 0; step <= 40; step += 1) {
+              final t = step / 40;
+              riddenPoints.add(
+                GeoPoint(
+                  latitude: a.latitude + (b.latitude - a.latitude) * t,
+                  longitude: a.longitude + (b.longitude - a.longitude) * t,
+                ),
+              );
+            }
           }
         }
-      }
 
-      final riddenCellKeys = SpontaneousLoopPresetBuilder.cellKeysFromPoints(
-        riddenPoints,
-      );
-      final spec = builder.build(
-        preset: SpontaneousLoopPreset.exploreUnridden,
-        start: start,
-        riddenCellKeys: riddenCellKeys,
-        customDistanceMeters: distanceMeters,
-      );
-
-      expect(spec.directionOverlapScores.keys, containsAll(CircularRideDirection.values));
-      expect(spec.chosenDirection, CircularRideDirection.northWest);
-      expect(spec.request.direction, CircularRideDirection.northWest);
-
-      final nwScore = spec.directionOverlapScores[CircularRideDirection.northWest]!;
-      for (final direction in CircularRideDirection.values) {
-        if (direction == CircularRideDirection.northWest) continue;
-        expect(
-          nwScore,
-          lessThan(spec.directionOverlapScores[direction]!),
-          reason: 'NW should have lower overlap than ${direction.label}',
+        final riddenCellKeys = SpontaneousLoopPresetBuilder.cellKeysFromPoints(
+          riddenPoints,
         );
-      }
-    });
+        final spec = builder.build(
+          preset: SpontaneousLoopPreset.exploreUnridden,
+          start: start,
+          riddenCellKeys: riddenCellKeys,
+          customDistanceMeters: distanceMeters,
+        );
+
+        expect(
+          spec.directionOverlapScores.keys,
+          containsAll(CircularRideDirection.values),
+        );
+        expect(spec.chosenDirection, CircularRideDirection.northWest);
+        expect(spec.request.direction, CircularRideDirection.northWest);
+
+        final nwScore =
+            spec.directionOverlapScores[CircularRideDirection.northWest]!;
+        for (final direction in CircularRideDirection.values) {
+          if (direction == CircularRideDirection.northWest) continue;
+          expect(
+            nwScore,
+            lessThan(spec.directionOverlapScores[direction]!),
+            reason: 'NW should have lower overlap than ${direction.label}',
+          );
+        }
+      },
+    );
   });
 }

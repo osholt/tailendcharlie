@@ -23,6 +23,7 @@ import '../../domain/map_style_mode.dart';
 import '../../domain/rider_location.dart';
 import '../../domain/route_authority.dart';
 import '../../internet/internet_relay_client.dart';
+import '../../services/auto_ride_recorder_policy.dart';
 import '../../services/device_location_source.dart';
 import '../../services/free_roam_ride_recorder.dart';
 import '../../services/geo_calculations.dart';
@@ -259,9 +260,27 @@ class _HomeMapBackdropState extends State<HomeMapBackdrop>
         location.resumeIfAuthorized();
       } else {
         location.refreshIfAuthorized();
+        unawaited(_resumeLocationIfAutoRecordEnabled());
       }
     }
   }
+
+  /// Auto-recording unplanned rides requires live GPS updates while browsing.
+  Future<void> _resumeLocationIfAutoRecordEnabled() async {
+    try {
+      final prefs = await AutoRideRecorderPreferences.load();
+      if (!mounted || widget.navigating || !prefs.read().enabled) return;
+      await _location?.resumeIfAuthorized();
+    } on Object {
+      // Keep one-off browsing behaviour if preferences are unavailable.
+    }
+  }
+
+  static const _minimumStandaloneArchiveMeters = 50.0;
+
+  static bool _shouldArchiveFinishedNavigation(CompletedRide completed) =>
+      completed.continuesRideId != null ||
+      completed.totalDistanceMeters >= _minimumStandaloneArchiveMeters;
 
   void _handleLocationChanged() {
     final sample = _location?.latestSample;
@@ -410,11 +429,13 @@ class _HomeMapBackdropState extends State<HomeMapBackdrop>
     final completed = _freeRoamRideRecorder.finish();
     widget.onPersonalNavigationChanged?.call(null);
     widget.onRouteChanged?.call(null);
-    if (completed != null) {
+    if (completed != null && _shouldArchiveFinishedNavigation(completed)) {
       _queueCompletedNavigation(
         completed,
         diagnosticsWriter: diagnosticsWriter,
       );
+    } else {
+      unawaited(diagnosticsWriter?.flush());
     }
   }
 
@@ -727,6 +748,7 @@ class _HomeMapBackdropState extends State<HomeMapBackdrop>
         unawaited(_location?.restartAfterForegroundResume());
       } else {
         unawaited(_location?.refreshIfAuthorized());
+        unawaited(_resumeLocationIfAutoRecordEnabled());
       }
       return;
     }
@@ -766,7 +788,7 @@ class _HomeMapBackdropState extends State<HomeMapBackdrop>
     widget.rideDiagnostics?.removeListener(_onRideDiagnosticsChanged);
     unawaited(_spokenGuidance?.stop());
     final completed = _freeRoamRideRecorder.finish();
-    if (completed == null) {
+    if (completed == null || !_shouldArchiveFinishedNavigation(completed)) {
       unawaited(_diagnosticsWriter?.flush());
     } else {
       _queueCompletedNavigation(

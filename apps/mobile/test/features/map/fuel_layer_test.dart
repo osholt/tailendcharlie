@@ -99,14 +99,17 @@ void main() {
           fetchedAt: checkedAt.add(const Duration(minutes: 1)),
         );
 
-    test('a current price is crisp with no timestamp suffix on the map pin', () {
-      final label = fuelPinLabel(
-        priced(checkedAt: DateTime(2026, 10, 10, 14, 5).toUtc()),
-        now,
-      )!;
-      expect(label.text, '142.9p');
-      expect(label.current, isTrue);
-    });
+    test(
+      'a current price is crisp with no timestamp suffix on the map pin',
+      () {
+        final label = fuelPinLabel(
+          priced(checkedAt: DateTime(2026, 10, 10, 14, 5).toUtc()),
+          now,
+        )!;
+        expect(label.text, '142.9p');
+        expect(label.current, isTrue);
+      },
+    );
 
     test('a stale price stays compact and is marked not current', () {
       final label = fuelPinLabel(

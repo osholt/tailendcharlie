@@ -80,7 +80,7 @@ void main() {
       controller.lock();
       await tester.pump();
       expect(find.text('Rain lock · Hold 1.5 s to unlock'), findsOneWidget);
-      expect(tester.getSize(find.byKey(pill)).height, TecSize.control);
+      expect(tester.getSize(find.byKey(pill)).height, TecSize.riding);
       await tester.tapAt(const Offset(40, 40));
       await tester.dragFrom(const Offset(40, 40), const Offset(120, 90));
       expect(mapTaps, 1);

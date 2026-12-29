@@ -16,19 +16,29 @@ void main() {
   testWidgets('reassures that joining, safety and markers stay free', (
     tester,
   ) async {
-    await tester.pumpWidget(wrap(const TecProSheet(monetisationEnabled: false)));
+    await tester.pumpWidget(
+      wrap(const TecProSheet(monetisationEnabled: false)),
+    );
 
-    expect(find.text('Tail End Charlie Pro'), findsOneWidget);
+    expect(find.text('Tail End Charlie Pro'), findsWidgets);
     expect(find.byKey(const Key('tec-pro-always-free-banner')), findsOneWidget);
-    expect(find.textContaining('Always free for every rider & group'), findsOneWidget);
-    expect(find.textContaining('Joining a ride, safety alerts'), findsOneWidget);
+    expect(
+      find.textContaining('Always free for every rider & group'),
+      findsOneWidget,
+    );
+    expect(
+      find.textContaining('Joining a ride, safety alerts'),
+      findsOneWidget,
+    );
     expect(find.textContaining('never require Pro'), findsOneWidget);
   });
 
   testWidgets('shows the open-beta unlock copy when monetisation is off', (
     tester,
   ) async {
-    await tester.pumpWidget(wrap(const TecProSheet(monetisationEnabled: false)));
+    await tester.pumpWidget(
+      wrap(const TecProSheet(monetisationEnabled: false)),
+    );
 
     expect(find.byKey(const Key('tec-pro-beta-copy')), findsOneWidget);
     expect(
@@ -55,7 +65,7 @@ void main() {
     expect(find.byKey(const Key('tec-pro-plan-proAnnual')), findsOneWidget);
     expect(find.text('Continue with Annual'), findsOneWidget);
     expect(find.text('Always free'), findsOneWidget);
-    expect(find.text('TEC Pro'), findsOneWidget);
+    expect(find.text('TEC Pro'), findsNothing);
     expect(find.text('Join and lead group rides'), findsOneWidget);
     expect(find.text('Live EV charger status'), findsOneWidget);
   });
@@ -96,7 +106,9 @@ void main() {
       ),
     );
 
-    await tester.ensureVisible(find.byKey(const Key('tec-pro-plan-proLifetime')));
+    await tester.ensureVisible(
+      find.byKey(const Key('tec-pro-plan-proLifetime')),
+    );
     await tester.tap(find.byKey(const Key('tec-pro-plan-proLifetime')));
     await tester.pump();
     expect(chosen, TecPlanProduct.proLifetime);

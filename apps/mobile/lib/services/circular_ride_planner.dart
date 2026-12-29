@@ -5,6 +5,7 @@ import '../domain/imported_route.dart';
 import '../domain/recorded_route_store.dart';
 import 'road_routing.dart';
 import 'circular_route_quality.dart';
+import 'route_geometry_enricher.dart' show motorcycleLocationLimit;
 import 'route_twistiness.dart';
 import 'route_verification.dart';
 import 'verified_road_routing.dart';
@@ -310,7 +311,7 @@ class CircularRidePlanner {
       sourceFileName: 'circular-planner',
       paths: [
         RoutePath(
-          kind: RoutePathKind.route,
+          kind: RoutePathKind.track,
           name: 'Circular road route',
           points: result.points,
         ),
@@ -379,13 +380,14 @@ class CircularRidePlanner {
         failures.add(failure.kind);
       } on TimeoutException {
         if (best != null) return best;
-        rethrow;
-      } on RoadRoutingException {
+        throw const FormatException(
+          'Routing took too long. Check your connection or try a shorter loop.',
+        );
+      } on Exception {
         if (best != null) return best;
-        rethrow;
-      } on FormatException {
-        if (best != null) return best;
-        rethrow;
+        throw const FormatException(
+          'Could not get a road route. Check your connection and try again.',
+        );
       }
     }
     return best;
@@ -617,7 +619,12 @@ class CircularRidePlanner {
     required _CircularRideRoutingFallbackState routingFallback,
   }) async {
     final service = routingService;
-    if (service is! ShapingPointRoadRoutingService) return null;
+    // The normal loop uses six locations. Longer itineraries can exceed
+    // the provider limit, so use the section router for those instead.
+    if (waypoints.length > motorcycleLocationLimit ||
+        service is! ShapingPointRoadRoutingService) {
+      return null;
+    }
     final shapingService = service as ShapingPointRoadRoutingService;
     final shapingPointIndexes = <int>[
       for (var index = 1; index < waypoints.length - 1; index += 1)
@@ -654,14 +661,32 @@ class CircularRidePlanner {
       required RoutePreferences routePreferences,
       required RoadRoutingCosting costing,
     }) async {
+      Future<RoadRouteResult> send(_CircularRideAtomicRoute request) async {
+        try {
+          final response = shapingService.routeThroughShapingPoints(
+            request.waypoints,
+            shapingPointIndexes: request.shapingPointIndexes,
+            shapingPointSearchRadiusMeters: shapingPointSearchRadiusMeters,
+            preferences: routePreferences,
+            costing: costing,
+          );
+          // Leave time for the standard router instead of waiting the full
+          // motorcycle timeout before the second provider can even start.
+          if (costing == RoadRoutingCosting.motorcycle &&
+              service is StandardCostingRoadRoutingService) {
+            return await response.timeout(const Duration(seconds: 10));
+          }
+          return await response;
+        } on RoadRoutingException catch (error) {
+          if (error.statusCode == 408 || error.statusCode == 504) {
+            throw TimeoutException('Routing timed out.');
+          }
+          rethrow;
+        }
+      }
+
       var request = fullRequest;
-      var result = await shapingService.routeThroughShapingPoints(
-        request.waypoints,
-        shapingPointIndexes: request.shapingPointIndexes,
-        shapingPointSearchRadiusMeters: shapingPointSearchRadiusMeters,
-        preferences: routePreferences,
-        costing: costing,
-      );
+      var result = await send(request);
       if (_hasUTurn(
             result,
             deliberateStops: [
@@ -671,13 +696,7 @@ class CircularRidePlanner {
           ) &&
           reducedRequest != null) {
         request = reducedRequest;
-        result = await shapingService.routeThroughShapingPoints(
-          request.waypoints,
-          shapingPointIndexes: request.shapingPointIndexes,
-          shapingPointSearchRadiusMeters: shapingPointSearchRadiusMeters,
-          preferences: routePreferences,
-          costing: costing,
-        );
+        result = await send(request);
       }
       return (result: result, request: request);
     }
@@ -777,6 +796,8 @@ class CircularRidePlanner {
           motorwayAvoidanceRelaxedSections: routed.request.waypoints.length - 1,
         );
       } on TimeoutException {
+        if (service is! StandardCostingRoadRoutingService) rethrow;
+        routingFallback.standardRoutingOnly = true;
         return null;
       } on RoadRoutingException {
         return null;

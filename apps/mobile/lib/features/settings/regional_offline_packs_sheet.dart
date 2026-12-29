@@ -7,7 +7,15 @@ import '../../app/tec_theme.dart';
 import '../../services/entitlements/tec_entitlements.dart';
 import '../../services/regional_offline_pack_planner.dart';
 
-/// Queued regional touring packs, stored on this phone.
+/// A pack's size in gigabytes, which is the scale every pack is on.
+String formatStorageMb(int megabytes) {
+  final gigabytes = megabytes / 1024;
+  return gigabytes > 0 && gigabytes < 0.1
+      ? 'under 0.1 GB'
+      : '${gigabytes.toStringAsFixed(1)} GB';
+}
+
+/// Regional touring packs the rider wants at launch, stored on this phone.
 abstract final class RegionalOfflinePackSelection {
   static const preferenceKey = 'regional_offline_pack_queued_ids_v1';
 
@@ -48,7 +56,7 @@ class RegionalOfflinePacksSheet extends StatefulWidget {
 }
 
 class _RegionalOfflinePacksSheetState extends State<RegionalOfflinePacksSheet> {
-  Set<String> _queuedIds = {};
+  Set<String> _savedIds = {};
   bool _loaded = false;
 
   TecEntitlements get _entitlements =>
@@ -62,10 +70,10 @@ class _RegionalOfflinePacksSheetState extends State<RegionalOfflinePacksSheet> {
 
   Future<void> _load() async {
     try {
-      final queued = await RegionalOfflinePackSelection.load();
+      final saved = await RegionalOfflinePackSelection.load();
       if (!mounted) return;
       setState(() {
-        _queuedIds = queued;
+        _savedIds = saved;
         _loaded = true;
       });
     } on Object {
@@ -74,9 +82,9 @@ class _RegionalOfflinePacksSheetState extends State<RegionalOfflinePacksSheet> {
   }
 
   Future<void> _toggle(RegionalOfflinePack pack) async {
-    final next = {..._queuedIds};
+    final next = {..._savedIds};
     if (!next.add(pack.id)) next.remove(pack.id);
-    setState(() => _queuedIds = next);
+    setState(() => _savedIds = next);
     await RegionalOfflinePackSelection.save(next);
   }
 
@@ -86,55 +94,57 @@ class _RegionalOfflinePacksSheetState extends State<RegionalOfflinePacksSheet> {
       TecFeature.unlimitedOfflineRegions,
     );
     final openBeta = !_entitlements.monetisationEnabled;
-    return SingleChildScrollView(
-      padding: const EdgeInsets.fromLTRB(22, 4, 22, 28),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Text(
-            'Regional offline packs',
-            style: Theme.of(context).textTheme.headlineSmall,
-          ),
-          const SizedBox(height: 8),
-          const Text(
-            'Curated touring regions for maps and routing when you leave '
-            'coverage. Free corridor downloads stay available either way.',
-            style: TextStyle(color: TecColors.textMuted, height: 1.4),
-          ),
-          const SizedBox(height: 12),
-          Text(
-            openBeta
-                ? 'All features are unlocked during open beta. These packs '
-                      'are the Pro touring set after launch.'
-                : unlocked
-                ? 'Pro is active, so regional packs can be queued on this phone.'
-                : 'Regional packs are a Pro touring feature. Corridor downloads '
-                      'remain free.',
-            style: const TextStyle(color: TecColors.textMuted, height: 1.4),
-          ),
-          const SizedBox(height: 8),
-          const Text(
-            'Offline corridor downloads are live now. Regional routing tile '
-            'downloads follow the self-hosted Valhalla cut-over. Queueing a '
-            'pack stores your choice on this phone.',
-            style: TextStyle(color: TecColors.textMuted, height: 1.4),
-          ),
-          const SizedBox(height: 18),
-          if (!_loaded)
-            const Padding(
-              padding: EdgeInsets.symmetric(vertical: 24),
-              child: Center(child: CircularProgressIndicator()),
-            )
-          else
-            for (final pack in RegionalOfflinePackPlanner.packs) ...[
-              _RegionalPackCard(
-                pack: pack,
-                queued: _queuedIds.contains(pack.id),
-                onToggle: () => unawaited(_toggle(pack)),
-              ),
-              const SizedBox(height: 12),
-            ],
-        ],
+    return SafeArea(
+      top: false,
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.fromLTRB(22, 4, 22, 28),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              'Regional offline packs',
+              style: Theme.of(context).textTheme.headlineSmall,
+            ),
+            const SizedBox(height: 8),
+            const Text(
+              'Corridor downloads work today for any planned route. Full '
+              'regional map & routing packs are coming soon.',
+              style: TextStyle(color: TecColors.textMuted, height: 1.4),
+            ),
+            const SizedBox(height: 12),
+            Text(
+              openBeta
+                  ? 'All features are unlocked during open beta. These packs '
+                        'are the Pro touring set after launch.'
+                  : unlocked
+                  ? 'Pro is active, so regional packs are included when they launch.'
+                  : 'Regional packs are a Pro touring feature. Corridor downloads '
+                        'remain free.',
+              style: const TextStyle(color: TecColors.textMuted, height: 1.4),
+            ),
+            const SizedBox(height: 8),
+            const Text(
+              'Nothing downloads yet. Saving a region remembers it on this '
+              'phone for when regional downloads launch.',
+              style: TextStyle(color: TecColors.textMuted, height: 1.4),
+            ),
+            const SizedBox(height: 18),
+            if (!_loaded)
+              const Padding(
+                padding: EdgeInsets.symmetric(vertical: 24),
+                child: Center(child: CircularProgressIndicator()),
+              )
+            else
+              for (final pack in RegionalOfflinePackPlanner.packs) ...[
+                _RegionalPackCard(
+                  pack: pack,
+                  saved: _savedIds.contains(pack.id),
+                  onToggle: () => unawaited(_toggle(pack)),
+                ),
+                const SizedBox(height: 12),
+              ],
+          ],
+        ),
       ),
     );
   }
@@ -143,12 +153,12 @@ class _RegionalOfflinePacksSheetState extends State<RegionalOfflinePacksSheet> {
 class _RegionalPackCard extends StatelessWidget {
   const _RegionalPackCard({
     required this.pack,
-    required this.queued,
+    required this.saved,
     required this.onToggle,
   });
 
   final RegionalOfflinePack pack;
-  final bool queued;
+  final bool saved;
   final VoidCallback onToggle;
 
   @override
@@ -156,22 +166,25 @@ class _RegionalPackCard extends StatelessWidget {
     final estimate = RegionalOfflinePackPlanner.estimate(pack);
     return Material(
       color: TecColors.surface2,
-      borderRadius: BorderRadius.circular(TecRadius.control),
+      borderRadius: BorderRadius.circular(TecRadius.card),
       child: Padding(
         padding: const EdgeInsets.all(16),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Row(
+            // The pill drops under a long name rather than running off the card.
+            Wrap(
+              alignment: WrapAlignment.spaceBetween,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              spacing: 8,
+              runSpacing: 6,
               children: [
-                Expanded(
-                  child: Text(
-                    pack.name,
-                    style: const TextStyle(
-                      color: TecColors.text,
-                      fontSize: 16,
-                      fontWeight: FontWeight.w600,
-                    ),
+                Text(
+                  pack.name,
+                  style: const TextStyle(
+                    color: TecColors.text,
+                    fontSize: 16,
+                    fontWeight: FontWeight.w600,
                   ),
                 ),
                 Chip(
@@ -180,7 +193,7 @@ class _RegionalPackCard extends StatelessWidget {
                   backgroundColor: TecColors.surface3,
                   side: BorderSide.none,
                   labelStyle: const TextStyle(
-                    color: TecColors.caution,
+                    color: TecColors.textMuted,
                     fontWeight: FontWeight.w600,
                   ),
                 ),
@@ -193,25 +206,22 @@ class _RegionalPackCard extends StatelessWidget {
             ),
             const SizedBox(height: 6),
             Text(
-              '${estimate.estimatedVectorTileMb} MB vector tiles · '
-              '${estimate.estimatedRoutingTileMb} MB offline routing · '
-              '${estimate.estimatedTotalMb} MB total',
+              'About ${formatStorageMb(estimate.estimatedTotalMb)}: '
+              '${formatStorageMb(estimate.estimatedVectorTileMb)} maps · '
+              '${formatStorageMb(estimate.estimatedRoutingTileMb)} routing',
               style: const TextStyle(color: TecColors.textMuted, height: 1.35),
             ),
             const SizedBox(height: 12),
-            Align(
-              alignment: Alignment.centerLeft,
-              child: queued
-                  ? OutlinedButton(
-                      key: Key('regional-pack-action-${pack.id}'),
-                      onPressed: onToggle,
-                      child: const Text('Queued · tap to remove'),
-                    )
-                  : FilledButton(
-                      key: Key('regional-pack-action-${pack.id}'),
-                      onPressed: onToggle,
-                      child: const Text('Queue pack'),
-                    ),
+            Semantics(
+              selected: saved,
+              child: OutlinedButton.icon(
+                key: Key('regional-pack-action-${pack.id}'),
+                onPressed: onToggle,
+                icon: Icon(
+                  saved ? Icons.bookmark_added : Icons.bookmark_add_outlined,
+                ),
+                label: Text(saved ? 'Saved for launch' : 'Save for launch'),
+              ),
             ),
           ],
         ),

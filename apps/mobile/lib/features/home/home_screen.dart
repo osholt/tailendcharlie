@@ -1309,47 +1309,52 @@ class _HomeScreenState extends State<HomeScreen> {
     if (!mounted) return;
     final open = await showModalBottomSheet<bool>(
       context: context,
+      isScrollControlled: true,
       useSafeArea: true,
       showDragHandle: true,
-      builder: (sheetContext) => SingleChildScrollView(
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Text(
-                'Navigation saved',
-                style: Theme.of(sheetContext).textTheme.headlineSmall,
-              ),
-              const SizedBox(height: 8),
-              Text(
-                '${ride.title} is now in My rides. You can share its summary, '
-                'export the recorded GPX, or make a recap image.',
-              ),
-              const SizedBox(height: 18),
-              FilledButton.icon(
-                key: const Key('open-saved-navigation'),
-                onPressed: () => Navigator.of(sheetContext).pop(true),
-                icon: const Icon(Icons.ios_share),
-                label: const Text('View ride and exports'),
-              ),
-              if (diagnostics != null) ...[
+      builder: (sheetContext) => SafeArea(
+        top: false,
+        child: SingleChildScrollView(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(
+                  'Navigation saved',
+                  style: Theme.of(sheetContext).textTheme.headlineSmall,
+                ),
                 const SizedBox(height: 8),
-                OutlinedButton.icon(
-                  key: const Key('share-saved-navigation-diagnostics'),
-                  onPressed: () => unawaited(
-                    _shareNavigationDiagnostics(sheetContext, diagnostics),
+                Text(
+                  '${ride.title} is now in My rides. You can share its summary, '
+                  'export the recorded GPX, or make a recap image.',
+                ),
+                const SizedBox(height: 18),
+                FilledButton.icon(
+                  key: const Key('open-saved-navigation'),
+                  onPressed: () => Navigator.of(sheetContext).pop(true),
+                  icon: const Icon(Icons.ios_share),
+                  label: const Text('View ride and exports'),
+                ),
+                if (diagnostics != null) ...[
+                  const SizedBox(height: 12),
+                  OutlinedButton.icon(
+                    key: const Key('share-saved-navigation-diagnostics'),
+                    onPressed: () => unawaited(
+                      _shareNavigationDiagnostics(sheetContext, diagnostics),
+                    ),
+                    icon: const Icon(Icons.bug_report_outlined),
+                    label: const Text('Share ride diagnostics'),
                   ),
-                  icon: const Icon(Icons.bug_report_outlined),
-                  label: const Text('Share ride diagnostics'),
+                ],
+                const SizedBox(height: 12),
+                OutlinedButton(
+                  onPressed: () => Navigator.of(sheetContext).pop(false),
+                  child: const Text('Done'),
                 ),
               ],
-              TextButton(
-                onPressed: () => Navigator.of(sheetContext).pop(false),
-                child: const Text('Done'),
-              ),
-            ],
+            ),
           ),
         ),
       ),

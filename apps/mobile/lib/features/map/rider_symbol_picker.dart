@@ -105,15 +105,15 @@ class RiderSymbolPicker extends StatelessWidget {
                 label: '${style.label} motorcycle icon',
                 child: InkWell(
                   key: Key('$bikeKeyPrefix-${style.name}'),
-                  borderRadius: BorderRadius.circular(12),
+                  borderRadius: BorderRadius.circular(TecRadius.control),
                   onTap: () => onMotorcycleStyleChanged(style),
                   child: Container(
                     width: 56,
                     decoration: BoxDecoration(
                       color: selected
                           ? badgeColor.withValues(alpha: 0.16)
-                          : const Color(0xFF1D2530),
-                      borderRadius: BorderRadius.circular(12),
+                          : TecColors.surface3,
+                      borderRadius: BorderRadius.circular(TecRadius.control),
                       border: Border.all(
                         color: selected ? badgeColor : Colors.transparent,
                         width: 2,
@@ -150,13 +150,13 @@ class RiderSymbolPicker extends StatelessWidget {
                   customBorder: const CircleBorder(),
                   onTap: () => onSymbolChanged(RiderSymbol.emoji(emoji)),
                   child: Container(
-                    width: 44,
-                    height: 44,
+                    width: 48,
+                    height: 48,
                     alignment: Alignment.center,
                     decoration: BoxDecoration(
                       color: selectedSymbol.emoji == emoji
                           ? badgeColor.withValues(alpha: 0.22)
-                          : const Color(0xFF1D2530),
+                          : TecColors.surface3,
                       shape: BoxShape.circle,
                       border: Border.all(
                         color: selectedSymbol.emoji == emoji
@@ -221,8 +221,8 @@ class RiderSymbolPicker extends StatelessWidget {
                   onTap: () =>
                       onSymbolChanged(selectedSymbol.withInitials(ink: ink)),
                   child: Container(
-                    width: 42,
-                    height: 42,
+                    width: 48,
+                    height: 48,
                     alignment: Alignment.center,
                     decoration: BoxDecoration(
                       color: badgeColor,
@@ -285,7 +285,7 @@ class _SymbolChoice extends StatelessWidget {
     selected: selected,
     label: '$label rider symbol',
     child: InkWell(
-      borderRadius: BorderRadius.circular(13),
+      borderRadius: BorderRadius.circular(TecRadius.control),
       onTap: onTap,
       child: Container(
         width: 88,
@@ -293,8 +293,8 @@ class _SymbolChoice extends StatelessWidget {
         decoration: BoxDecoration(
           color: selected
               ? badgeColor.withValues(alpha: 0.16)
-              : const Color(0xFF1D2530),
-          borderRadius: BorderRadius.circular(13),
+              : TecColors.surface3,
+          borderRadius: BorderRadius.circular(TecRadius.control),
           border: Border.all(
             color: selected ? badgeColor : Colors.transparent,
             width: 2,

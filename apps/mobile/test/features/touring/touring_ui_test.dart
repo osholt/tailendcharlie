@@ -247,7 +247,10 @@ void main() {
                   _libraryEntry('route-d1', 'Day 1', 160_934.4),
                   _libraryEntry('route-d2', 'Day 2', 241_401.6),
                 ],
-                onLoadDay: (_, day) => loadedDays.add(day.dayNumber),
+                onLoadDay: (_, day) {
+                  loadedDays.add(day.dayNumber);
+                  return true;
+                },
                 onDownloadDayOffline: (_, day, points) async {
                   downloadedByDay[day.dayNumber] = points.length;
                 },
@@ -305,7 +308,10 @@ void main() {
         await _settleWithIo(tester);
 
         expect(downloadedByDay.keys.toList(), [1, 2, 3]);
-        expect(downloadedByDay[1], 3); // 2 route points + distinct overnight pin
+        expect(
+          downloadedByDay[1],
+          3,
+        ); // 2 route points + distinct overnight pin
         expect(downloadedByDay[2], 3);
         expect(downloadedByDay[3], 1); // overnight pin fallback
         expect(find.text('All 3 days offline ready'), findsOneWidget);
@@ -347,6 +353,82 @@ void main() {
           await tester.runAsync(() => store.get('trip-alps-imported')),
           isNotNull,
         );
+      },
+    );
+
+    testWidgets(
+      'disables offline download without downloader/corridors, disables Load day without route, and requires delete confirmation',
+      (tester) async {
+        tester.view.physicalSize = const Size(360, 780);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+
+        final customOnlyTrip = TouringTrip(
+          id: 'trip-custom',
+          name: 'Custom Plan',
+          createdAt: DateTime.utc(2026, 7, 1),
+          updatedAt: DateTime.utc(2026, 7, 2),
+          days: const [TouringTripDay(dayNumber: 1, title: 'Unlinked Leg One')],
+        );
+        await tester.runAsync(() => store.upsert(customOnlyTrip));
+
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: tecTheme(),
+            home: Scaffold(
+              body: TouringTripsSheet(
+                store: store,
+                distanceUnit: DistanceUnit.miles,
+              ),
+            ),
+          ),
+        );
+        await _settleWithIo(tester);
+
+        // Download all offline maps is disabled with honest helper text.
+        final downloadBtn = tester.widget<FilledButton>(
+          find.byKey(const Key('touring-trip-download-all-trip-custom')),
+        );
+        expect(downloadBtn.onPressed, isNull);
+        expect(find.textContaining('Add a route to each day'), findsOneWidget);
+
+        // Load day is disabled with helper copy when no route is linked.
+        final loadDayFinder = find.byKey(
+          const Key('touring-trip-load-day-trip-custom-1'),
+        );
+        await tester.ensureVisible(loadDayFinder);
+        final loadBtn = tester.widget<OutlinedButton>(loadDayFinder);
+        expect(loadBtn.onPressed, isNull);
+        expect(find.text('Link a route to load this day'), findsOneWidget);
+
+        // Delete requires confirmation dialog naming the trip.
+        final deleteBtn = find.byKey(
+          const Key('touring-trip-delete-trip-custom'),
+        );
+        await tester.ensureVisible(deleteBtn);
+        await tester.tap(deleteBtn);
+        await tester.pumpAndSettle();
+
+        expect(find.text('Delete "Custom Plan"?'), findsOneWidget);
+        await tester.tap(find.text('Cancel'));
+        await tester.pumpAndSettle();
+        expect(
+          await tester.runAsync(() => store.get('trip-custom')),
+          isNotNull,
+        );
+
+        await tester.tap(deleteBtn);
+        await tester.pumpAndSettle();
+        await tester.tap(
+          find.byKey(const Key('touring-trip-confirm-delete-trip-custom')),
+        );
+        await _settleWithIo(
+          tester,
+          until: () =>
+              find.text('No multi-day trips yet').evaluate().isNotEmpty,
+        );
+        expect(await tester.runAsync(() => store.get('trip-custom')), isNull);
+        expect(find.text('No multi-day trips yet'), findsOneWidget);
       },
     );
   });
@@ -398,7 +480,6 @@ void main() {
     testWidgets(
       'EndedRideScreen shows Tour journal & recap button for real rides and hides it for simulations',
       (tester) async {
-
         await tester.pumpWidget(
           MaterialApp(
             theme: tecTheme(),
@@ -412,7 +493,10 @@ void main() {
           ),
         );
         await tester.pumpAndSettle();
-        expect(find.byKey(const Key('ended-ride-journal-button')), findsNothing);
+        expect(
+          find.byKey(const Key('ended-ride-journal-button')),
+          findsNothing,
+        );
 
         await tester.pumpWidget(
           MaterialApp(
@@ -440,11 +524,26 @@ void main() {
     );
 
     testWidgets(
-      'adds geotagged journal pin with tags & local photo and shares privacy-safe recap',
+      'adds geotagged journal pin with unit-aware elevation, hides raw photo path field, uses single orange CTA, and shares privacy-safe recap',
       (tester) async {
-        tester.view.physicalSize = const Size(430, 932);
+        tester.view.physicalSize = const Size(360, 800);
         tester.view.devicePixelRatio = 1;
         addTearDown(tester.view.reset);
+
+        // Seed an existing entry with a device-local photo path to verify it
+        // renders cleanly and is never leaked in the shareable recap text.
+        await tester.runAsync(
+          () => journalStore.upsert(
+            TourJournalEntry(
+              id: 'existing-photo-pin',
+              rideId: 'ride-alps',
+              timestampUtc: DateTime.utc(2026, 8, 1, 9, 0),
+              point: const GeoPoint(latitude: 46.50, longitude: 10.40),
+              note: 'Morning fog check',
+              localPhotoPath: '/var/mobile/private/secret_stelvio.jpg',
+            ),
+          ),
+        );
 
         String? sharedSummary;
         final ride = CompletedRide(
@@ -486,40 +585,89 @@ void main() {
         );
         await _settleWithIo(tester);
 
+        // Responsive 2-column grid on 360dp width: Distance and Moving time share a row.
+        final distanceRect = tester.getRect(find.text('Distance'));
+        final movingRect = tester.getRect(find.text('Moving time'));
+        expect((distanceRect.top - movingRect.top).abs(), lessThan(2));
+        expect(movingRect.left, greaterThan(distanceRect.right));
+
+        // Only ONE orange FilledButton (Share recap); Add pin is OutlinedButton.
+        expect(find.byType(FilledButton), findsOneWidget);
+        expect(find.byKey(const Key('tour-journal-photo-field')), findsNothing);
+        expect(find.text('Local photo linked (device only)'), findsOneWidget);
+
+        // Coordinates stay collapsed until "Edit coordinates" is tapped.
+        expect(find.byKey(const Key('tour-journal-lat-field')), findsNothing);
+        final editCoords = find.byKey(
+          const Key('tour-journal-edit-coordinates-toggle'),
+        );
+        await tester.scrollUntilVisible(
+          editCoords,
+          200,
+          scrollable: find.byType(Scrollable).first,
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(editCoords);
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('tour-journal-lat-field')), findsOneWidget);
+
         final noteField = find.byKey(const Key('tour-journal-note-field'));
-        await tester.ensureVisible(noteField);
+        await tester.scrollUntilVisible(
+          noteField,
+          -200,
+          scrollable: find.byType(Scrollable).first,
+        );
+        await tester.pumpAndSettle();
         await tester.enterText(noteField, 'Espresso at Stelvio summit');
 
         final passTag = find.byKey(const Key('tour-journal-tag-pass'));
-        await tester.ensureVisible(passTag);
+        await tester.scrollUntilVisible(
+          passTag,
+          200,
+          scrollable: find.byType(Scrollable).first,
+        );
+        await tester.pumpAndSettle();
         await tester.tap(passTag);
         await tester.tap(find.byKey(const Key('tour-journal-tag-café')));
         await tester.pumpAndSettle();
 
-        final photoField = find.byKey(const Key('tour-journal-photo-field'));
-        await tester.ensureVisible(photoField);
-        await tester.enterText(
-          photoField,
-          '/var/mobile/private/secret_stelvio.jpg',
+        final countryField = find.byKey(
+          const Key('tour-journal-country-field'),
         );
-        await tester.enterText(
-          find.byKey(const Key('tour-journal-country-field')),
-          'IT',
+        await tester.scrollUntilVisible(
+          countryField,
+          200,
+          scrollable: find.byType(Scrollable).first,
         );
+        await tester.pumpAndSettle();
+        await tester.enterText(countryField, 'IT');
+        // Unit-aware imperial elevation input (feet when DistanceUnit.miles).
+        expect(find.text('Elevation ft (optional)'), findsOneWidget);
         await tester.enterText(
           find.byKey(const Key('tour-journal-elevation-field')),
-          '2757',
+          '9045',
         );
 
         final saveBtn = find.byKey(const Key('tour-journal-save-pin-button'));
-        await tester.ensureVisible(saveBtn);
+        await tester.scrollUntilVisible(
+          saveBtn,
+          200,
+          scrollable: find.byType(Scrollable).first,
+        );
+        await tester.pumpAndSettle();
+        expect(tester.widget(saveBtn), isA<OutlinedButton>());
         await tester.tap(saveBtn);
         await _settleWithIo(tester);
 
+        await tester.scrollUntilVisible(
+          find.text('Espresso at Stelvio summit'),
+          -200,
+          scrollable: find.byType(Scrollable).first,
+        );
+        await tester.pumpAndSettle();
         expect(find.text('Espresso at Stelvio summit'), findsOneWidget);
         expect(find.text('#pass'), findsOneWidget);
         expect(find.text('#café'), findsOneWidget);
-        expect(find.text('Local photo linked (device only)'), findsOneWidget);
 
         final shareBtn = find.byKey(
           const Key('tour-journal-share-recap-button'),
@@ -538,7 +686,7 @@ void main() {
         expect(sharedSummary, contains('100.0 mi'));
         expect(sharedSummary, contains('Countries: IT'));
         expect(sharedSummary, contains('9045 ft'));
-        expect(sharedSummary, contains('1 journal note'));
+        expect(sharedSummary, contains('2 journal notes'));
         expect(sharedSummary, isNot(contains('secret_stelvio.jpg')));
         expect(sharedSummary, isNot(contains('/var/mobile')));
       },
@@ -603,7 +751,7 @@ void main() {
     );
 
     testWidgets(
-      'previews WhatsApp/SMS card with offline map reminder and exports RFC 5545 .ics',
+      'previews WhatsApp/SMS card with prep note and offline reminder, exports RFC 5545 .ics without fake GEO or broken URLs',
       (tester) async {
         tester.view.physicalSize = const Size(430, 932);
         tester.view.devicePixelRatio = 1;
@@ -612,6 +760,7 @@ void main() {
         String? sharedText;
         String? exportedIcs;
         String? exportedFileName;
+        final localStart = DateTime(2026, 12, 28, 9, 0);
 
         await tester.pumpWidget(
           MaterialApp(
@@ -619,7 +768,8 @@ void main() {
             home: Scaffold(
               body: ScheduledRideSheet(
                 distanceUnit: DistanceUnit.miles,
-                initialStartTime: DateTime.utc(2026, 12, 28, 9, 0),
+                initialStartTime: localStart,
+                initialMeetingPointName: 'Loomies Café',
                 initialMeetingPoint: const invite_geo.GeoPoint(
                   latitude: 51.0282,
                   longitude: -1.1194,
@@ -635,13 +785,15 @@ void main() {
         );
         await tester.pumpAndSettle();
 
+        // Title field has no fake default text pre-filled.
+        final titleField = tester.widget<TextField>(
+          find.byKey(const Key('scheduled-ride-title-field')),
+        );
+        expect(titleField.controller?.text, isEmpty);
+
         await tester.enterText(
           find.byKey(const Key('scheduled-ride-title-field')),
           'Hampshire Breakfast Run',
-        );
-        await tester.enterText(
-          find.byKey(const Key('scheduled-ride-meeting-point-field')),
-          'Loomies Café',
         );
         await tester.enterText(
           find.byKey(const Key('scheduled-ride-route-name-field')),
@@ -655,15 +807,26 @@ void main() {
           find.byKey(const Key('scheduled-ride-code-field')),
           '654321',
         );
+        await tester.enterText(
+          find.byKey(const Key('scheduled-ride-prep-note-field')),
+          'Full tanks before departure',
+        );
         await tester.pumpAndSettle();
 
         final previewWidget = tester.widget<SelectableText>(
           find.byKey(const Key('scheduled-ride-preview-text')),
         );
         expect(previewWidget.data, contains('Hampshire Breakfast Run'));
+        expect(previewWidget.data, contains('09:00'));
+        expect(previewWidget.data, isNot(contains('UTC')));
         expect(previewWidget.data, contains('Meet: Loomies Café'));
         expect(previewWidget.data, contains('Meon Valley Twists · 95.0 mi'));
-        expect(previewWidget.data, contains('Ride code 654321'));
+        expect(
+          previewWidget.data,
+          contains('Note: Full tanks before departure'),
+        );
+        expect(previewWidget.data, contains('Ride code: 654321'));
+        expect(previewWidget.data, isNot(contains('join.html#654321')));
         expect(
           previewWidget.data,
           contains('Download offline maps on Wi-Fi before you leave.'),
@@ -691,13 +854,99 @@ void main() {
         expect(unfoldedIcs, contains('BEGIN:VCALENDAR\r\n'));
         expect(unfoldedIcs, contains('SUMMARY:Hampshire Breakfast Run'));
         expect(unfoldedIcs, contains('LOCATION:Loomies Café'));
-        expect(unfoldedIcs, contains('DTSTART:20261228T090000Z'));
         expect(unfoldedIcs, contains('GEO:51.0282;-1.1194'));
+        expect(unfoldedIcs, contains('Note: Full tanks before departure'));
+        expect(unfoldedIcs, isNot(contains('URL:')));
         expect(
           unfoldedIcs,
           contains('Download offline maps on Wi-Fi before leaving.'),
         );
         expect(unfoldedIcs, contains('END:VCALENDAR'));
+
+        // Editing meeting point clears bound coordinates so stale GEO is never emitted.
+        await tester.enterText(
+          find.byKey(const Key('scheduled-ride-meeting-point-field')),
+          'Ryka\'s Café, Box Hill',
+        );
+        await tester.pumpAndSettle();
+        await tester.pump(const Duration(seconds: 5));
+        await tester.pumpAndSettle();
+        await tester.tap(exportBtn);
+        await tester.pumpAndSettle();
+        expect(exportedIcs!.replaceAll('\r\n ', ''), isNot(contains('GEO:')));
+      },
+    );
+
+    testWidgets(
+      'has zero overflow in 874x402 landscape with 216pt keyboard and at 360dp 1.3x scale',
+      (tester) async {
+        tester.view.physicalSize = const Size(874, 402);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: tecTheme(),
+            builder: (context, child) => MediaQuery(
+              data: MediaQuery.of(
+                context,
+              ).copyWith(viewInsets: const EdgeInsets.only(bottom: 216)),
+              child: child!,
+            ),
+            home: const Scaffold(
+              body: ScheduledRideSheet(distanceUnit: DistanceUnit.miles),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+
+        // No fake defaults when opened blank, and no 0 mi in preview.
+        final previewFinder = find.byKey(
+          const Key('scheduled-ride-preview-text'),
+        );
+        await tester.scrollUntilVisible(
+          previewFinder,
+          200,
+          scrollable: find.byType(Scrollable).first,
+        );
+        await tester.pumpAndSettle();
+        final preview = tester.widget<SelectableText>(previewFinder);
+        expect(preview.data, isNot(contains('Loomies')));
+        expect(preview.data, isNot(contains('Sunday Group Ride')));
+        expect(preview.data, isNot(contains('0 mi')));
+        expect(preview.data, isNot(contains('0.0 mi')));
+        expect(
+          preview.data,
+          contains('Join details will be shared before departure.'),
+        );
+
+        // Narrow portrait 360dp at 1.3x text scale.
+        tester.view.physicalSize = const Size(360, 640);
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: tecTheme(),
+            builder: (context, child) => MediaQuery(
+              data: MediaQuery.of(
+                context,
+              ).copyWith(textScaler: const TextScaler.linear(1.3)),
+              child: child!,
+            ),
+            home: const Scaffold(
+              body: ScheduledRideSheet(distanceUnit: DistanceUnit.miles),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+        expect(
+          find.byKey(const Key('scheduled-ride-date-button')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const Key('scheduled-ride-time-button')),
+          findsOneWidget,
+        );
       },
     );
   });

@@ -59,8 +59,14 @@ Widget _panel({
   required DateTime Function() now,
   required _Weather weather,
   ImportedRoute? route,
+  DistanceUnit distanceUnit = DistanceUnit.kilometres,
+  bool use24Hour = false,
 }) => MaterialApp(
   theme: tecTheme(),
+  builder: (context, child) => MediaQuery(
+    data: MediaQuery.of(context).copyWith(alwaysUse24HourFormat: use24Hour),
+    child: child!,
+  ),
   home: Scaffold(
     body: ListView(
       children: [
@@ -70,6 +76,7 @@ Widget _panel({
           now: now,
           weatherService: weather,
           countryCodes: const ['GB', 'FR'],
+          distanceUnit: distanceUnit,
         ),
       ],
     ),
@@ -142,6 +149,7 @@ void main() {
       expect(find.byKey(const Key('route-elevation-summary')), findsNothing);
       expect(find.byKey(const Key('route-pass-advisories')), findsNothing);
       expect(find.text('Set ferry / check-in deadline'), findsNothing);
+      expect(find.text('Add arrival deadline'), findsNothing);
     },
   );
 
@@ -153,7 +161,7 @@ void main() {
       await tester.pumpWidget(_panel(now: () => now, weather: weather));
       expect(find.textContaining('1 mandatory stop · 45 min'), findsOneWidget);
       expect(find.textContaining('1 shaping point auto-skips'), findsOneWidget);
-      await tester.tap(find.text('Set ferry / check-in deadline'));
+      await tester.tap(find.text('Add arrival deadline'));
       await tester.pumpAndSettle();
       expect(
         tester
@@ -163,16 +171,83 @@ void main() {
       );
       await tester.tap(find.text('OK'));
       await tester.pumpAndSettle();
-      expect(find.text('+30 min before check-in'), findsOneWidget);
+      expect(find.text('+30 min before your deadline'), findsOneWidget);
       now = now.add(const Duration(minutes: 38));
       await tester.pump(const Duration(minutes: 38));
-      expect(find.text('8 min late for check-in'), findsOneWidget);
+      expect(find.text('8 min late for your deadline'), findsOneWidget);
       await tester.tap(find.byTooltip('Clear deadline'));
       await tester.pumpAndSettle();
-      expect(find.textContaining('late for check-in'), findsNothing);
+      expect(find.textContaining('late for'), findsNothing);
       expect(weather.calls, 0);
     },
   );
+
+  testWidgets('heights are in feet with miles, and the clock is the phone\'s', (
+    tester,
+  ) async {
+    final weather = _Weather();
+    Future<String> sunset({required bool use24Hour}) async {
+      await tester.pumpWidget(
+        _panel(
+          now: () => DateTime.utc(2026, 1, 15, 20),
+          weather: weather,
+          distanceUnit: DistanceUnit.miles,
+          use24Hour: use24Hour,
+        ),
+      );
+      await tester.pumpAndSettle();
+      return tester
+          .widget<Text>(find.textContaining('After dark').first)
+          .data!
+          .toLowerCase();
+    }
+
+    expect(await sunset(use24Hour: false), matches(r'\d (am|pm)'));
+    expect(await sunset(use24Hour: true), isNot(matches(r'\d (am|pm)')));
+    expect(find.text('High point 8668 ft · 66 ft ascent'), findsOneWidget);
+    expect(
+      tester.getSize(find.byKey(const Key('route-weather-check-button'))).width,
+      greaterThan(600),
+      reason: 'the full width of the panel',
+    );
+  });
+
+  testWidgets('only a route with a boat to catch talks about a ferry', (
+    tester,
+  ) async {
+    for (final (last, isFerry) in [
+      (RouteWaypoint(point: _path.last, name: 'Dover', symbol: 'Ferry'), true),
+      (RouteWaypoint(point: _path.last, name: 'Dover Ferry Terminal'), true),
+      (RouteWaypoint(point: _path.last, name: 'Ferry Inn'), false),
+    ]) {
+      await tester.pumpWidget(
+        _panel(
+          now: () => DateTime(2026, 7, 1, 10),
+          weather: _Weather(),
+          route: ImportedRoute(
+            id: '${last.name}',
+            name: 'Crossing',
+            importedAt: DateTime.utc(2026),
+            sourceFileName: 'crossing.gpx',
+            paths: _route.paths,
+            waypoints: [
+              RouteWaypoint(point: _path.first, name: 'Start'),
+              last,
+            ],
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        find.text(
+          isFerry ? 'Set ferry / check-in deadline' : 'Add arrival deadline',
+        ),
+        findsOneWidget,
+        reason: last.name,
+      );
+      await tester.pumpWidget(const SizedBox.shrink());
+    }
+  });
 
   testWidgets(
     'review keeps its pinned summary and passes verified countries into scrollable insights',

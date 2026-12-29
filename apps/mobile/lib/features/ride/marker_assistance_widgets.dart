@@ -24,16 +24,15 @@ class MarkerAssistancePrompt extends StatelessWidget {
       key: const Key('marker-assistance-prompt'),
       padding: const EdgeInsets.all(18),
       decoration: BoxDecoration(
-        color: const Color(0xFF322719),
-        borderRadius: BorderRadius.circular(18),
-        border: Border.all(color: const Color(0xFFFFC857)),
+        color: TecColors.surface2,
+        borderRadius: BorderRadius.circular(TecRadius.card),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Row(
             children: [
-              const Icon(Icons.signpost_outlined, color: Color(0xFFFFC857)),
+              const Icon(Icons.signpost_outlined, color: TecColors.caution),
               const SizedBox(width: 12),
               Expanded(
                 child: Column(
@@ -49,7 +48,7 @@ class MarkerAssistancePrompt extends StatelessWidget {
                       'route decision while ${suggestion.progressingRiderCount} '
                       'rider${suggestion.progressingRiderCount == 1 ? '' : 's'} '
                       'continued.',
-                      style: const TextStyle(color: Color(0xFFD4C7B5)),
+                      style: const TextStyle(color: TecColors.textMuted),
                     ),
                   ],
                 ),
@@ -61,7 +60,7 @@ class MarkerAssistancePrompt extends StatelessWidget {
             'DEVELOPMENT ALPHA · This is a suggestion, not an automatic role '
             'change. Check the junction and traffic before confirming.',
             style: TextStyle(
-              color: Color(0xFFFFC857),
+              color: TecColors.caution,
               fontSize: 11,
               fontWeight: FontWeight.w700,
             ),
@@ -161,7 +160,7 @@ class MarkerStatisticsCard extends StatelessWidget {
               style: TextStyle(
                 color: active.tecPassedAt == null
                     ? TecColors.textMuted
-                    : const Color(0xFF6ED89A),
+                    : TecColors.ok,
                 fontWeight: FontWeight.w700,
               ),
             ),
@@ -181,8 +180,8 @@ class EndRideMarkingSummary extends StatelessWidget {
   Widget build(BuildContext context) => Container(
     padding: const EdgeInsets.all(14),
     decoration: BoxDecoration(
-      color: const Color(0xFF111720),
-      borderRadius: BorderRadius.circular(14),
+      color: TecColors.surface2,
+      borderRadius: BorderRadius.circular(TecRadius.card),
     ),
     child: Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -199,7 +198,7 @@ class EndRideMarkingSummary extends StatelessWidget {
           '${summary.verifiedPassCount} verified passes · '
           '${summary.tecPassageCount} TEC passages',
           key: const Key('end-ride-marking-summary'),
-          style: const TextStyle(color: Color(0xFFB8C2CF)),
+          style: const TextStyle(color: TecColors.textMuted),
         ),
       ],
     ),

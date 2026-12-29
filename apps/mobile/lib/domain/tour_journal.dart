@@ -138,9 +138,9 @@ class TourJournalEntry {
       elevationMeters: elevation,
       countryCode: _optionalString(json['countryCode']),
       tags:
-          (json['tags'] as List?)
-              ?.whereType<String>()
-              .toList(growable: false) ??
+          (json['tags'] as List?)?.whereType<String>().toList(
+            growable: false,
+          ) ??
           const [],
     );
   }
@@ -200,7 +200,9 @@ class TourJournalStore {
   static List<TourJournalEntry> decodeEntries(String source) {
     final decoded = jsonDecode(source);
     if (decoded is! Map) {
-      throw const FormatException('Tour journal payload must be a JSON object.');
+      throw const FormatException(
+        'Tour journal payload must be a JSON object.',
+      );
     }
     final rawEntries = decoded['entries'];
     if (rawEntries is! List) {

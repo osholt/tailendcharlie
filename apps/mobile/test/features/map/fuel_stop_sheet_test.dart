@@ -216,57 +216,58 @@ void main() {
     await tester.pumpAndSettle();
   });
 
-  testWidgets('avoids bare Fuel station titles and supports wider search recovery', (
-    tester,
-  ) async {
-    var widerCalls = 0;
-    await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
-          body: FuelStopSheet(
-            search: Future.value(_result(const [], alongRoute: false)),
-            distanceUnit: DistanceUnit.miles,
-            actionLabel: 'Add stop',
-            preference: const FuelPreference(FuelKind.e10),
-            onSearchWider: () async {
-              widerCalls += 1;
-              return _result(
-                [
-                  _candidate(
-                    label: 'Fuel station',
-                    reach: 16093,
-                    detour: 0,
-                    alongRoute: false,
-                  ),
-                ],
-                alongRoute: false,
-                coverageCaveat:
-                    'Stations and chargers mapped in OpenStreetMap. Not every one is mapped, opening hours are not checked, and chargers carry no tariff or live availability.',
-              );
-            },
-            clock: () => _now,
+  testWidgets(
+    'avoids bare Fuel station titles and supports wider search recovery',
+    (tester) async {
+      var widerCalls = 0;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: FuelStopSheet(
+              search: Future.value(_result(const [], alongRoute: false)),
+              distanceUnit: DistanceUnit.miles,
+              actionLabel: 'Add stop',
+              preference: const FuelPreference(FuelKind.e10),
+              onSearchWider: () async {
+                widerCalls += 1;
+                return _result(
+                  [
+                    _candidate(
+                      label: 'Fuel station',
+                      reach: 16093,
+                      detour: 0,
+                      alongRoute: false,
+                    ),
+                  ],
+                  alongRoute: false,
+                  coverageCaveat:
+                      'Stations and chargers mapped in OpenStreetMap. Not every one is mapped, opening hours are not checked, and chargers carry no tariff or live availability.',
+                );
+              },
+              clock: () => _now,
+            ),
           ),
         ),
-      ),
-    );
-    await tester.pumpAndSettle();
+      );
+      await tester.pumpAndSettle();
 
-    expect(find.byKey(const Key('fuel-stop-search-wider')), findsOneWidget);
-    await tester.tap(find.byKey(const Key('fuel-stop-search-wider')));
-    await tester.pumpAndSettle();
+      expect(find.byKey(const Key('fuel-stop-search-wider')), findsOneWidget);
+      await tester.tap(find.byKey(const Key('fuel-stop-search-wider')));
+      await tester.pumpAndSettle();
 
-    expect(widerCalls, 1);
-    expect(find.text('Fuel station'), findsNothing);
-    expect(find.text('Fuel station · 10.0 mi away'), findsOneWidget);
-    expect(
-      find.textContaining('carry no tariff or live availability'),
-      findsNothing,
-    );
-    expect(
-      find.textContaining('Live prices are shown where reported'),
-      findsOneWidget,
-    );
-  });
+      expect(widerCalls, 1);
+      expect(find.text('Fuel station'), findsNothing);
+      expect(find.text('Fuel station · 10.0 mi away'), findsOneWidget);
+      expect(
+        find.textContaining('carry no tariff or live availability'),
+        findsNothing,
+      );
+      expect(
+        find.textContaining('Live prices are shown where reported'),
+        findsOneWidget,
+      );
+    },
+  );
 
   testWidgets('choosing one returns it', (tester) async {
     FuelStopOption? chosen;

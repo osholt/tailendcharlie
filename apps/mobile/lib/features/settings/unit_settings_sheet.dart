@@ -164,362 +164,379 @@ class UnitSettingsSheet extends StatelessWidget {
       ?speedAdaptiveZoom,
       ?globalRideHeatmap,
     ]),
-    builder: (context, _) => SingleChildScrollView(
-      padding: const EdgeInsets.fromLTRB(16, 12, 16, 28),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          if (showTitle)
-            Padding(
-              padding: const EdgeInsets.only(left: 4, bottom: 16),
-              child: Text(
-                'Settings',
-                style: Theme.of(context).textTheme.headlineSmall,
-              ),
-            ),
-          SettingsGroup(
-            title: 'You',
-            children: [
-              ListTile(
-                key: const Key('open-rider-profile'),
-                contentPadding: EdgeInsets.zero,
-                leading: const Icon(Icons.two_wheeler),
-                title: Text(
-                  riderProfile.displayName.isEmpty
-                      ? 'Set up rider profile'
-                      : riderProfile.displayName,
-                ),
-                subtitle: Text(
-                  '${riderProfile.riderSymbol.label(riderProfile.displayName, riderProfile.motorcycleStyle)} · ${riderProfile.riderColor.label}',
-                ),
-                trailing: const Icon(Icons.chevron_right),
-                onTap: () {
-                  final appContext = Navigator.of(
-                    context,
-                    rootNavigator: true,
-                  ).context;
-                  unawaited(
-                    RiderProfileSheet.show(
-                      appContext,
-                      riderProfile,
-                      currentRideActive: currentRideActive,
-                    ),
-                  );
-                },
-              ),
-            ],
-          ),
-          SettingsGroup(
-            title: 'Riding screen',
-            children: [
-              const SettingsLabel('Riding display size'),
-              SegmentedButton<RidingDisplaySize>(
-                key: const Key('riding-display-size'),
-                segments: [
-                  for (final size in RidingDisplaySize.values)
-                    ButtonSegment(value: size, label: Text(size.label)),
-                ],
-                selected: {mapStyleMode.ridingDisplaySize},
-                onSelectionChanged: (sizes) =>
-                    unawaited(mapStyleMode.setRidingDisplaySize(sizes.single)),
-              ),
-              const SettingsNote(
-                'Larger turn arrows, directions and distances.',
-              ),
-              const SizedBox(height: 12),
-              SwitchListTile(
-                key: const Key('posted-speed-limit-toggle'),
-                contentPadding: EdgeInsets.zero,
-                value: speedLimitDisplay.enabled,
-                onChanged: speedLimitDisplay.setEnabled,
-                title: const Text('Show mapped speed limit'),
-                subtitle: const Text(
-                  'Mapped limits in local road units. Roadside signs always apply.',
+    builder: (context, _) => SafeArea(
+      top: false,
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.fromLTRB(16, 12, 16, 28),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (showTitle)
+              Padding(
+                padding: const EdgeInsets.only(left: 4, bottom: 16),
+                child: Text(
+                  'Settings',
+                  style: Theme.of(context).textTheme.headlineSmall,
                 ),
               ),
-              if (speedAdaptiveZoom case final speedZoom?) ...[
-                const SizedBox(height: 8),
-                SwitchListTile(
-                  key: const Key('speed-adaptive-zoom-toggle'),
+            SettingsGroup(
+              title: 'You',
+              children: [
+                ListTile(
+                  key: const Key('open-rider-profile'),
                   contentPadding: EdgeInsets.zero,
-                  value: speedZoom.enabled,
-                  onChanged: speedZoom.setEnabled,
-                  title: const Text('Zoom the map with speed'),
-                  subtitle: const Text(
-                    'While the map follows you: closer around town, further out '
-                    'on faster roads.',
+                  leading: const Icon(Icons.two_wheeler),
+                  title: Text(
+                    riderProfile.displayName.isEmpty
+                        ? 'Set up rider profile'
+                        : riderProfile.displayName,
                   ),
-                ),
-              ],
-              if (routeProgressDisplay case final progressDisplay?) ...[
-                const SizedBox(height: 8),
-                SwitchListTile(
-                  key: const Key('route-progress-display-toggle'),
-                  contentPadding: EdgeInsets.zero,
-                  value: progressDisplay.enabled,
-                  onChanged: progressDisplay.setEnabled,
-                  title: const Text('Show route time and distance'),
-                  subtitle: const Text(
-                    'Distance remaining, arrival time and the next stop. Uses the '
-                    'route estimate with suitable ride history when available.',
-                  ),
-                ),
-              ],
-              if (miniMapDisplay case final miniMap?) ...[
-                const SizedBox(height: 8),
-                SwitchListTile(
-                  key: const Key('mini-map-display-toggle'),
-                  contentPadding: EdgeInsets.zero,
-                  value: miniMap.visibleFor(miniMapRole),
-                  onChanged: miniMap.setVisible,
-                  title: const Text('Show the group mini-map'),
                   subtitle: Text(
-                    miniMap.hasExplicitChoice
-                        ? 'A map of the whole group beside the ride controls. '
-                              'Your choice, whatever your role.'
-                        : 'A map of the whole group beside the ride controls. '
-                              'On for the leader and Tail End Charlie, off for '
-                              'other riders.',
+                    '${riderProfile.riderSymbol.label(riderProfile.displayName, riderProfile.motorcycleStyle)} · ${riderProfile.riderColor.label}',
+                  ),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: () {
+                    final appContext = Navigator.of(
+                      context,
+                      rootNavigator: true,
+                    ).context;
+                    unawaited(
+                      RiderProfileSheet.show(
+                        appContext,
+                        riderProfile,
+                        currentRideActive: currentRideActive,
+                      ),
+                    );
+                  },
+                ),
+              ],
+            ),
+            SettingsGroup(
+              title: 'Riding screen',
+              children: [
+                const SettingsLabel('Riding display size'),
+                SegmentedButton<RidingDisplaySize>(
+                  key: const Key('riding-display-size'),
+                  showSelectedIcon: false,
+                  segments: [
+                    for (final size in RidingDisplaySize.values)
+                      ButtonSegment(value: size, label: Text(size.label)),
+                  ],
+                  selected: {mapStyleMode.ridingDisplaySize},
+                  onSelectionChanged: (sizes) => unawaited(
+                    mapStyleMode.setRidingDisplaySize(sizes.single),
                   ),
                 ),
-                if (miniMap.hasExplicitChoice)
-                  Align(
-                    alignment: Alignment.centerLeft,
-                    child: TextButton(
+                const SettingsNote(
+                  'Larger turn arrows, directions and distances.',
+                ),
+                const SizedBox(height: 12),
+                SwitchListTile(
+                  key: const Key('posted-speed-limit-toggle'),
+                  contentPadding: EdgeInsets.zero,
+                  value: speedLimitDisplay.enabled,
+                  onChanged: speedLimitDisplay.setEnabled,
+                  title: const Text('Show mapped speed limit'),
+                  subtitle: const Text(
+                    'Mapped limits in local road units. Roadside signs always apply.',
+                  ),
+                ),
+                if (speedAdaptiveZoom case final speedZoom?) ...[
+                  const SizedBox(height: 8),
+                  SwitchListTile(
+                    key: const Key('speed-adaptive-zoom-toggle'),
+                    contentPadding: EdgeInsets.zero,
+                    value: speedZoom.enabled,
+                    onChanged: speedZoom.setEnabled,
+                    title: const Text('Zoom the map with speed'),
+                    subtitle: const Text(
+                      'While the map follows you: closer around town, further out '
+                      'on faster roads.',
+                    ),
+                  ),
+                ],
+                if (routeProgressDisplay case final progressDisplay?) ...[
+                  const SizedBox(height: 8),
+                  SwitchListTile(
+                    key: const Key('route-progress-display-toggle'),
+                    contentPadding: EdgeInsets.zero,
+                    value: progressDisplay.enabled,
+                    onChanged: progressDisplay.setEnabled,
+                    title: const Text('Show route time and distance'),
+                    subtitle: const Text(
+                      'Distance remaining, arrival time and the next stop. Uses the '
+                      'route estimate with suitable ride history when available.',
+                    ),
+                  ),
+                ],
+                if (miniMapDisplay case final miniMap?) ...[
+                  const SizedBox(height: 8),
+                  SwitchListTile(
+                    key: const Key('mini-map-display-toggle'),
+                    contentPadding: EdgeInsets.zero,
+                    value: miniMap.visibleFor(miniMapRole),
+                    onChanged: miniMap.setVisible,
+                    title: const Text('Show the group mini-map'),
+                    subtitle: Text(
+                      miniMap.hasExplicitChoice
+                          ? 'A map of the whole group beside the ride controls. '
+                                'Your choice, whatever your role.'
+                          : 'A map of the whole group beside the ride controls. '
+                                'On for the leader and Tail End Charlie, off for '
+                                'other riders.',
+                    ),
+                  ),
+                  if (miniMap.hasExplicitChoice)
+                    OutlinedButton(
                       key: const Key('mini-map-display-use-role-default'),
                       onPressed: () => unawaited(miniMap.useRoleDefault()),
                       child: const Text('Use the default for my role'),
                     ),
-                  ),
-              ],
-            ],
-          ),
-          if (spokenGuidance case final spoken?)
-            SettingsGroup(
-              title: 'Spoken guidance',
-              children: [
-                AnimatedBuilder(
-                  animation: spoken,
-                  builder: (context, _) => SwitchListTile(
-                    key: const Key('spoken-guidance-toggle'),
-                    contentPadding: EdgeInsets.zero,
-                    value: spoken.enabled,
-                    onChanged: spoken.setEnabled,
-                    title: const Text('Speak turn instructions'),
-                    subtitle: const Text(
-                      'Reads the next turn aloud so you do not have to look '
-                      'down. Mixes with music or an intercom rather than '
-                      'stopping it.',
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 8),
-                _NaturalVoicePackSetting(controller: spoken),
-                const SizedBox(height: 18),
-                const SettingsLabel('Phone voice, when there is no voice pack'),
-                _SpokenVoiceSetting(controller: spoken),
+                ],
               ],
             ),
-          RiderExperienceSettingsSection(spokenGuidance: spokenGuidance),
-          SettingsGroup(
-            title: 'Map',
-            children: [
-              const SettingsLabel('Appearance'),
-              SegmentedButton<MapStyleMode>(
-                key: const Key('map-style-mode-selector'),
-                showSelectedIcon: false,
-                style: const ButtonStyle(
-                  padding: WidgetStatePropertyAll(
-                    EdgeInsets.symmetric(horizontal: 8),
+            if (spokenGuidance case final spoken?)
+              SettingsGroup(
+                title: 'Spoken guidance',
+                children: [
+                  AnimatedBuilder(
+                    animation: spoken,
+                    builder: (context, _) => SwitchListTile(
+                      key: const Key('spoken-guidance-toggle'),
+                      contentPadding: EdgeInsets.zero,
+                      value: spoken.enabled,
+                      onChanged: spoken.setEnabled,
+                      title: const Text('Speak turn instructions'),
+                      subtitle: const Text(
+                        'Reads the next turn aloud so you do not have to look '
+                        'down. Mixes with music or an intercom rather than '
+                        'stopping it.',
+                      ),
+                    ),
                   ),
+                  const SizedBox(height: 8),
+                  _NaturalVoicePackSetting(controller: spoken),
+                  const SizedBox(height: 18),
+                  const SettingsLabel(
+                    'Phone voice, when there is no voice pack',
+                  ),
+                  _SpokenVoiceSetting(controller: spoken),
+                ],
+              ),
+            RiderExperienceSettingsSection(
+              spokenGuidance: spokenGuidance,
+              distanceUnit: controller.value,
+            ),
+            SettingsGroup(
+              title: 'Map',
+              children: [
+                const SettingsLabel('Appearance'),
+                SegmentedButton<MapStyleMode>(
+                  key: const Key('map-style-mode-selector'),
+                  showSelectedIcon: false,
+                  style: const ButtonStyle(
+                    padding: WidgetStatePropertyAll(
+                      EdgeInsets.symmetric(horizontal: 8),
+                    ),
+                  ),
+                  segments: MapStyleMode.values
+                      .map(
+                        (mode) => ButtonSegment<MapStyleMode>(
+                          value: mode,
+                          tooltip: mode.label,
+                          label: Text(switch (mode) {
+                            MapStyleMode.system => 'Device',
+                            MapStyleMode.sunriseSunset => 'Sun',
+                            _ => mode.label,
+                          }),
+                        ),
+                      )
+                      .toList(growable: false),
+                  selected: {mapStyleMode.value},
+                  onSelectionChanged: (selection) {
+                    unawaited(mapStyleMode.setMode(selection.single));
+                  },
                 ),
-                segments: MapStyleMode.values
-                    .map(
-                      (mode) => ButtonSegment<MapStyleMode>(
-                        value: mode,
-                        tooltip: mode.label,
-                        label: Text(switch (mode) {
-                          MapStyleMode.system => 'Device',
-                          MapStyleMode.sunriseSunset => 'Sun',
-                          _ => mode.label,
-                        }),
-                      ),
-                    )
-                    .toList(growable: false),
-                selected: {mapStyleMode.value},
-                onSelectionChanged: (selection) {
-                  unawaited(mapStyleMode.setMode(selection.single));
-                },
-              ),
-              SettingsNote(_mapAppearanceStatus(context, mapStyleMode)),
-              const SizedBox(height: 16),
-              const SettingsLabel('Daytime map'),
-              SegmentedButton<DayMapStyle>(
-                key: const Key('day-map-style-selector'),
-                segments: DayMapStyle.values
-                    .map(
-                      (style) => ButtonSegment<DayMapStyle>(
-                        value: style,
-                        label: Text(style.label),
-                      ),
-                    )
-                    .toList(growable: false),
-                selected: {mapStyleMode.dayStyle},
-                onSelectionChanged: (selection) {
-                  unawaited(mapStyleMode.setDayStyle(selection.single));
-                },
-              ),
-              const SettingsNote(
-                'Restrained is quieter and puts the roads first. Original keeps '
-                'the full OpenFreeMap colours and labels.',
-              ),
-              const SizedBox(height: 8),
-              // Here as well as in the map's own menu, which a rider following
-              // a route does not have (#593).
-              ListTile(
-                key: const Key('open-discovery-layers'),
-                contentPadding: EdgeInsets.zero,
-                leading: const Icon(Icons.layers_outlined),
-                title: const Text('Café and road layers'),
-                subtitle: const Text('Which optional layers appear on the map'),
-                trailing: const Icon(Icons.chevron_right),
-                onTap: () {
-                  final appContext = Navigator.of(
-                    context,
-                    rootNavigator: true,
-                  ).context;
-                  unawaited(DiscoveryLayersScreen.show(appContext));
-                },
-              ),
-              // What the bike takes, for Navigate to fuel and the prices on the
-              // map (#951).
-              const FuelPreferenceTile(),
-              SettingsNote(BasemapConfiguration.fromEnvironment().attribution),
-            ],
-          ),
-          SettingsGroup(
-            title: 'Distance units',
-            children: [
-              SegmentedButton<DistanceUnit>(
-                key: const Key('distance-unit-selector'),
-                segments: DistanceUnit.values
-                    .map(
-                      (unit) => ButtonSegment<DistanceUnit>(
-                        value: unit,
-                        label: Text(unit.label),
-                      ),
-                    )
-                    .toList(growable: false),
-                selected: {controller.value},
-                onSelectionChanged: (selection) {
-                  unawaited(controller.setUnit(selection.single));
-                },
-              ),
-              SettingsNote(
-                controller.followsAutomatic
-                    ? controller.roadJurisdiction == null
-                          ? 'Automatic: using the device locale default '
-                                '(${controller.localeDefault.label.toLowerCase()}) until your road country is known.'
-                          : 'Automatic for ${controller.roadJurisdiction!.name}: '
-                                '${controller.automaticDefault.label.toLowerCase()}.'
-                    : 'Manual override. Automatic is '
-                          '${controller.automaticDefault.label.toLowerCase()}'
-                          '${controller.roadJurisdiction == null ? ' from the device locale' : ' for ${controller.roadJurisdiction!.name}'}.',
-              ),
-              if (!controller.followsAutomatic) ...[
-                const SizedBox(height: 4),
-                Align(
-                  alignment: Alignment.centerLeft,
-                  child: TextButton(
+                SettingsNote(_mapAppearanceStatus(context, mapStyleMode)),
+                const SizedBox(height: 16),
+                const SettingsLabel('Daytime map'),
+                SegmentedButton<DayMapStyle>(
+                  key: const Key('day-map-style-selector'),
+                  showSelectedIcon: false,
+                  segments: DayMapStyle.values
+                      .map(
+                        (style) => ButtonSegment<DayMapStyle>(
+                          value: style,
+                          label: Text(style.label),
+                        ),
+                      )
+                      .toList(growable: false),
+                  selected: {mapStyleMode.dayStyle},
+                  onSelectionChanged: (selection) {
+                    unawaited(mapStyleMode.setDayStyle(selection.single));
+                  },
+                ),
+                const SettingsNote(
+                  'Restrained is quieter and puts the roads first. Original keeps '
+                  'the full OpenFreeMap colours and labels.',
+                ),
+                const SizedBox(height: 8),
+                // Here as well as in the map's own menu, which a rider following
+                // a route does not have (#593).
+                ListTile(
+                  key: const Key('open-discovery-layers'),
+                  contentPadding: EdgeInsets.zero,
+                  leading: const Icon(Icons.layers_outlined),
+                  title: const Text('Map layers'),
+                  subtitle: const Text(
+                    'Which optional layers appear on the map',
+                  ),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: () {
+                    final appContext = Navigator.of(
+                      context,
+                      rootNavigator: true,
+                    ).context;
+                    unawaited(DiscoveryLayersScreen.show(appContext));
+                  },
+                ),
+                // What the bike takes, for Navigate to fuel and the prices on the
+                // map (#951).
+                const FuelPreferenceTile(),
+                SettingsNote(
+                  BasemapConfiguration.fromEnvironment().attribution,
+                ),
+              ],
+            ),
+            SettingsGroup(
+              title: 'Distance units',
+              children: [
+                SegmentedButton<DistanceUnit>(
+                  key: const Key('distance-unit-selector'),
+                  showSelectedIcon: false,
+                  segments: DistanceUnit.values
+                      .map(
+                        (unit) => ButtonSegment<DistanceUnit>(
+                          value: unit,
+                          label: Text(unit.label),
+                        ),
+                      )
+                      .toList(growable: false),
+                  selected: {controller.value},
+                  onSelectionChanged: (selection) {
+                    unawaited(controller.setUnit(selection.single));
+                  },
+                ),
+                SettingsNote(
+                  controller.followsAutomatic
+                      ? controller.roadJurisdiction == null
+                            ? 'Automatic: using the device locale default '
+                                  '(${controller.localeDefault.label.toLowerCase()}) until your road country is known.'
+                            : 'Automatic for ${controller.roadJurisdiction!.name}: '
+                                  '${controller.automaticDefault.label.toLowerCase()}.'
+                      : 'Manual override. Automatic is '
+                            '${controller.automaticDefault.label.toLowerCase()}'
+                            '${controller.roadJurisdiction == null ? ' from the device locale' : ' for ${controller.roadJurisdiction!.name}'}.',
+                ),
+                if (!controller.followsAutomatic) ...[
+                  const SizedBox(height: 12),
+                  OutlinedButton(
                     key: const Key('use-locale-distance-unit'),
                     onPressed: () =>
                         unawaited(controller.useAutomaticDefault()),
                     child: const Text('Use automatic units'),
                   ),
-                ),
+                ],
               ],
-            ],
-          ),
-          const EtaSettingsSection(),
-          if (globalRideHeatmap case final heatmap?)
-            SettingsGroup(
-              title: 'Global rides heatmap',
-              children: [
-                DropdownButtonFormField<HeatmapContributionConsent>(
-                  key: const Key('global-heatmap-consent'),
-                  // Empty until the rider has chosen (#957), rather than showing
-                  // Never as though they had. Nothing is shared meanwhile.
-                  initialValue: heatmap.consentAnswered
-                      ? heatmap.consent
-                      : null,
-                  hint: const Text('Not chosen yet: nothing is shared'),
-                  decoration: const InputDecoration(
-                    labelText: 'Contribute completed rides',
+            ),
+            const EtaSettingsSection(),
+            if (globalRideHeatmap case final heatmap?)
+              SettingsGroup(
+                title: 'Global rides heatmap',
+                children: [
+                  DropdownButtonFormField<HeatmapContributionConsent>(
+                    key: const Key('global-heatmap-consent'),
+                    isExpanded: true,
+                    // Empty until the rider has chosen (#957), rather than showing
+                    // Never as though they had. Nothing is shared meanwhile.
+                    initialValue: heatmap.consentAnswered
+                        ? heatmap.consent
+                        : null,
+                    hint: const Text('Not chosen yet: nothing is shared'),
+                    decoration: const InputDecoration(
+                      labelText: 'Contribute completed rides',
+                    ),
+                    items: const [
+                      DropdownMenuItem(
+                        value: HeatmapContributionConsent.never,
+                        child: Text('Never'),
+                      ),
+                      DropdownMenuItem(
+                        value: HeatmapContributionConsent.askAfterEachRide,
+                        child: Text('Ask after each ride'),
+                      ),
+                      DropdownMenuItem(
+                        value: HeatmapContributionConsent.always,
+                        child: Text('Always after a ride'),
+                      ),
+                    ],
+                    onChanged: (value) async {
+                      if (value == null ||
+                          (value == heatmap.consent &&
+                              heatmap.consentAnswered)) {
+                        return;
+                      }
+                      if (value != HeatmapContributionConsent.never &&
+                          !await _confirmHeatmapContribution(
+                            context,
+                            heatmap,
+                            controller.value,
+                          )) {
+                        return;
+                      }
+                      await heatmap.setConsent(value);
+                    },
                   ),
-                  items: const [
-                    DropdownMenuItem(
-                      value: HeatmapContributionConsent.never,
-                      child: Text('Never'),
+                  const SizedBox(height: 12),
+                  DropdownButtonFormField<int>(
+                    key: const Key('global-heatmap-trim'),
+                    isExpanded: true,
+                    initialValue: heatmap.trimMeters,
+                    decoration: const InputDecoration(
+                      labelText: 'Hide at each end',
                     ),
-                    DropdownMenuItem(
-                      value: HeatmapContributionConsent.askAfterEachRide,
-                      child: Text('Ask after each ride'),
-                    ),
-                    DropdownMenuItem(
-                      value: HeatmapContributionConsent.always,
-                      child: Text('Always after a ride'),
-                    ),
-                  ],
-                  onChanged: (value) async {
-                    if (value == null ||
-                        (value == heatmap.consent && heatmap.consentAnswered)) {
-                      return;
-                    }
-                    if (value != HeatmapContributionConsent.never &&
-                        !await _confirmHeatmapContribution(context, heatmap)) {
-                      return;
-                    }
-                    await heatmap.setConsent(value);
-                  },
-                ),
-                const SizedBox(height: 12),
-                DropdownButtonFormField<int>(
-                  key: const Key('global-heatmap-trim'),
-                  initialValue: heatmap.trimMeters,
-                  decoration: const InputDecoration(
-                    labelText: 'Hide at each end',
+                    items: [
+                      const DropdownMenuItem(value: 0, child: Text('Nothing')),
+                      for (final meters in const [500, 1000, 2000])
+                        DropdownMenuItem(
+                          value: meters,
+                          child: Text(
+                            '${_trimLabel(meters, controller.value)}'
+                            '${meters == 1000 ? ' (recommended)' : ''}',
+                          ),
+                        ),
+                    ],
+                    onChanged:
+                        heatmap.consent == HeatmapContributionConsent.never
+                        ? null
+                        : (value) {
+                            if (value != null) {
+                              unawaited(heatmap.setTrimMeters(value));
+                            }
+                          },
                   ),
-                  items: const [
-                    DropdownMenuItem(value: 0, child: Text('Nothing')),
-                    DropdownMenuItem(value: 500, child: Text('500 m')),
-                    DropdownMenuItem(
-                      value: 1000,
-                      child: Text('1 km (recommended)'),
-                    ),
-                    DropdownMenuItem(value: 2000, child: Text('2 km')),
-                  ],
-                  onChanged: heatmap.consent == HeatmapContributionConsent.never
-                      ? null
-                      : (value) {
-                          if (value != null) {
-                            unawaited(heatmap.setTrimMeters(value));
-                          }
-                        },
-                ),
-                const SettingsNote(
-                  'The phone removes both ends, converts the travelled track to an '
-                  'unordered set of coarse cells, and sends no ride name, route '
-                  'order, time, speed, rider identity or ride code. Public cells '
-                  'appear only after at least three contributors. Viewing the map '
-                  'layer never opts you in.',
-                ),
-                if (heatmap.consent != HeatmapContributionConsent.never) ...[
-                  const SizedBox(height: 8),
-                  if (completedRideStore case final rides?)
-                    Align(
-                      alignment: Alignment.centerLeft,
-                      child: OutlinedButton.icon(
+                  const SettingsNote(
+                    'The phone removes both ends, converts the travelled track to an '
+                    'unordered set of coarse cells, and sends no ride name, route '
+                    'order, time, speed, rider identity or ride code. Public cells '
+                    'appear only after at least three contributors. Viewing the map '
+                    'layer never opts you in.',
+                  ),
+                  if (heatmap.consent != HeatmapContributionConsent.never) ...[
+                    const SizedBox(height: 8),
+                    if (completedRideStore case final rides?) ...[
+                      OutlinedButton.icon(
                         key: const Key('global-heatmap-share-history'),
                         onPressed: heatmap.sharingHistory
                             ? null
@@ -540,11 +557,9 @@ class UnitSettingsSheet extends StatelessWidget {
                               : 'Share existing ride history',
                         ),
                       ),
-                    ),
-                  const SizedBox(height: 4),
-                  Align(
-                    alignment: Alignment.centerLeft,
-                    child: TextButton.icon(
+                      const SizedBox(height: 8),
+                    ],
+                    OutlinedButton.icon(
                       key: const Key('global-heatmap-remove-data'),
                       onPressed: () => unawaited(
                         _removeHeatmapContributions(context, heatmap),
@@ -552,80 +567,72 @@ class UnitSettingsSheet extends StatelessWidget {
                       icon: const Icon(Icons.delete_sweep_outlined),
                       label: const Text('Stop contributing and remove my data'),
                     ),
-                  ),
+                  ],
                 ],
+              ),
+            SettingsGroup(
+              title: 'About',
+              children: [
+                if (testControl case final testControl?)
+                  TestControlSection(controller: testControl),
+                if (rideDiagnostics case final diagnostics?)
+                  RideDiagnosticsSection(controller: diagnostics),
+                ListTile(
+                  key: const Key('open-tec-pro'),
+                  contentPadding: EdgeInsets.zero,
+                  leading: const Icon(Icons.workspace_premium_outlined),
+                  title: const Text('Tail End Charlie Pro'),
+                  subtitle: Text(
+                    TecEntitlements.instance.monetisationEnabled
+                        ? (TecEntitlements.instance.tier ==
+                                  TecSubscriptionTier.pro
+                              ? 'Pro active'
+                              : 'Offline regions, curvy planner & unlimited places')
+                        : 'All features unlocked during open beta',
+                  ),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: () {
+                    final appContext = Navigator.of(
+                      context,
+                      rootNavigator: true,
+                    ).context;
+                    unawaited(TecProSheet.show(appContext));
+                  },
+                ),
+                _AboutBuildTile(
+                  identity: buildIdentity ?? BuildIdentity.fromEnvironment(),
+                  lastRelaySync: lastRelaySync,
+                  dismissSettingsBeforeOpening: false,
+                ),
+                const SizedBox(height: 8),
+                OutlinedButton(
+                  key: const Key('open-privacy-policy'),
+                  onPressed: () =>
+                      unawaited(_openLegalPage(context, 'privacy.html')),
+                  child: const Text('Privacy Policy'),
+                ),
+                const SizedBox(height: 8),
+                OutlinedButton(
+                  key: const Key('open-terms-of-use'),
+                  onPressed: () =>
+                      unawaited(_openLegalPage(context, 'terms.html')),
+                  child: const Text('Terms of Use'),
+                ),
+                const SizedBox(height: 8),
+                OutlinedButton(
+                  key: const Key('open-beta-support'),
+                  onPressed: () => unawaited(
+                    emailBetaSupport(
+                      context,
+                      buildIdentity ?? BuildIdentity.fromEnvironment(),
+                    ),
+                  ),
+                  child: const Text('Beta support'),
+                ),
               ],
             ),
-          SettingsGroup(
-            title: 'About',
-            children: [
-              if (testControl case final testControl?)
-                TestControlSection(controller: testControl),
-              if (rideDiagnostics case final diagnostics?)
-                RideDiagnosticsSection(controller: diagnostics),
-              ListTile(
-                key: const Key('open-tec-pro'),
-                contentPadding: EdgeInsets.zero,
-                leading: const Icon(
-                  Icons.workspace_premium_outlined,
-                  color: Color(0xFFFFA04A),
-                ),
-                title: const Text('Tail End Charlie Pro'),
-                subtitle: Text(
-                  TecEntitlements.instance.monetisationEnabled
-                      ? (TecEntitlements.instance.tier ==
-                                TecSubscriptionTier.pro
-                            ? 'Pro active'
-                            : 'Offline regions, curvy planner & unlimited places')
-                      : 'All features unlocked during open beta',
-                ),
-                trailing: const Icon(Icons.chevron_right),
-                onTap: () {
-                  final appContext = Navigator.of(
-                    context,
-                    rootNavigator: true,
-                  ).context;
-                  unawaited(TecProSheet.show(appContext));
-                },
-              ),
-              _AboutBuildTile(
-                identity: buildIdentity ?? BuildIdentity.fromEnvironment(),
-                lastRelaySync: lastRelaySync,
-                dismissSettingsBeforeOpening: false,
-              ),
-              Align(
-                alignment: Alignment.centerLeft,
-                child: Wrap(
-                  spacing: 4,
-                  children: [
-                    TextButton(
-                      key: const Key('open-privacy-policy'),
-                      onPressed: () =>
-                          unawaited(_openLegalPage(context, 'privacy.html')),
-                      child: const Text('Privacy Policy'),
-                    ),
-                    TextButton(
-                      key: const Key('open-terms-of-use'),
-                      onPressed: () =>
-                          unawaited(_openLegalPage(context, 'terms.html')),
-                      child: const Text('Terms of Use'),
-                    ),
-                    TextButton(
-                      key: const Key('open-beta-support'),
-                      onPressed: () => unawaited(
-                        emailBetaSupport(
-                          context,
-                          buildIdentity ?? BuildIdentity.fromEnvironment(),
-                        ),
-                      ),
-                      child: const Text('Beta support'),
-                    ),
-                  ],
-                ),
-              ),
-            ],
-          ),
-        ],
+          ],
+        ),
       ),
     ),
   );
@@ -633,6 +640,7 @@ class UnitSettingsSheet extends StatelessWidget {
   static Future<bool> _confirmHeatmapContribution(
     BuildContext context,
     GlobalRideHeatmapController controller,
+    DistanceUnit unit,
   ) async =>
       await showDialog<bool>(
         context: context,
@@ -640,7 +648,7 @@ class UnitSettingsSheet extends StatelessWidget {
           title: const Text('Contribute road coverage?'),
           content: Text(
             'Only travelled coverage cells are sent after a ride. The first '
-            'and last ${_trimLabel(controller.trimMeters)} are removed on this '
+            'and last ${_trimLabel(controller.trimMeters, unit)} are removed on this '
             'phone. A monthly opaque contributor record is retained for up to '
             '24 months; it is not anonymous and can still describe familiar '
             'areas. You can remove all of it here while this phone retains its '
@@ -749,13 +757,20 @@ class UnitSettingsSheet extends StatelessWidget {
     }
   }
 
-  static String _trimLabel(int meters) => switch (meters) {
-    0 => '0 m',
-    500 => '500 m',
-    1000 => '1 km',
-    2000 => '2 km',
-    _ => '$meters m',
-  };
+  /// The stored distances are metric, so the miles are the nearest that a rider
+  /// would say, and are marked as approximate.
+  static String _trimLabel(int meters, DistanceUnit unit) =>
+      switch ((unit, meters)) {
+        (DistanceUnit.miles, 0) => '0 mi',
+        (DistanceUnit.miles, 500) => 'About 0.3 mi',
+        (DistanceUnit.miles, 1000) => 'About 0.6 mi',
+        (DistanceUnit.miles, 2000) => 'About 1.2 mi',
+        (DistanceUnit.miles, _) =>
+          'About ${(meters / 1609.344).toStringAsFixed(1)} mi',
+        (_, 1000) => '1 km',
+        (_, 2000) => '2 km',
+        _ => '$meters m',
+      };
 }
 
 class _SpokenVoiceSetting extends StatefulWidget {
@@ -902,41 +917,34 @@ class _SpokenVoiceSettingState extends State<_SpokenVoiceSetting> {
                           'installed.',
                 style: Theme.of(context).textTheme.bodySmall,
               ),
-              Align(
-                alignment: Alignment.centerLeft,
-                child: Wrap(
-                  spacing: 4,
-                  children: [
-                    TextButton.icon(
-                      key: const Key('refresh-spoken-voices'),
-                      onPressed:
-                          snapshot.connectionState == ConnectionState.waiting
-                          ? null
-                          : _refreshVoices,
-                      icon: const Icon(Icons.refresh),
-                      label: const Text('Refresh installed voices'),
-                    ),
-                    if (isIos)
-                      TextButton.icon(
-                        key: const Key('add-natural-ios-voice-help'),
-                        onPressed: _showIosVoiceInstallationHelp,
-                        icon: const Icon(Icons.download_outlined),
-                        label: const Text('How to add natural voices'),
-                      ),
-                  ],
-                ),
+              const SizedBox(height: 12),
+              OutlinedButton.icon(
+                key: const Key('refresh-spoken-voices'),
+                onPressed: snapshot.connectionState == ConnectionState.waiting
+                    ? null
+                    : _refreshVoices,
+                icon: const Icon(Icons.refresh),
+                label: const Text('Refresh installed voices'),
               ),
-              if (!_showAllVoices && visibleVoices.length < voices.length)
-                Align(
-                  alignment: Alignment.centerLeft,
-                  child: TextButton(
-                    key: const Key('show-all-spoken-voices'),
-                    onPressed: () => setState(() => _showAllVoices = true),
-                    child: Text(
-                      'Show all ${voices.length} installed English voices',
-                    ),
+              if (isIos) ...[
+                const SizedBox(height: 8),
+                OutlinedButton.icon(
+                  key: const Key('add-natural-ios-voice-help'),
+                  onPressed: _showIosVoiceInstallationHelp,
+                  icon: const Icon(Icons.download_outlined),
+                  label: const Text('How to add natural voices'),
+                ),
+              ],
+              if (!_showAllVoices && visibleVoices.length < voices.length) ...[
+                const SizedBox(height: 8),
+                OutlinedButton(
+                  key: const Key('show-all-spoken-voices'),
+                  onPressed: () => setState(() => _showAllVoices = true),
+                  child: Text(
+                    'Show all ${voices.length} installed English voices',
                   ),
                 ),
+              ],
             ],
           );
         },
@@ -966,8 +974,8 @@ class _NaturalVoicePackSetting extends StatelessWidget {
     return AnimatedBuilder(
       animation: pack,
       builder: (context, _) => Material(
-        color: Theme.of(context).colorScheme.surfaceContainerHighest,
-        borderRadius: BorderRadius.circular(14),
+        color: TecColors.surface2,
+        borderRadius: BorderRadius.circular(TecRadius.card),
         child: Padding(
           padding: const EdgeInsets.all(14),
           child: Column(
@@ -1008,13 +1016,11 @@ class _NaturalVoicePackSetting extends StatelessWidget {
                       : 'Downloading natural voice · '
                             '${(pack.downloadProgress! * 100).round()}%',
                 ),
-                Align(
-                  alignment: Alignment.centerLeft,
-                  child: TextButton(
-                    key: const Key('cancel-natural-voice-download'),
-                    onPressed: pack.cancelInstall,
-                    child: const Text('Cancel'),
-                  ),
+                const SizedBox(height: 8),
+                OutlinedButton(
+                  key: const Key('cancel-natural-voice-download'),
+                  onPressed: pack.cancelInstall,
+                  child: const Text('Cancel'),
                 ),
               ] else if (!pack.installed) ...[
                 if (pack.failure case final failure?) ...[
@@ -1027,14 +1033,11 @@ class _NaturalVoicePackSetting extends StatelessWidget {
                   ),
                   const SizedBox(height: 6),
                 ],
-                Align(
-                  alignment: Alignment.centerLeft,
-                  child: FilledButton.icon(
-                    key: const Key('install-natural-voice'),
-                    onPressed: controller.installNaturalVoiceAndPreview,
-                    icon: const Icon(Icons.download),
-                    label: const Text('Download natural voice · 103 MB'),
-                  ),
+                OutlinedButton.icon(
+                  key: const Key('install-natural-voice'),
+                  onPressed: controller.installNaturalVoiceAndPreview,
+                  icon: const Icon(Icons.download),
+                  label: const Text('Download natural voice · 103 MB'),
                 ),
               ] else ...[
                 SwitchListTile(
@@ -1068,23 +1071,19 @@ class _NaturalVoicePackSetting extends StatelessWidget {
                     }
                   },
                 ),
-                const SizedBox(height: 4),
-                Wrap(
-                  spacing: 4,
-                  children: [
-                    TextButton.icon(
-                      key: const Key('preview-natural-voice'),
-                      onPressed: controller.previewNaturalVoice,
-                      icon: const Icon(Icons.play_arrow),
-                      label: const Text('Preview'),
-                    ),
-                    TextButton.icon(
-                      key: const Key('remove-natural-voice'),
-                      onPressed: () => _confirmRemove(context, pack),
-                      icon: const Icon(Icons.delete_outline),
-                      label: const Text('Remove download'),
-                    ),
-                  ],
+                const SizedBox(height: 12),
+                OutlinedButton.icon(
+                  key: const Key('preview-natural-voice'),
+                  onPressed: controller.previewNaturalVoice,
+                  icon: const Icon(Icons.play_arrow),
+                  label: const Text('Preview'),
+                ),
+                const SizedBox(height: 8),
+                OutlinedButton.icon(
+                  key: const Key('remove-natural-voice'),
+                  onPressed: () => _confirmRemove(context, pack),
+                  icon: const Icon(Icons.delete_outline),
+                  label: const Text('Remove download'),
                 ),
               ],
               const SizedBox(height: 4),
@@ -1152,7 +1151,7 @@ class _AboutBuildTile extends StatelessWidget {
       contentPadding: EdgeInsets.zero,
       leading: Icon(
         updateLikely ? Icons.system_update_alt : Icons.info_outline,
-        color: updateLikely ? const Color(0xFFFFC857) : null,
+        color: updateLikely ? TecColors.caution : null,
       ),
       title: const Text('About & build'),
       subtitle: Text(

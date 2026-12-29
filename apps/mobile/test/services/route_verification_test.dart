@@ -576,10 +576,12 @@ void main() {
         routeMeters: 4000,
       );
 
-      expect(
-        parsed.edges.map((edge) => edge.countryCode),
-        ['DE', 'CH', 'DE', null],
-      );
+      expect(parsed.edges.map((edge) => edge.countryCode), [
+        'DE',
+        'CH',
+        'DE',
+        null,
+      ]);
       expect(parsed.countryCodes, ['DE', 'CH']);
     });
 
@@ -649,19 +651,29 @@ void main() {
         );
       }
 
-      expect(across(const ['GB', 'IE']).notices(DistanceUnit.kilometres), isEmpty);
+      expect(
+        across(const ['GB', 'IE']).notices(DistanceUnit.kilometres),
+        isEmpty,
+      );
 
       final gbToFrEs = across(const ['GB', 'FR', 'ES']);
       expect(gbToFrEs.notices(DistanceUnit.kilometres), [
         contains('France'),
         contains('Spain'),
       ]);
-      expect(gbToFrEs.notices(DistanceUnit.kilometres)[0], contains('prohibited'));
+      expect(
+        gbToFrEs.notices(DistanceUnit.kilometres)[0],
+        contains('prohibited'),
+      );
       expect(gbToFrEs.notices(DistanceUnit.kilometres)[1], contains('ZBE'));
 
       final deToChAt = across(const ['DE', 'CH', 'AT']);
       expect(deToChAt.notices(DistanceUnit.kilometres), [
-        allOf(contains('Switzerland'), contains('prohibited'), contains('vignette')),
+        allOf(
+          contains('Switzerland'),
+          contains('prohibited'),
+          contains('vignette'),
+        ),
         allOf(contains('Austria'), contains('vignette'), contains('95 dB(A)')),
       ]);
 

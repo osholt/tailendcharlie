@@ -56,7 +56,10 @@ void main() {
         point(10, -10),
       ]);
       expect(report.hairpins, isNotEmpty);
-      expect(report.hairpins.first.signedTurnDegrees, greaterThanOrEqualTo(180));
+      expect(
+        report.hairpins.first.signedTurnDegrees,
+        greaterThanOrEqualTo(180),
+      );
     },
   );
 

@@ -147,7 +147,7 @@ class HudNoticeAction extends StatelessWidget {
         onTap: onPressed,
         child: SizedBox(
           width: 80,
-          height: 48,
+          height: TecSize.control,
           child: Center(
             child: busy
                 ? SizedBox.square(

@@ -11,6 +11,7 @@ import '../../controllers/ride_controller.dart';
 import '../../controllers/road_rating_controller.dart';
 import '../../domain/completed_ride.dart';
 import '../../domain/completed_ride_store.dart';
+import '../../domain/distance_unit.dart';
 import '../../domain/ride_alert_record.dart';
 import '../../domain/ride_broadcast_record.dart';
 import '../../domain/tour_journal.dart';
@@ -245,6 +246,17 @@ class _EndedRideScreenState extends State<EndedRideScreen> {
   }
 
   bool _reopening = false;
+  bool _retryingArchive = false;
+
+  Future<void> _retryArchive() async {
+    if (_retryingArchive) return;
+    setState(() => _retryingArchive = true);
+    try {
+      await widget.controller.reloadEvents();
+    } finally {
+      if (mounted) setState(() => _retryingArchive = false);
+    }
+  }
 
   /// Only the leader, only while the relay can carry it.
   ///
@@ -308,264 +320,317 @@ class _EndedRideScreenState extends State<EndedRideScreen> {
   };
 
   @override
-  Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(
-      title: Text(_isSimulation ? 'Simulation ended' : 'Ride ended'),
-      automaticallyImplyLeading: false,
-      // The one way out, and it gives nothing up (#207). Pinned here so no card
-      // below can push it off the screen, and in words because an unlabelled
-      // close was not recognised as the way back to the map (#440).
-      actions: [
-        // Capped as the bar caps its own title: the bar does not grow, so larger
-        // text would only push the label off the side.
-        MediaQuery.withClampedTextScaling(
-          maxScaleFactor: 1.3,
-          child: TextButton(
-            key: const Key('leave-ended-ride-screen-button'),
-            style: TextButton.styleFrom(minimumSize: const Size(0, 56)),
-            onPressed: _leave,
-            child: Text(_isSimulation ? 'Leave simulation' : 'Back to the map'),
-          ),
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: Listenable.merge([widget.controller, widget.distanceUnits]),
+    builder: (context, _) {
+      final mediaWidth = MediaQuery.sizeOf(context).width;
+      final textScale = MediaQuery.textScalerOf(context).scale(1.0);
+      final compactAppBar = mediaWidth < 370 || (mediaWidth / textScale) < 340;
+      final archiveError = widget.controller.rideArchiveError;
+
+      return Scaffold(
+        appBar: AppBar(
+          title: Text(_isSimulation ? 'Simulation ended' : 'Ride ended'),
+          automaticallyImplyLeading: false,
+          // The one way out, and it gives nothing up (#207). Pinned here so no
+          // card below can push it off the screen, and in words because an
+          // unlabelled close was not recognised as the way back to the map
+          // (#440).
+          actions: [
+            // Capped as the bar caps its own title: the bar does not grow, so
+            // larger text would only push the label off the side.
+            MediaQuery.withClampedTextScaling(
+              maxScaleFactor: 1.3,
+              child: TextButton(
+                key: const Key('leave-ended-ride-screen-button'),
+                style: TextButton.styleFrom(minimumSize: const Size(0, 56)),
+                onPressed: _leave,
+                child: Text(
+                  _isSimulation
+                      ? (compactAppBar ? 'Leave' : 'Leave simulation')
+                      : (compactAppBar ? 'Map' : 'Back to the map'),
+                  maxLines: 1,
+                ),
+              ),
+            ),
+            const SizedBox(width: 8),
+          ],
         ),
-        const SizedBox(width: 8),
-      ],
-    ),
-    body: ListView(
-      padding: const EdgeInsets.all(18),
-      children: [
-        if (widget.globalRideHeatmap?.consent ==
-                HeatmapContributionConsent.askAfterEachRide &&
-            _completedRide != null)
-          Card(
-            key: const Key('post-ride-heatmap-card'),
-            margin: const EdgeInsets.only(bottom: 16),
-            child: Padding(
-              padding: const EdgeInsets.all(16),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    _heatmapShared
-                        ? 'Coverage contributed'
-                        : 'Contribute road coverage?',
-                    style: Theme.of(context).textTheme.titleMedium,
-                  ),
-                  const SizedBox(height: 6),
-                  Text(
-                    _heatmapShared
-                        ? 'Thank you. Only thresholded public coverage can appear.'
-                        : 'The first and last ${_heatmapTrimLabel(widget.globalRideHeatmap!.trimMeters)} are removed on this phone before unordered cells are sent.',
-                  ),
-                  if (_heatmapError case final error?) ...[
-                    const SizedBox(height: 6),
-                    Text(
-                      error,
-                      style: const TextStyle(color: Color(0xFFFFA76B)),
-                    ),
-                  ],
-                  if (!_heatmapShared) ...[
-                    const SizedBox(height: 10),
-                    FilledButton.icon(
-                      key: const Key('contribute-completed-ride'),
-                      onPressed: _heatmapSharing ? null : _shareHeatmapRide,
-                      icon: _heatmapSharing
-                          ? const SizedBox.square(
-                              dimension: 16,
-                              child: CircularProgressIndicator(strokeWidth: 2),
-                            )
-                          : const Icon(Icons.local_fire_department_outlined),
-                      label: const Text('Contribute this ride'),
-                    ),
-                  ],
-                ],
-              ),
-            ),
-          ),
-        // Above everything, including who ended the ride. Recording the ride is
-        // the premise of the app; a rider who has lost one needs to know before
-        // they read its summary, not after (#299).
-        if (widget.controller.rideArchiveError case final message?)
-          Padding(
-            key: const Key('ride-archive-failed-notice'),
-            padding: const EdgeInsets.only(bottom: 16),
-            child: Container(
-              padding: const EdgeInsets.all(16),
-              decoration: BoxDecoration(
-                color: const Color(0xFF3A2126),
-                borderRadius: BorderRadius.circular(14),
-                border: Border.all(color: const Color(0xFFFF8A6B)),
-              ),
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  const Icon(Icons.save_as_outlined, color: Color(0xFFFF8A6B)),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        const Text(
-                          'This ride was not saved',
-                          style: TextStyle(fontWeight: FontWeight.w800),
-                        ),
-                        const SizedBox(height: 4),
-                        Text(
-                          message,
-                          style: const TextStyle(
-                            color: Color(0xFFE6C3BB),
-                            height: 1.4,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-        // Named, prominent, and first. A tester read an unexplained end as a
-        // crash (#283): the screen said the ride had ended but not that somebody
-        // had ended it, nor who, so it was indistinguishable from the app
-        // falling over. "Ride summary ready" is the wrong first thing to say to
-        // a rider who did not ask for the ride to stop.
-        if (widget.controller.rideEndedBy case final endedBy?
-            when !endedBy.isLocalRider)
-          Padding(
-            key: const Key('ride-ended-by-notice'),
-            padding: const EdgeInsets.only(bottom: 16),
-            child: Container(
-              padding: const EdgeInsets.all(16),
-              decoration: BoxDecoration(
-                color: const Color(0xFF2A2136),
-                borderRadius: BorderRadius.circular(14),
-                border: Border.all(color: const Color(0xFFFFA76B)),
-              ),
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  const Icon(Icons.info_outline, color: Color(0xFFFFC79B)),
-                  const SizedBox(width: 12),
-                  Expanded(
+        body: SafeArea(
+          top: false,
+          child: ListView(
+            padding: const EdgeInsets.all(18),
+            children: [
+              if (widget.globalRideHeatmap?.consent ==
+                      HeatmapContributionConsent.askAfterEachRide &&
+                  _completedRide != null)
+                Card(
+                  key: const Key('post-ride-heatmap-card'),
+                  margin: const EdgeInsets.only(bottom: 16),
+                  child: Padding(
+                    padding: const EdgeInsets.all(16),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          endedBy.displayName == null
-                              ? 'The ride leader ended this ride for everyone'
-                              : '${endedBy.displayName} ended this ride for '
-                                    'everyone',
-                          style: Theme.of(context).textTheme.titleMedium
-                              ?.copyWith(color: const Color(0xFFFFF1E4)),
+                          _heatmapShared
+                              ? 'Coverage contributed'
+                              : 'Contribute road coverage?',
+                          style: Theme.of(context).textTheme.titleMedium,
                         ),
                         const SizedBox(height: 6),
-                        const Text(
-                          'The app did not stop on its own and nothing has gone '
-                          'wrong. Your position is no longer being shared with '
-                          'the group.',
-                          style: TextStyle(
-                            color: Color(0xFFE3CBB6),
-                            height: 1.45,
+                        Text(
+                          _heatmapShared
+                              ? 'Thank you. Only thresholded public coverage can appear.'
+                              : 'The first and last ${_heatmapTrimLabel(widget.globalRideHeatmap!.trimMeters, widget.distanceUnits.value)} are removed on this phone before unordered cells are sent.',
+                        ),
+                        if (_heatmapError case final error?) ...[
+                          const SizedBox(height: 6),
+                          Text(
+                            error,
+                            style: const TextStyle(color: TecColors.caution),
+                          ),
+                        ],
+                        if (!_heatmapShared) ...[
+                          const SizedBox(height: 10),
+                          FilledButton.icon(
+                            key: const Key('contribute-completed-ride'),
+                            onPressed: _heatmapSharing
+                                ? null
+                                : _shareHeatmapRide,
+                            icon: _heatmapSharing
+                                ? const SizedBox.square(
+                                    dimension: 16,
+                                    child: CircularProgressIndicator(
+                                      strokeWidth: 2,
+                                    ),
+                                  )
+                                : const Icon(
+                                    Icons.local_fire_department_outlined,
+                                  ),
+                            label: const Text('Contribute this ride'),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+                ),
+              // Above everything, including who ended the ride. Recording the
+              // ride is the premise of the app; a rider who has lost one needs
+              // to know before they read its summary, not after (#299).
+              if (archiveError != null)
+                Padding(
+                  key: const Key('ride-archive-failed-notice'),
+                  padding: const EdgeInsets.only(bottom: 16),
+                  child: Container(
+                    padding: const EdgeInsets.all(16),
+                    decoration: BoxDecoration(
+                      color: TecColors.surface2,
+                      borderRadius: BorderRadius.circular(TecRadius.card),
+                    ),
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Icon(
+                          Icons.save_as_outlined,
+                          color: TecColors.dangerText,
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              const Text(
+                                'This ride was not saved',
+                                style: TextStyle(
+                                  fontWeight: FontWeight.w800,
+                                  color: TecColors.dangerText,
+                                ),
+                              ),
+                              const SizedBox(height: 4),
+                              Text(
+                                archiveError,
+                                style: const TextStyle(
+                                  color: TecColors.textMuted,
+                                  height: 1.4,
+                                ),
+                              ),
+                              const SizedBox(height: 12),
+                              OutlinedButton.icon(
+                                key: const Key('retry-ride-archive-button'),
+                                onPressed: _retryingArchive
+                                    ? null
+                                    : () => unawaited(_retryArchive()),
+                                icon: _retryingArchive
+                                    ? const SizedBox.square(
+                                        dimension: 16,
+                                        child: CircularProgressIndicator(
+                                          strokeWidth: 2,
+                                        ),
+                                      )
+                                    : const Icon(Icons.refresh),
+                                label: const Text('Try saving again'),
+                              ),
+                            ],
                           ),
                         ),
                       ],
                     ),
                   ),
-                ],
+                ),
+              // Named, prominent, and first. A tester read an unexplained end
+              // as a crash (#283): the screen said the ride had ended but not
+              // that somebody had ended it, nor who, so it was
+              // indistinguishable from the app falling over. "Ride summary
+              // ready" is the wrong first thing to say to a rider who did not
+              // ask for the ride to stop.
+              if (widget.controller.rideEndedBy case final endedBy?
+                  when !endedBy.isLocalRider)
+                Padding(
+                  key: const Key('ride-ended-by-notice'),
+                  padding: const EdgeInsets.only(bottom: 16),
+                  child: Container(
+                    padding: const EdgeInsets.all(16),
+                    decoration: BoxDecoration(
+                      color: TecColors.surface2,
+                      borderRadius: BorderRadius.circular(TecRadius.card),
+                    ),
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Icon(
+                          Icons.info_outline,
+                          color: TecColors.caution,
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                endedBy.displayName == null
+                                    ? 'The ride leader ended this ride for everyone'
+                                    : '${endedBy.displayName} ended this ride for '
+                                          'everyone',
+                                style: Theme.of(context).textTheme.titleMedium
+                                    ?.copyWith(color: TecColors.caution),
+                              ),
+                              const SizedBox(height: 6),
+                              const Text(
+                                'The app did not stop on its own and nothing '
+                                'has gone wrong. Your position is no longer '
+                                'being shared with the group.',
+                                style: TextStyle(
+                                  color: TecColors.textMuted,
+                                  height: 1.45,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              Text(
+                _isSimulation ? 'Simulation finished' : 'Ride summary ready',
+                style: Theme.of(context).textTheme.headlineMedium,
               ),
-            ),
+              const SizedBox(height: 8),
+              if (_isSimulation)
+                const Text(
+                  'Nothing was shared, and this run is not kept with your rides.',
+                  style: TextStyle(color: TecColors.textMuted, height: 1.45),
+                )
+              else ...[
+                const Text(
+                  'Location sharing is stopped. Relay recovery stays available '
+                  'so the final marker and ride-ended events can still be '
+                  'delivered after a temporary loss of signal.',
+                  style: TextStyle(color: TecColors.textMuted, height: 1.45),
+                ),
+                if (archiveError == null) ...[
+                  const SizedBox(height: 8),
+                  const Text(
+                    'This ride is already saved in Previous rides. You can '
+                    'leave this screen any time — nothing here has to be done '
+                    'now.',
+                    style: TextStyle(color: TecColors.textMuted, height: 1.45),
+                  ),
+                ],
+              ],
+              const SizedBox(height: 16),
+              // Sharing first: it is what a rider opens this screen for, and it
+              // used to sit below every card about how the links behaved.
+              FilledButton.icon(
+                onPressed: () => _shareSummary(context),
+                icon: const Icon(Icons.ios_share),
+                label: const Text('Share ride summary'),
+              ),
+              const SizedBox(height: 12),
+              OutlinedButton.icon(
+                key: const Key('share-recap-image-entry-button'),
+                onPressed: () => _openRecap(context),
+                icon: const Icon(Icons.image_outlined),
+                label: const Text('Share ride recap image'),
+              ),
+              // Geotagged notes and shareable tour recap are only for real
+              // recorded rides, never for simulated runs.
+              if (!_isSimulation) ...[
+                const SizedBox(height: 12),
+                OutlinedButton.icon(
+                  key: const Key('ended-ride-journal-button'),
+                  onPressed: () => unawaited(_openTourJournal(context)),
+                  icon: const Icon(Icons.menu_book_outlined),
+                  label: const Text('Tour journal & recap'),
+                ),
+              ],
+              // The log by itself, named, the way a solo Where To ride offers
+              // it. Only when one was recorded (#855).
+              if (_hasDiagnostics) ...[
+                const SizedBox(height: 12),
+                OutlinedButton.icon(
+                  key: const Key('share-ride-diagnostics-button'),
+                  onPressed: () => unawaited(_shareDiagnostics(context)),
+                  icon: const Icon(Icons.bug_report_outlined),
+                  label: const Text('Share ride diagnostics'),
+                ),
+              ],
+              // Above the cards, because a leader who is here by mistake is
+              // mid-ride and has a group waiting (#206).
+              if (_canOfferReopen) ...[
+                const SizedBox(height: 12),
+                OutlinedButton.icon(
+                  key: const Key('reopen-ended-ride-button'),
+                  onPressed: _reopening ? null : () => _confirmReopen(context),
+                  icon: const Icon(Icons.play_arrow_outlined),
+                  label: const Text("This ride hasn't finished — resume it"),
+                ),
+              ],
+              const SizedBox(height: 18),
+              if (widget.roadRatings case final ratings?)
+                RoadRatingCard(controller: ratings),
+              // The group's alerts with their times (#849), so a rider with
+              // dash-cam footage can go straight to each moment.
+              if (_alerts case final alerts when alerts.isNotEmpty) ...[
+                RideAlertsCard(alerts: alerts),
+                const SizedBox(height: 18),
+              ],
+              // What the leader told the group (#854).
+              if (_broadcasts case final broadcasts
+                  when broadcasts.isNotEmpty) ...[
+                RideBroadcastsCard(broadcasts: broadcasts),
+                const SizedBox(height: 18),
+              ],
+              if (widget.transportEvidence != null ||
+                  widget.nearbyRelayController != null ||
+                  widget.internetRelayController != null)
+                _buildSyncDetails(),
+            ],
           ),
-        Text(
-          _isSimulation ? 'Simulation finished' : 'Ride summary ready',
-          style: Theme.of(context).textTheme.headlineMedium,
         ),
-        const SizedBox(height: 8),
-        if (_isSimulation)
-          const Text(
-            'Nothing was shared, and this run is not kept with your rides.',
-            style: TextStyle(color: TecColors.textMuted, height: 1.45),
-          )
-        else ...[
-          const Text(
-            'Location sharing is stopped. Relay recovery stays available so '
-            'the final marker and ride-ended events can still be delivered '
-            'after a temporary loss of signal.',
-            style: TextStyle(color: TecColors.textMuted, height: 1.45),
-          ),
-          const SizedBox(height: 8),
-          const Text(
-            'This ride is already saved in Previous rides. You can leave this '
-            'screen any time — nothing here has to be done now.',
-            style: TextStyle(color: TecColors.textMuted, height: 1.45),
-          ),
-        ],
-        const SizedBox(height: 16),
-        // Sharing first: it is what a rider opens this screen for, and it used
-        // to sit below every card about how the links behaved.
-        FilledButton.icon(
-          onPressed: () => _shareSummary(context),
-          icon: const Icon(Icons.ios_share),
-          label: const Text('Share ride summary'),
-        ),
-        const SizedBox(height: 12),
-        OutlinedButton.icon(
-          key: const Key('share-recap-image-entry-button'),
-          onPressed: () => _openRecap(context),
-          icon: const Icon(Icons.image_outlined),
-          label: const Text('Share ride recap image'),
-        ),
-        // Geotagged notes and shareable tour recap are only for real recorded
-        // rides, never for simulated runs.
-        if (!_isSimulation) ...[
-          const SizedBox(height: 12),
-          OutlinedButton.icon(
-            key: const Key('ended-ride-journal-button'),
-            onPressed: () => unawaited(_openTourJournal(context)),
-            icon: const Icon(Icons.menu_book_outlined),
-            label: const Text('Tour journal & recap'),
-          ),
-        ],
-        // The log by itself, named, the way a solo Where To ride offers it. Only
-        // when one was recorded (#855).
-        if (_hasDiagnostics) ...[
-          const SizedBox(height: 12),
-          OutlinedButton.icon(
-            key: const Key('share-ride-diagnostics-button'),
-            onPressed: () => unawaited(_shareDiagnostics(context)),
-            icon: const Icon(Icons.bug_report_outlined),
-            label: const Text('Share ride diagnostics'),
-          ),
-        ],
-        // Above the cards, because a leader who is here by mistake is mid-ride
-        // and has a group waiting (#206).
-        if (_canOfferReopen) ...[
-          const SizedBox(height: 12),
-          OutlinedButton.icon(
-            key: const Key('reopen-ended-ride-button'),
-            onPressed: _reopening ? null : () => _confirmReopen(context),
-            icon: const Icon(Icons.play_arrow_outlined),
-            label: const Text("This ride hasn't finished — resume it"),
-          ),
-        ],
-        const SizedBox(height: 18),
-        if (widget.roadRatings case final ratings?)
-          RoadRatingCard(controller: ratings),
-        // The group's alerts with their times (#849), so a rider with dash-cam
-        // footage can go straight to each moment.
-        if (_alerts case final alerts when alerts.isNotEmpty) ...[
-          RideAlertsCard(alerts: alerts),
-          const SizedBox(height: 18),
-        ],
-        // What the leader told the group (#854).
-        if (_broadcasts case final broadcasts when broadcasts.isNotEmpty) ...[
-          RideBroadcastsCard(broadcasts: broadcasts),
-          const SizedBox(height: 18),
-        ],
-        if (widget.transportEvidence != null ||
-            widget.nearbyRelayController != null ||
-            widget.internetRelayController != null)
-          _buildSyncDetails(),
-      ],
-    ),
+      );
+    },
   );
 
   /// How the links behaved, for whoever is looking into it. Closed until asked
@@ -700,13 +765,28 @@ class _EndedRideScreenState extends State<EndedRideScreen> {
     );
   }
 
-  static String _heatmapTrimLabel(int meters) => switch (meters) {
-    0 => '0 m',
-    500 => '500 m',
-    1000 => '1 km',
-    2000 => '2 km',
-    _ => '$meters m',
-  };
+  static String _heatmapTrimLabel(int meters, DistanceUnit unit) {
+    if (meters <= 0) return unit == DistanceUnit.miles ? '0 mi' : '0 m';
+    if (unit == DistanceUnit.miles) {
+      final miles = meters / 1609.344;
+      if (miles < 0.25) {
+        final yards = (meters * 1.0936133).round();
+        return '$yards yd';
+      }
+      final rounded = (miles * 10).round() / 10;
+      final value = rounded == rounded.truncateToDouble()
+          ? '${rounded.toInt()}'
+          : rounded.toStringAsFixed(1);
+      return '$value mi';
+    }
+    return switch (meters) {
+      500 => '500 m',
+      1000 => '1 km',
+      2000 => '2 km',
+      _ when meters >= 1000 && meters % 1000 == 0 => '${meters ~/ 1000} km',
+      _ => '$meters m',
+    };
+  }
 }
 
 /// What the ride showed about phone-to-phone sharing, in plain words (#855).

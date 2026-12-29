@@ -845,7 +845,16 @@ void main() {
       }
 
       for (final code in const [
-        'BG', 'TR', 'PL', 'BE', 'NL', 'NO', 'DK', 'NZ', 'ZA', 'MA',
+        'BG',
+        'TR',
+        'PL',
+        'BE',
+        'NL',
+        'NO',
+        'DK',
+        'NZ',
+        'ZA',
+        'MA',
       ]) {
         final limit = (await travelling(code, 80)).limit;
         expect(limit?.kilometresPerHour, 80, reason: code);

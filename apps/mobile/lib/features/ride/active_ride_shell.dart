@@ -2021,7 +2021,9 @@ class _ActiveRideShellState extends State<ActiveRideShell>
   HandlebarControllerPreferences? _savedHandlebarPreferences;
   CrashDetectionPreferences? _savedCrashDetection;
   RideCrashMonitor? _crashMonitor;
-  bool _riderPreferencesStale = true;
+
+  /// The tab the preferences were last read for. Null before the first.
+  int? _riderPreferencesReadFor;
   SpokenAudioMode? _modeBeforeMute;
   final _leaderTecAudio = LeaderTecAudioAlertPolicy();
 
@@ -5235,11 +5237,14 @@ class _ActiveRideShellState extends State<ActiveRideShell>
     // Leaving the map tab takes its map with it, and the next one starts blank.
     if (_selectedIndex != 0) {
       _mapShowsRideMenu = false;
-      // Settings may be about to change them.
-      _riderPreferencesStale = true;
-    } else if (_riderPreferencesStale) {
-      _riderPreferencesStale = false;
-      unawaited(_loadRiderPreferences());
+    }
+    // Every tab but Settings acts on what Settings changed, so each arrival
+    // reads it again: the Ride tab says how far the tank goes.
+    if (_selectedIndex != _riderPreferencesReadFor) {
+      _riderPreferencesReadFor = _selectedIndex;
+      if (_selectedIndex != _rideDestinations.length - 1) {
+        unawaited(_loadRiderPreferences());
+      }
     }
     final selectedBody = _isSimulation
         ? switch (_selectedIndex) {
@@ -5421,25 +5426,40 @@ class _ActiveRideShellState extends State<ActiveRideShell>
           body: withSharingBar(ridingBody),
           bottomNavigationBar: hideWhileMoving
               ? null
-              : NavigationBar(
-                  height: landscape ? 60 : 68,
-                  // Named, not four bare icons.
-                  //
-                  // #306: "no feature reachable only through an unlabelled
-                  // icon", after a shipped feature was concluded missing
-                  // because its only affordance was one. This bar is the app's
-                  // primary navigation and it was hiding what its four
-                  // destinations are.
-                  //
-                  // It costs nothing where it matters: the whole bar is already
-                  // hidden while the rider is moving (`hideWhileMoving`), so
-                  // labels only ever appear at a standstill, which is exactly
-                  // the surface that can afford words.
-                  labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
-                  selectedIndex: _selectedIndex,
-                  onDestinationSelected: (index) =>
-                      setState(() => _selectedIndex = index),
-                  destinations: destinations,
+              : Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    // In the lobby the panel above is the bar's own colour, and
+                    // the two ran together.
+                    if (!widget.rideController.rideStarted)
+                      const Divider(
+                        key: Key('lobby-navigation-divider'),
+                        height: 1,
+                        thickness: 1,
+                        color: TecColors.hairline,
+                      ),
+                    NavigationBar(
+                      height: landscape ? 60 : 68,
+                      // Named, not four bare icons.
+                      //
+                      // #306: "no feature reachable only through an unlabelled
+                      // icon", after a shipped feature was concluded missing
+                      // because its only affordance was one. This bar is the app's
+                      // primary navigation and it was hiding what its four
+                      // destinations are.
+                      //
+                      // It costs nothing where it matters: the whole bar is already
+                      // hidden while the rider is moving (`hideWhileMoving`), so
+                      // labels only ever appear at a standstill, which is exactly
+                      // the surface that can afford words.
+                      labelBehavior:
+                          NavigationDestinationLabelBehavior.alwaysShow,
+                      selectedIndex: _selectedIndex,
+                      onDestinationSelected: (index) =>
+                          setState(() => _selectedIndex = index),
+                      destinations: destinations,
+                    ),
+                  ],
                 ),
         );
       },
@@ -5773,7 +5793,8 @@ class _ActiveRideShellState extends State<ActiveRideShell>
               : ready
               ? 'Ticked on this phone until you set off. The group does not '
                     'see it.'
-              : 'Tick when you are fuelled and ready to leave',
+              : 'Tick when you are fuelled and ready to leave. Kept on this '
+                    'phone: the group does not see it.',
         ),
         enabled: !moving,
         selected: ready,
@@ -5803,9 +5824,7 @@ class _ActiveRideShellState extends State<ActiveRideShell>
         key: const Key('ride-low-fuel-button'),
         leading: const Icon(Icons.local_gas_station_outlined),
         title: const Text('Low on fuel'),
-        subtitle: Text(
-          ['Tells the group you need fuel', ?_tankLine].join('\n'),
-        ),
+        subtitle: Text(['Sends an alert to the group', ?_tankLine].join('\n')),
         enabled: started,
         onTap: () => unawaited(_reportLowFuel()),
       ),
@@ -5829,7 +5848,8 @@ class _ActiveRideShellState extends State<ActiveRideShell>
     // tank goes is not advice to pass on.
     return summary == null || summary.safeStopSpacingKm >= range.typicalRangeKm
         ? null
-        : '${summary.formatCopy(unit)}. Only your tank is known here.';
+        : '${summary.formatCopy(unit)}. Only your tank is known here, and the '
+              'group does not see it.';
   }
 
   Future<void> _openCatchup() async {

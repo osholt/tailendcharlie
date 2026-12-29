@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../../app/tec_theme.dart';
+import '../../domain/distance_unit.dart';
 import '../../domain/geo_point.dart' as geo;
 import '../../domain/imported_route.dart' as gpx;
 import '../../domain/ride_plan.dart';
@@ -26,6 +27,7 @@ class RouteInsightsPanel extends StatefulWidget {
     required this.route,
     this.duration,
     this.countryCodes = const [],
+    this.distanceUnit = DistanceUnit.kilometres,
     this.weatherService = const RouteWeatherService(),
     this.now = DateTime.now,
   });
@@ -33,6 +35,9 @@ class RouteInsightsPanel extends StatefulWidget {
   final gpx.ImportedRoute route;
   final Duration? duration;
   final List<String> countryCodes;
+
+  /// Heights follow it: feet with miles, metres with kilometres.
+  final DistanceUnit distanceUnit;
   final RouteWeatherService weatherService;
   final DateTime Function() now;
 
@@ -113,7 +118,7 @@ class _RouteInsightsPanelState extends State<RouteInsightsPanel>
     final time = await showTimePicker(
       context: context,
       helpText:
-          'Check-in at ${checkIn.name} · ${MaterialLocalizations.of(context).formatShortDate(arrival)}',
+          '${_facts.hasFerry ? 'Check-in' : 'Arrive'} at ${checkIn.name} · ${MaterialLocalizations.of(context).formatShortDate(arrival)}',
       initialTime: TimeOfDay.fromDateTime(initial),
     );
     if (time == null || !mounted || checkIn != _facts.checkIn) return;
@@ -134,9 +139,9 @@ class _RouteInsightsPanelState extends State<RouteInsightsPanel>
       final waiting = snapshot.connectionState == ConnectionState.waiting;
       final weather = snapshot.data;
       return Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          TextButton.icon(
+          OutlinedButton.icon(
             key: const Key('route-weather-check-button'),
             onPressed: waiting
                 ? null
@@ -154,7 +159,8 @@ class _RouteInsightsPanelState extends State<RouteInsightsPanel>
               waiting ? 'Checking weather…' : 'Check weather along route',
             ),
           ),
-          if (snapshot.connectionState == ConnectionState.done)
+          if (snapshot.connectionState == ConnectionState.done) ...[
+            const SizedBox(height: TecSize.gap),
             if (weather == null)
               const Text('Forecast unavailable. Try again when online.')
             else ...[
@@ -168,10 +174,30 @@ class _RouteInsightsPanelState extends State<RouteInsightsPanel>
                   style: _warning,
                 ),
             ],
+          ],
         ],
       );
     },
   );
+
+  String _height(double meters) => widget.distanceUnit == DistanceUnit.miles
+      ? '${(meters * 3.280839895).round()} ft'
+      : '${meters.round()} m';
+
+  /// Nothing at all, gap included, when the route crosses no border.
+  Widget _borders(List<String> countryCodes, String home) =>
+      BorderCrossingBrief.forRoute(
+        countryCodes: countryCodes,
+        homeCountryCode: home,
+      ).isEmpty
+      ? const SizedBox.shrink()
+      : Padding(
+          padding: const EdgeInsets.only(top: TecSize.gap),
+          child: BorderCrossingBriefCard(
+            countryCodes: countryCodes,
+            homeCountryCode: home,
+          ),
+        );
 
   static const _warning = TextStyle(color: TecColors.caution);
 
@@ -207,7 +233,7 @@ class _RouteInsightsPanelState extends State<RouteInsightsPanel>
                 formatSunsetEtaNote(
                   arrivalLocal: arrival,
                   solar: solar,
-                  use24Hour: true,
+                  use24Hour: MediaQuery.alwaysUse24HourFormatOf(context),
                 ),
                 key: const Key('route-sunset-eta'),
                 style: solar.isDarkAt(arrival) ? _warning : null,
@@ -216,7 +242,7 @@ class _RouteInsightsPanelState extends State<RouteInsightsPanel>
                 Text(_facts.bends, key: const Key('route-curvature-summary')),
               if (elevation != null)
                 Text(
-                  'High point ${elevation.maxElevationMeters.round()} m · ${elevation.totalAscentMeters.round()} m ascent',
+                  'High point ${_height(elevation.maxElevationMeters)} · ${_height(elevation.totalAscentMeters)} ascent',
                   key: const Key('route-elevation-summary'),
                   style:
                       elevation.maxElevationMeters >
@@ -235,18 +261,12 @@ class _RouteInsightsPanelState extends State<RouteInsightsPanel>
             ),
           ],
           if (countries.isNotEmpty)
-            BorderCrossingBriefCard(
-              countryCodes: countries,
-              homeCountryCode: home,
-            )
+            _borders(countries, home)
           else
             FutureBuilder<RoadJurisdictionCatalogue>(
               future: bundledRoadJurisdictions(),
               builder: (context, snapshot) => snapshot.hasData
-                  ? BorderCrossingBriefCard(
-                      countryCodes: _facts.countries(snapshot.requireData),
-                      homeCountryCode: home,
-                    )
+                  ? _borders(_facts.countries(snapshot.requireData), home)
                   : const SizedBox.shrink(),
             ),
           if (intermediate > 0 || _facts.shapingCount > 0) ...[
@@ -261,15 +281,22 @@ class _RouteInsightsPanelState extends State<RouteInsightsPanel>
               style: const TextStyle(color: TecColors.textMuted),
             ),
           ],
-          if (hasWaypoints)
+          if (hasWaypoints) ...[
+            const SizedBox(height: TecSize.gap),
             Wrap(
               crossAxisAlignment: WrapCrossAlignment.center,
               children: [
                 ActionChip(
-                  avatar: const Icon(Icons.directions_ferry_outlined),
+                  avatar: Icon(
+                    _facts.hasFerry
+                        ? Icons.directions_ferry_outlined
+                        : Icons.schedule,
+                  ),
                   label: Text(
                     _deadline == null
-                        ? 'Set ferry / check-in deadline'
+                        ? _facts.hasFerry
+                              ? 'Set ferry / check-in deadline'
+                              : 'Add arrival deadline'
                         : '${_facts.checkIn!.name} · ${TimeOfDay.fromDateTime(_deadline!).format(context)}',
                   ),
                   onPressed: () => _pickDeadline(eta),
@@ -282,13 +309,19 @@ class _RouteInsightsPanelState extends State<RouteInsightsPanel>
                   ),
               ],
             ),
-          if (status != null)
+          ],
+          if (status != null) ...[
+            const SizedBox(height: TecSize.gap),
             Text(
-              status.badgeText,
+              _facts.hasFerry
+                  ? status.badgeText
+                  : status.badgeText.replaceFirst('check-in', 'your deadline'),
               style: status.isOnTime
                   ? const TextStyle(color: TecColors.ok)
                   : _warning,
             ),
+          ],
+          const SizedBox(height: TecSize.gap),
           _weather(eta.totalRemainingDuration),
         ],
       ),
@@ -335,8 +368,10 @@ class _RouteFacts {
         'restaurant' || 'cafe' || 'café' => RouteStopKind.cafe,
         'scenic area' => RouteStopKind.viewpoint,
         'hotel' || 'lodging' => RouteStopKind.hotel,
-        'ferry' || 'ferry terminal' => RouteStopKind.ferryCheckIn,
-        _ => RouteStopKind.waypoint,
+        _ =>
+          _isFerry(place.symbol, place.label)
+              ? RouteStopKind.ferryCheckIn
+              : RouteStopKind.waypoint,
       };
       final index = route.waypoints.indexOf(waypoints[i + 1]);
       stops.add(
@@ -362,7 +397,10 @@ class _RouteFacts {
         id: 'destination',
         name: destination.label,
         point: destination.point,
-        kind: RouteStopKind.waypoint,
+        // Riding to the boat is the usual way to have one to catch.
+        kind: _isFerry(destination.symbol, destination.label)
+            ? RouteStopKind.ferryCheckIn
+            : RouteStopKind.waypoint,
         distanceAlongRouteMeters: distance,
         plannedDwell: Duration.zero,
       ),
@@ -381,6 +419,21 @@ class _RouteFacts {
   double distance = 0;
   final stops = <PlannedRouteStop>[];
   PlannedRouteStop? checkIn;
+
+  /// By its symbol in a GPX, or by name for a place found by searching. "Ferry"
+  /// alone is not enough of a name: it is also a road and a pub.
+  static bool _isFerry(String? symbol, String name) =>
+      const {
+        'ferry',
+        'ferry terminal',
+      }.contains(symbol?.trim().toLowerCase()) ||
+      RegExp(
+        r'\bferry (terminal|port|check-in)\b',
+        caseSensitive: false,
+      ).hasMatch(name);
+
+  /// Whether the deadline is a boat to catch rather than a time to be there.
+  bool get hasFerry => checkIn?.kind == RouteStopKind.ferryCheckIn;
   List<String>? _countries;
 
   List<String> countries(RoadJurisdictionCatalogue catalogue) {

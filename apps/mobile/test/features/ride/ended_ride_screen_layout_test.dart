@@ -145,6 +145,19 @@ void main() {
     expect(removed, 1);
     expect(setAside, 0);
   });
+
+  testWidgets('360dp at 1.3x scale uses compact AppBar exit without overflow', (
+    tester,
+  ) async {
+    await pump(tester, ride, size: const Size(360, 640), textScale: 1.3);
+    expect(tester.takeException(), isNull);
+    final exit = find.byKey(const Key('leave-ended-ride-screen-button'));
+    expect(exit, findsOneWidget);
+    expect(
+      find.descendant(of: exit, matching: find.text('Map')),
+      findsOneWidget,
+    );
+  });
 }
 
 class _FakeNearbyBridge extends NearbyBridge {

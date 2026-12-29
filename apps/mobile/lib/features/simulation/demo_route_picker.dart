@@ -7,7 +7,10 @@ import '../../domain/distance_unit.dart';
 import '../../services/demo_route_loader.dart';
 import '../../services/measurement_formatter.dart';
 
-final _kilometresPattern = RegExp(r'(\d+(?:\.\d+)?)\s*km\b', caseSensitive: false);
+final _kilometresPattern = RegExp(
+  r'(\d+(?:\.\d+)?)\s*km\b',
+  caseSensitive: false,
+);
 
 /// Formats any kilometre distances in a bundled demo route [summary] using the
 /// rider's active [unit] (e.g. `24.5 km` -> `15.2 mi` when set to Miles).
@@ -35,17 +38,12 @@ Future<DemoRoute?> showDemoRoutePicker(
   context: context,
   showDragHandle: true,
   isScrollControlled: true,
-  builder: (_) => _DemoRoutePickerSheet(
-    current: current,
-    distanceUnit: distanceUnit,
-  ),
+  builder: (_) =>
+      _DemoRoutePickerSheet(current: current, distanceUnit: distanceUnit),
 );
 
 class _DemoRoutePickerSheet extends StatefulWidget {
-  const _DemoRoutePickerSheet({
-    required this.current,
-    this.distanceUnit,
-  });
+  const _DemoRoutePickerSheet({required this.current, this.distanceUnit});
 
   final DemoRoute current;
   final DistanceUnit? distanceUnit;
