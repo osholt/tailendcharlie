@@ -180,9 +180,7 @@ def _features(source: Mapping[str, object]) -> dict[str, dict]:
                 "countryCode": code,
                 "name": str(name),
                 "drivingSide": "left" if code in LEFT_HAND_TRAFFIC else "right",
-                "distanceUnit": "miles"
-                if code in MILE_DISTANCE_COUNTRIES
-                else "kilometres",
+                "distanceUnit": "miles" if code in MILE_DISTANCE_COUNTRIES else "kilometres",
             },
             "geometry": geometry,
         }
@@ -224,12 +222,8 @@ def _supplement_islands(features: dict, detail: dict) -> None:
     for code, latitude in (("JP", 30), ("US", 24)):
         if code not in features:
             continue
-        retained = [
-            p for p in _parts(features[code]) if max(y for _, y in p[0]) >= latitude
-        ]
-        islands = [
-            p for p in _parts(detail[code]) if max(y for _, y in p[0]) < latitude
-        ]
+        retained = [p for p in _parts(features[code]) if max(y for _, y in p[0]) >= latitude]
+        islands = [p for p in _parts(detail[code]) if max(y for _, y in p[0]) < latitude]
         if not islands:
             raise ValueError(f"Missing island polygons for {code}")
         features[code]["geometry"] = {

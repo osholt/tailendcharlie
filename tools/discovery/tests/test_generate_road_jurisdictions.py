@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import itertools
 import json
 import sys
 import unittest
@@ -31,7 +32,7 @@ def _contains(geometry: dict, lat: float, lon: float) -> bool:
     def inside(ring: list) -> bool:
         crossings = sum(
             (y1 > lat) != (y2 > lat) and lon < (x2 - x1) * (lat - y1) / (y2 - y1) + x1
-            for (x1, y1), (x2, y2) in zip(ring, ring[1:])
+            for (x1, y1), (x2, y2) in itertools.pairwise(ring)
         )
         return crossings % 2 == 1
 
@@ -90,9 +91,7 @@ class RoadJurisdictionGeneratorTest(unittest.TestCase):
         for item in collection["features"]:
             props = item["properties"]
             code = props["countryCode"]
-            self.assertEqual(
-                props["distanceUnit"], "miles" if code in miles else "kilometres"
-            )
+            self.assertEqual(props["distanceUnit"], "miles" if code in miles else "kilometres")
             if code in {"GB", "IM", "JE", "GG", "IE", "JP", "MT"}:
                 self.assertEqual(props["drivingSide"], "left")
             if code in {"GI", "ES", "AD", "US", "CA", "PT"}:
@@ -157,11 +156,7 @@ class RoadJurisdictionGeneratorTest(unittest.TestCase):
         ]:
             with self.subTest(place=name):
                 match = next(
-                    (
-                        f["properties"]
-                        for f in features
-                        if _contains(f["geometry"], lat, lon)
-                    ),
+                    (f["properties"] for f in features if _contains(f["geometry"], lat, lon)),
                     None,
                 )
                 self.assertIsNotNone(match)
@@ -170,9 +165,7 @@ class RoadJurisdictionGeneratorTest(unittest.TestCase):
                     self.assertEqual(match["priority"], 1)
 
     def test_bundled_jurisdictions_have_closed_rings_and_unique_codes(self) -> None:
-        data = json.loads(
-            (ROOT / "apps/mobile/assets/road_jurisdictions.geojson").read_text()
-        )
+        data = json.loads((ROOT / "apps/mobile/assets/road_jurisdictions.geojson").read_text())
         features = data["features"]
         codes = [f["properties"]["countryCode"] for f in features]
         self.assertEqual(len(set(codes)), data["properties"]["count"])
