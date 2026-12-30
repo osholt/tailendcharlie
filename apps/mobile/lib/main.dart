@@ -29,7 +29,9 @@ import 'data/json_file_recorded_route_store.dart';
 import 'data/json_file_completed_ride_store.dart';
 import 'data/shared_preferences_session_store.dart';
 import 'data/sqlite_event_store.dart';
+import 'services/app_locale_service.dart';
 import 'services/nearby_bridge.dart';
+import 'services/navigation_language.dart';
 import 'services/global_ride_heatmap.dart';
 import 'internet/internet_relay_client.dart';
 import 'services/routing_service_endpoints.dart';
@@ -155,6 +157,10 @@ Future<void> main() async {
   // RoutingServices adopts every one, so this launch check moves them too.
   final updateGate = AppUpdateGateController.fromEnvironment();
   unawaited(updateGate.check());
+  await AppLocaleService.hydrateShared();
+  NavigationLanguage.currentLocale = AppLocaleService.shared.resolve(
+    WidgetsBinding.instance.platformDispatcher.locale,
+  );
   runApp(
     EtaCalibrationScope(
       controller: eta,

@@ -14,6 +14,52 @@
 	<string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>
 	<key>CFBundleInfoDictionaryVersion</key>
 	<string>6.0</string>
+	<key>CFBundleLocalizations</key>
+	<array>
+		<string>en</string>
+		<string>en-GB</string>
+		<string>en-US</string>
+		<string>es</string>
+		<string>es-419</string>
+		<string>fr</string>
+		<string>de</string>
+		<string>it</string>
+		<string>pt</string>
+		<string>pt-BR</string>
+		<string>nl</string>
+		<string>ca</string>
+		<string>nb</string>
+		<string>sv</string>
+		<string>da</string>
+		<string>fi</string>
+		<string>is</string>
+		<string>pl</string>
+		<string>cs</string>
+		<string>sk</string>
+		<string>hu</string>
+		<string>sl</string>
+		<string>hr</string>
+		<string>el</string>
+		<string>ro</string>
+		<string>bg</string>
+		<string>sr</string>
+		<string>bs</string>
+		<string>sq</string>
+		<string>mk</string>
+		<string>et</string>
+		<string>lv</string>
+		<string>lt</string>
+		<string>tr</string>
+		<string>ja</string>
+		<string>ko</string>
+		<string>zh-Hant</string>
+		<string>th</string>
+		<string>vi</string>
+		<string>ms</string>
+		<string>id</string>
+		<string>hi</string>
+		<string>ar</string>
+	</array>
 	<key>CFBundleName</key>
 	<string>ride_relay</string>
 	<key>CFBundlePackageType</key>

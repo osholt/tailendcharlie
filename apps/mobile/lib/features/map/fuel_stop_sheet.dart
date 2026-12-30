@@ -10,6 +10,7 @@ import 'package:url_launcher/url_launcher.dart';
 import '../../app/tec_theme.dart';
 import '../../domain/distance_unit.dart';
 import '../../domain/geo_point.dart';
+import '../../l10n/l10n_extensions.dart';
 import '../../services/fuel_preference.dart';
 import '../../services/fuel_prices.dart';
 import '../../services/fuel_station_catalogue.dart';
@@ -622,6 +623,7 @@ class _PlannedFuelStopSheetState extends State<PlannedFuelStopSheet> {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = context.l10n;
     final range = _range;
     final plan = _plan;
     final theme = Theme.of(context).textTheme;
@@ -636,7 +638,7 @@ class _PlannedFuelStopSheetState extends State<PlannedFuelStopSheet> {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             mainAxisSize: MainAxisSize.min,
             children: [
-              Text('Planned fuel stops', style: theme.titleLarge),
+              Text(l10n.plannedFuelStopsTitle, style: theme.titleLarge),
               const SizedBox(height: 8),
               if (_finder case final finder?)
                 Text(finder.preference.value.summary),
@@ -682,9 +684,10 @@ class _PlannedFuelStopSheetState extends State<PlannedFuelStopSheet> {
                   for (final strategy in FuelCostStrategy.values)
                     ChoiceChip(
                       label: Text(switch (strategy) {
-                        FuelCostStrategy.saveMoney => 'Save on fuel',
-                        FuelCostStrategy.balanced => 'Balanced',
-                        FuelCostStrategy.minimumDetour => 'Min detour',
+                        FuelCostStrategy.saveMoney => l10n.saveOnFuelStrategy,
+                        FuelCostStrategy.balanced => l10n.balancedFuelStrategy,
+                        FuelCostStrategy.minimumDetour =>
+                          l10n.minDetourStrategy,
                       }),
                       selected: strategy == _strategy,
                       onSelected: _loading
@@ -744,7 +747,7 @@ class _PlannedFuelStopSheetState extends State<PlannedFuelStopSheet> {
                     key: const Key('add-planned-fuel'),
                     onPressed: () => Navigator.of(context).pop(plan),
                     icon: const Icon(Icons.add_location_alt_outlined),
-                    label: const Text('Add fuel stops to route'),
+                    label: Text(l10n.addFuelStopsToRoute),
                   ),
                   const Text(
                     'Only primary stops change the route. Backups are optional GPX pins.',

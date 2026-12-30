@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../../controllers/spoken_guidance_controller.dart';
 import '../../domain/distance_unit.dart';
+import '../../l10n/l10n_extensions.dart';
 import '../../services/auto_ride_recorder_policy.dart';
 import '../../services/handlebar_controller.dart';
 import '../../services/intercom_audio_policy.dart';
@@ -131,11 +132,10 @@ class _RiderExperienceSettingsSectionState
     if (_testingAudio) return;
     setState(() => _testingAudio = true);
     final messenger = ScaffoldMessenger.of(context);
+    final checkText = context.l10n.playingHelmetAudioCheck;
     messenger
       ..hideCurrentSnackBar()
-      ..showSnackBar(
-        const SnackBar(content: Text('Playing helmet audio check…')),
-      );
+      ..showSnackBar(SnackBar(content: Text(checkText)));
     String? failure;
     SpokenGuidanceEngine? engine;
     try {
@@ -175,16 +175,20 @@ class _RiderExperienceSettingsSectionState
       ..showSnackBar(SnackBar(content: Text(failure)));
   }
 
-  String _handlebarLabel(HandlebarControllerPreset preset) => switch (preset) {
+  String _handlebarLabel(
+    BuildContext context,
+    HandlebarControllerPreset preset,
+  ) => switch (preset) {
     HandlebarControllerPreset.standardHid => 'Standard HID',
     HandlebarControllerPreset.wunderlinq => 'WunderLINQ',
     HandlebarControllerPreset.carpeIter => 'Carpe Iter',
     HandlebarControllerPreset.mediaRemote => 'Media remote',
-    HandlebarControllerPreset.disabled => 'Off',
+    HandlebarControllerPreset.disabled => context.l10n.offLabel,
   };
 
   @override
   Widget build(BuildContext context) {
+    final l10n = context.l10n;
     final handlebar = _handlebar;
     final intercom = _intercom;
     // Android lowers other audio itself, and its call channel needs native
@@ -201,7 +205,7 @@ class _RiderExperienceSettingsSectionState
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         SettingsGroup(
-          title: 'Helmet & handlebar',
+          title: l10n.settingsSectionHelmetHandlebar,
           children: [
             AnimatedBuilder(
               animation: handlebar,
@@ -211,14 +215,14 @@ class _RiderExperienceSettingsSectionState
                   key: ValueKey(handlebar.preset),
                   isExpanded: true,
                   initialValue: handlebar.preset,
-                  decoration: const InputDecoration(
-                    labelText: 'Handlebar controller',
+                  decoration: InputDecoration(
+                    labelText: l10n.handlebarControllerLabel,
                   ),
                   items: [
                     for (final preset in HandlebarControllerPreset.values)
                       DropdownMenuItem(
                         value: preset,
-                        child: Text(_handlebarLabel(preset)),
+                        child: Text(_handlebarLabel(context, preset)),
                       ),
                   ],
                   onChanged: (preset) {
@@ -241,7 +245,7 @@ class _RiderExperienceSettingsSectionState
                     contentPadding: EdgeInsets.zero,
                     value: !isIos || intercom.duckBackgroundAudio,
                     onChanged: isIos ? intercom.setDuckBackgroundAudio : null,
-                    title: const Text('Duck background music during prompts'),
+                    title: Text(l10n.duckBackgroundMusic),
                     subtitle: Text(
                       isIos
                           ? 'Turns other audio down while a turn or alert is spoken.'
@@ -253,7 +257,7 @@ class _RiderExperienceSettingsSectionState
                     contentPadding: EdgeInsets.zero,
                     value: intercom.hfpPreambleEnabled,
                     onChanged: intercom.setHfpPreambleEnabled,
-                    title: const Text('Headset wake tone (Sena / Cardo)'),
+                    title: Text(l10n.headsetWakeTone),
                     subtitle: const Text(
                       'Plays a short, quiet tone first, for headsets that miss '
                       'the start of a prompt.',
@@ -264,7 +268,7 @@ class _RiderExperienceSettingsSectionState
                     contentPadding: EdgeInsets.zero,
                     value: isIos && intercom.bluetoothScoFallback,
                     onChanged: isIos ? intercom.setBluetoothScoFallback : null,
-                    title: const Text('Use call audio for prompts'),
+                    title: Text(l10n.useCallAudioForPrompts),
                     subtitle: Text(
                       isIos
                           ? 'Plays prompts like a phone call, for headsets that play nothing else.'
@@ -281,23 +285,23 @@ class _RiderExperienceSettingsSectionState
                   ? null
                   : () => unawaited(_testHelmetAudio()),
               icon: const Icon(Icons.headset_mic_outlined),
-              label: const Text('Test helmet audio'),
+              label: Text(l10n.testHelmetAudio),
             ),
           ],
         ),
         SettingsGroup(
-          title: 'Safety & automatic recording',
+          title: l10n.settingsSectionSafetyRecording,
           children: [
             // Off and fixed: no motion sensor feeds the detector yet, and a
             // rider must not believe an alert is armed. The preference and the
             // engine stay for when one does.
-            const SwitchListTile(
-              key: Key('crash-detection-toggle'),
+            SwitchListTile(
+              key: const Key('crash-detection-toggle'),
               contentPadding: EdgeInsets.zero,
               value: false,
               onChanged: null,
-              title: Text('Crash & tip-over detection'),
-              subtitle: Text(
+              title: Text(l10n.crashDetectionTitle),
+              subtitle: const Text(
                 'Coming soon · Needs motion sensor calibration before launch. '
                 'Manual SOS is always one tap away.',
               ),
@@ -308,7 +312,7 @@ class _RiderExperienceSettingsSectionState
               contentPadding: EdgeInsets.zero,
               value: _autoRecordEnabled,
               onChanged: (value) => unawaited(_setAutoRecord(value)),
-              title: Text('Auto-record rides over $_autoRecordDistance'),
+              title: Text(l10n.autoRecordRidesOver(_autoRecordDistance)),
               subtitle: Text(
                 'Off until you opt in. Starts recording after about $_autoRecordDistance of riding, and stays on this phone.',
               ),
@@ -316,16 +320,14 @@ class _RiderExperienceSettingsSectionState
           ],
         ),
         SettingsGroup(
-          title: 'Offline touring maps',
+          title: l10n.settingsSectionOfflineMaps,
           children: [
             ListTile(
               key: const Key('open-regional-offline-packs'),
               contentPadding: EdgeInsets.zero,
               leading: const Icon(Icons.map_outlined),
-              title: const Text('Regional offline packs'),
-              subtitle: const Text(
-                'Choose the touring regions you want at launch.',
-              ),
+              title: Text(l10n.regionalOfflinePacks),
+              subtitle: Text(l10n.regionalOfflinePacksSubtitle),
               trailing: const Icon(Icons.chevron_right),
               onTap: () {
                 final appContext = Navigator.of(

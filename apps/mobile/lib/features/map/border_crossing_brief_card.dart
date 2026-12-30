@@ -8,6 +8,8 @@ library;
 import 'package:flutter/material.dart';
 
 import '../../app/tec_theme.dart';
+import '../../l10n/generated/app_localizations.dart';
+import '../../l10n/l10n_extensions.dart';
 import '../../services/country_road_rules.dart';
 
 /// Expandable obsidian card listing road rules for countries on a route.
@@ -39,10 +41,12 @@ class _BorderCrossingBriefCardState extends State<BorderCrossingBriefCard> {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = context.l10n;
     final briefs = BorderCrossingBrief.forRoute(
       countryCodes: widget.countryCodes,
       homeCountryCode: widget.homeCountryCode,
       showSingleCountry: widget.showSingleCountry,
+      l10n: l10n,
     );
     if (briefs.isEmpty) return const SizedBox.shrink();
 
@@ -64,8 +68,8 @@ class _BorderCrossingBriefCardState extends State<BorderCrossingBriefCard> {
                   Expanded(
                     child: Text(
                       briefs.length == 1
-                          ? 'Road rules · ${briefs.single.profile.name}'
-                          : 'Border crossings · ${briefs.length} countries',
+                          ? l10n.roadRulesForCountry(briefs.single.profile.name)
+                          : l10n.borderCrossingsCount('${briefs.length}'),
                       style: Theme.of(context).textTheme.titleMedium,
                     ),
                   ),
@@ -122,6 +126,7 @@ class BorderCrossingBrief {
     required List<String> countryCodes,
     String? homeCountryCode,
     bool showSingleCountry = false,
+    AppLocalizations? l10n,
   }) {
     final home = homeCountryCode?.trim().toUpperCase();
     final seen = <String>{};
@@ -143,27 +148,33 @@ class BorderCrossingBrief {
     return [
       for (final code in selected)
         if (CountryRoadRulesRegistry.lookup(code) case final profile?)
-          fromProfile(profile),
+          fromProfile(profile, l10n: l10n),
     ];
   }
 
-  static BorderCrossingBrief fromProfile(CountryRoadProfile profile) {
+  static BorderCrossingBrief fromProfile(
+    CountryRoadProfile profile, {
+    AppLocalizations? l10n,
+  }) {
     final side = profile.drivingSide == RoadDrivingSide.left
-        ? 'Drive on left'
-        : 'Drive on right';
+        ? (l10n?.driveOnLeft ?? 'Drive on left')
+        : (l10n?.driveOnRight ?? 'Drive on right');
     final units = profile.speedUnit == SpeedUnit.milesPerHour ? 'mph' : 'km/h';
     return BorderCrossingBrief(
       profile: profile,
       drivingAndUnits: '$side · $units',
-      tollSummary: _tollSummary(profile),
+      tollSummary: _tollSummary(profile, l10n: l10n),
       lowEmissionSummary: _lowEmissionSummary(profile.countryCode),
       enforcementSummary: switch (profile.enforcementPolicy) {
-        EnforcementAlertPolicy.prohibited => 'Cameras & alerts prohibited',
-        EnforcementAlertPolicy.fixedCamerasOnly => 'Fixed cameras only',
-        EnforcementAlertPolicy.allowed => 'Alerts allowed',
+        EnforcementAlertPolicy.prohibited =>
+          l10n?.camerasProhibited ?? 'Cameras & alerts prohibited',
+        EnforcementAlertPolicy.fixedCamerasOnly =>
+          l10n?.fixedCamerasOnly ?? 'Fixed cameras only',
+        EnforcementAlertPolicy.allowed =>
+          l10n?.cameraAlertsAllowed ?? 'Alerts allowed',
       },
       fuelAndEmergency:
-          '${_fuelLabel(profile)} · ${_emergencyNumber(profile.countryCode)}',
+          '${_fuelLabel(profile, l10n: l10n)} · ${_emergencyNumber(profile.countryCode)}',
     );
   }
 }
@@ -242,7 +253,7 @@ class _CountryDetail extends StatelessWidget {
   }
 }
 
-String _tollSummary(CountryRoadProfile profile) {
+String _tollSummary(CountryRoadProfile profile, {AppLocalizations? l10n}) {
   return switch (profile.countryCode) {
     'CH' => 'CH CHF 40 vignette',
     'AT' => 'AT digital vignette',
@@ -256,11 +267,11 @@ String _tollSummary(CountryRoadProfile profile) {
     'HU' => 'HU D1M e-vignette',
     'US' => 'US tolls vary by state',
     _ => switch (profile.tollSystem) {
-      TollSystem.none => 'No general toll',
+      TollSystem.none => l10n?.noGeneralToll ?? 'No general toll',
       TollSystem.vignette => '${profile.countryCode} vignette',
       TollSystem.barrierOrElectronic => '${profile.countryCode} tolls',
       TollSystem.mixed => '${profile.countryCode} tolls vary',
-      TollSystem.unknown => 'Check local tolls',
+      TollSystem.unknown => l10n?.checkLocalTolls ?? 'Check local tolls',
     },
   };
 }
@@ -276,7 +287,7 @@ String? _lowEmissionSummary(String countryCode) => switch (countryCode) {
   _ => null,
 };
 
-String _fuelLabel(CountryRoadProfile profile) {
+String _fuelLabel(CountryRoadProfile profile, {AppLocalizations? l10n}) {
   return switch (profile.countryCode) {
     'ES' => 'Gasolina 95 E5',
     'FR' => 'SP95-E10',
@@ -293,7 +304,7 @@ String _fuelLabel(CountryRoadProfile profile) {
     _ => switch (profile.standardPetrolGrade) {
       'e5' => 'Unleaded E5',
       'e10' => 'Unleaded E10',
-      _ => 'Check local fuel grade',
+      _ => l10n?.checkLocalFuelGrade ?? 'Check local fuel grade',
     },
   };
 }

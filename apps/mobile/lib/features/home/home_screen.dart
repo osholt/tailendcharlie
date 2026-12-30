@@ -54,6 +54,7 @@ import '../../services/route_importer.dart';
 import '../../services/stored_route_library.dart';
 import '../../services/route_preferences_memory.dart';
 import '../../app/tec_theme.dart';
+import '../../l10n/l10n_extensions.dart';
 import '../map/host_map_bar.dart';
 import '../map/ride_map_feature.dart'
     show
@@ -853,7 +854,7 @@ class _HomeScreenState extends State<HomeScreen> {
                 if (_routeOnMap != null)
                   HostMapMenuAction(
                     id: 'home-edit-route',
-                    label: 'Edit route',
+                    label: context.l10n.editRouteLabel,
                     icon: Icons.edit_road_outlined,
                     group: HostMapMenuGroup.route,
                     onSelected: () =>
@@ -879,7 +880,7 @@ class _HomeScreenState extends State<HomeScreen> {
                     id: 'home-create-ride',
                     // Carries the route on the map into the ride (#847). It
                     // used to open a form that left the route behind.
-                    label: 'Ride with others',
+                    label: context.l10n.rideWithOthersLabel,
                     icon: Icons.groups_2_outlined,
                     group: HostMapMenuGroup.route,
                     onSelected: _rideEntryEnabled
@@ -888,7 +889,7 @@ class _HomeScreenState extends State<HomeScreen> {
                   ),
                 HostMapMenuAction(
                   id: 'record-a-route-button',
-                  label: 'Record a route',
+                  label: context.l10n.recordRouteLabel,
                   icon: Icons.fiber_manual_record_outlined,
                   group: HostMapMenuGroup.plan,
                   onSelected: () => unawaited(
@@ -899,14 +900,16 @@ class _HomeScreenState extends State<HomeScreen> {
                     widget.controller.session != null)
                   HostMapMenuAction(
                     id: 'home-rejoin-set-aside-ride',
-                    label: 'Rejoin ride ${widget.controller.session!.rideCode}',
+                    label: context.l10n.rejoinRideLabel(
+                      widget.controller.session!.rideCode,
+                    ),
                     icon: Icons.restore,
                     group: HostMapMenuGroup.app,
                     onSelected: widget.controller.reopenEndedRide,
                   ),
                 HostMapMenuAction(
                   id: 'start-ride-simulator',
-                  label: 'Try a simulated ride',
+                  label: context.l10n.trySimulatedRideLabel,
                   icon: Icons.science_outlined,
                   group: HostMapMenuGroup.app,
                   onSelected:
@@ -917,7 +920,7 @@ class _HomeScreenState extends State<HomeScreen> {
                 ),
                 HostMapMenuAction(
                   id: 'home-more-settings',
-                  label: 'Settings',
+                  label: context.l10n.settingsTitle,
                   icon: Icons.settings_outlined,
                   group: HostMapMenuGroup.app,
                   onSelected: () => unawaited(_openSettings()),
@@ -931,7 +934,7 @@ class _HomeScreenState extends State<HomeScreen> {
                 HostMapTile(
                   key: const Key('home-group-button'),
                   icon: Icons.groups_rounded,
-                  label: 'Group',
+                  label: context.l10n.groupLabel,
                   onPressed: _rideEntryEnabled
                       ? () => unawaited(_openGroupSheet())
                       : null,
@@ -1212,7 +1215,7 @@ class _HomeScreenState extends State<HomeScreen> {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               Text(
-                'Ride with others',
+                context.l10n.rideWithOthersLabel,
                 style: Theme.of(context).textTheme.headlineSmall,
               ),
               const SizedBox(height: 16),
@@ -1220,14 +1223,14 @@ class _HomeScreenState extends State<HomeScreen> {
                 key: const Key('home-join-ride'),
                 onPressed: () => Navigator.of(context).pop(_GroupChoice.join),
                 icon: const Icon(Icons.dialpad_rounded),
-                label: const Text('Join with a code'),
+                label: Text(context.l10n.joinWithCodeLabel),
               ),
               const SizedBox(height: TecSize.gap),
               OutlinedButton.icon(
                 key: const Key('home-create-ride'),
                 onPressed: () => Navigator.of(context).pop(_GroupChoice.create),
                 icon: const Icon(Icons.group_add_rounded),
-                label: const Text('Start a group ride'),
+                label: Text(context.l10n.startGroupRideLabel),
               ),
             ],
           ),
@@ -1371,7 +1374,7 @@ class _HomeScreenState extends State<HomeScreen> {
                   key: const Key('open-saved-navigation'),
                   onPressed: () => Navigator.of(sheetContext).pop(true),
                   icon: const Icon(Icons.ios_share),
-                  label: const Text('View ride and exports'),
+                  label: Text(sheetContext.l10n.viewRideAndExportsLabel),
                 ),
                 if (diagnostics != null) ...[
                   const SizedBox(height: 12),
@@ -1381,13 +1384,13 @@ class _HomeScreenState extends State<HomeScreen> {
                       _shareNavigationDiagnostics(sheetContext, diagnostics),
                     ),
                     icon: const Icon(Icons.bug_report_outlined),
-                    label: const Text('Share ride diagnostics'),
+                    label: Text(sheetContext.l10n.shareRideDiagnosticsLabel),
                   ),
                 ],
                 const SizedBox(height: 12),
                 OutlinedButton(
                   onPressed: () => Navigator.of(sheetContext).pop(false),
-                  child: const Text('Done'),
+                  child: Text(sheetContext.l10n.doneLabel),
                 ),
               ],
             ),
@@ -1460,7 +1463,7 @@ class _PlanCodeDialogState extends State<_PlanCodeDialog> {
 
   @override
   Widget build(BuildContext context) => AlertDialog(
-    title: const Text('Recall a planned route'),
+    title: Text(context.l10n.recallPlannedRouteTitle),
     content: TextField(
       key: const Key('recall-plan-code-field'),
       controller: _controller,
@@ -1555,7 +1558,7 @@ class _RideRestorationBanner extends StatelessWidget {
                     key: const Key('retry-ride-restoration'),
                     onPressed: onRetry,
                     icon: const Icon(Icons.refresh),
-                    label: const Text('Retry restore'),
+                    label: Text(context.l10n.retryRestoreLabel),
                   ),
                 ],
               ],
@@ -1865,12 +1868,12 @@ class _JoinFormState extends State<_JoinForm> with WidgetsBindingObserver {
                       children: [
                         IconButton(
                           key: const Key('scan-invitation-button'),
-                          tooltip: 'Scan an invitation code',
+                          tooltip: context.l10n.scanInvitationTooltip,
                           onPressed: _scanInvitation,
                           icon: const Icon(Icons.qr_code_scanner),
                         ),
                         IconButton(
-                          tooltip: 'Paste ride code',
+                          tooltip: context.l10n.pasteRideCodeTooltip,
                           onPressed: _pasteRideCode,
                           icon: const Icon(Icons.content_paste),
                         ),
@@ -1894,7 +1897,7 @@ class _JoinFormState extends State<_JoinForm> with WidgetsBindingObserver {
                   key: const Key('scan-invitation-labelled-button'),
                   onPressed: _scanInvitation,
                   icon: const Icon(Icons.qr_code_scanner),
-                  label: const Text('Scan an invitation code'),
+                  label: Text(context.l10n.scanInvitationTooltip),
                 ),
               ),
               CheckboxListTile(
@@ -1908,7 +1911,7 @@ class _JoinFormState extends State<_JoinForm> with WidgetsBindingObserver {
                     widget.rideCodePreference.setKeepCode(value);
                   }
                 },
-                title: const Text('Keep this code for next time'),
+                title: Text(context.l10n.keepCodeForNextTime),
                 subtitle: const Text(
                   'Only the six-digit code is saved. Invitation secrets are not.',
                 ),
@@ -1920,7 +1923,7 @@ class _JoinFormState extends State<_JoinForm> with WidgetsBindingObserver {
                     key: const Key('forget-saved-ride-code'),
                     onPressed: _forgetSavedCode,
                     icon: const Icon(Icons.delete_outline),
-                    label: const Text('Forget saved code'),
+                    label: Text(context.l10n.forgetSavedCode),
                   ),
                 ),
               if (widget.controller.errorMessage case final String message) ...[
@@ -1946,7 +1949,7 @@ class _JoinFormState extends State<_JoinForm> with WidgetsBindingObserver {
                         ),
                       ),
                       icon: const Icon(Icons.system_update_alt),
-                      label: const Text('Update Tail End Charlie'),
+                      label: Text(context.l10n.updateAppLabel),
                     ),
                   ),
                 // A connection or service failure is worth another go, and there
@@ -1964,7 +1967,7 @@ class _JoinFormState extends State<_JoinForm> with WidgetsBindingObserver {
                               unawaited(_submit());
                             },
                       icon: const Icon(Icons.refresh),
-                      label: const Text('Try again'),
+                      label: Text(context.l10n.tryAgainLabel),
                     ),
                   ),
               ],
@@ -1976,7 +1979,7 @@ class _JoinFormState extends State<_JoinForm> with WidgetsBindingObserver {
                         dimension: 22,
                         child: CircularProgressIndicator(strokeWidth: 2),
                       )
-                    : const Text('Join ride'),
+                    : Text(context.l10n.joinRideLabel),
               ),
             ],
           ),

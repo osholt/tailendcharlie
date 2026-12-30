@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:isolate';
+import 'dart:ui' show Locale;
 
 import 'package:audioplayers/audioplayers.dart';
 import 'package:crypto/crypto.dart';
@@ -12,6 +13,7 @@ import 'package:sherpa_onnx/sherpa_onnx.dart' as sherpa;
 
 import 'intercom_audio_policy.dart';
 import 'natural_voice_pack.dart';
+import 'navigation_language.dart';
 import 'spoken_audio_mode.dart';
 import 'spoken_guidance.dart';
 import 'spoken_guidance_audio_focus.dart';
@@ -608,10 +610,21 @@ class AdaptiveNeuralSpokenGuidanceEngine
     required this.enabled,
     required this.neuralFactory,
     required this.fallback,
+    this.languageLocaleProvider,
     this.onOutput,
   });
 
   final bool Function() enabled;
+  final Locale? Function()? languageLocaleProvider;
+
+  // The installed Sherpa pack is English-only. Check again for each phrase
+  // so switching languages never needs to recreate the ride's speaker.
+  bool get _useNatural =>
+      (languageLocaleProvider?.call() ?? NavigationLanguage.currentLocale)
+              .languageCode ==
+          'en' &&
+      enabled();
+
   final NeuralSpeechStarter Function() neuralFactory;
   final SpokenGuidanceEngine fallback;
   final SpokenGuidanceOutputObserver? onOutput;
@@ -622,7 +635,7 @@ class AdaptiveNeuralSpokenGuidanceEngine
   Future<void> configure() async {
     await fallback.configure();
     _fallbackConfigured = true;
-    if (enabled()) await _ensureNatural();
+    if (_useNatural) await _ensureNatural();
   }
 
   @override
@@ -638,7 +651,7 @@ class AdaptiveNeuralSpokenGuidanceEngine
     CurrentSpokenPhrase currentPhrase, {
     SpokenAudioClass audioClass = SpokenAudioClass.navigation,
   }) async {
-    if (!enabled()) {
+    if (!_useNatural) {
       final previous = _active;
       _active = null;
       await previous?.neural.stop();
@@ -658,7 +671,7 @@ class AdaptiveNeuralSpokenGuidanceEngine
 
   @override
   Future<void> warmUp() async {
-    if (!enabled()) return;
+    if (!_useNatural) return;
     await _ensureNatural();
     await _active!.warmUp();
   }

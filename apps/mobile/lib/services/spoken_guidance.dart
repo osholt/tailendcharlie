@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:math' as math;
 import 'dart:typed_data';
+import 'dart:ui' show Locale;
 
 import 'package:audioplayers/audioplayers.dart';
 import 'package:flutter/foundation.dart';
@@ -10,10 +11,11 @@ import 'package:path/path.dart' as path;
 import 'package:path_provider/path_provider.dart';
 
 import 'intercom_audio_policy.dart';
+import 'navigation_language.dart';
 import 'spoken_audio_mode.dart';
 import 'spoken_guidance_audio_focus.dart';
 
-/// One installed English text-to-speech voice.
+/// One installed text-to-speech voice.
 class SpokenGuidanceVoice {
   const SpokenGuidanceVoice({
     required this.name,
@@ -62,7 +64,11 @@ class SpokenGuidanceVoice {
     _ => null,
   };
 
-  bool get isBritishEnglish => locale.toLowerCase() == 'en-gb';
+  String get _tag => locale.replaceAll('_', '-').toLowerCase();
+
+  String get languageCode => _tag.split('-').first;
+
+  bool get isBritishEnglish => _tag == 'en-gb';
 
   bool get isDaniel => isBritishEnglish && name.toLowerCase() == 'daniel';
 
@@ -72,9 +78,10 @@ class SpokenGuidanceVoice {
   };
 
   /// The short list keeps the ordinary picker useful on Apple devices whose
-  /// installed catalogue includes dozens of novelty voices. Nothing is hidden:
-  /// Settings can still expand to the complete English catalogue.
-  bool get isRecommended => isDaniel || isBritishEnglish || isHighQuality;
+  /// installed catalogue includes dozens of English novelty voices. Keep the
+  /// rider's language visible even when only a standard voice is installed.
+  bool get isRecommended =>
+      languageCode != 'en' || isDaniel || isBritishEnglish || isHighQuality;
 
   bool hasSameNameAndLocale(SpokenGuidanceVoice other) =>
       name.toLowerCase() == other.name.toLowerCase() &&
@@ -144,7 +151,9 @@ class SpokenGuidanceVoice {
 /// plugin's dynamic response shape.
 Future<List<SpokenGuidanceVoice>> loadSpokenGuidanceVoices([
   FlutterTts? tts,
+  Locale? preferredLocale,
 ]) async {
+  final locale = preferredLocale ?? NavigationLanguage.currentLocale;
   try {
     final raw = await (tts ?? FlutterTts()).getVoices;
     if (raw is! List) return const [];
@@ -153,13 +162,15 @@ Future<List<SpokenGuidanceVoice>> loadSpokenGuidanceVoices([
       final voice = SpokenGuidanceVoice.fromJson(
         Map<String, Object?>.from(entry),
       );
-      // The guidance phrases are English. Offering a non-English synthesiser
-      // would technically be selectable but would not be a usable voice.
-      if (voice != null && voice.locale.toLowerCase().startsWith('en')) {
+      if (voice != null &&
+          (voice.languageCode == locale.languageCode ||
+              voice.languageCode == 'en')) {
         voices.add(voice);
       }
     }
-    return voices.toList(growable: false)..sort(compareSpokenGuidanceVoices);
+    return voices.toList(growable: false)..sort(
+      (a, b) => compareSpokenGuidanceVoices(a, b, preferredLocale: locale),
+    );
   } on Object {
     // Voice choice is optional. A platform/plugin failure leaves the system
     // default available rather than breaking Settings or speech.
@@ -169,8 +180,22 @@ Future<List<SpokenGuidanceVoice>> loadSpokenGuidanceVoices([
 
 int compareSpokenGuidanceVoices(
   SpokenGuidanceVoice first,
-  SpokenGuidanceVoice second,
-) {
+  SpokenGuidanceVoice second, {
+  Locale? preferredLocale,
+}) {
+  final candidates = ttsLocaleCandidatesFor(
+    preferredLocale ?? NavigationLanguage.currentLocale,
+  );
+  int languageRank(SpokenGuidanceVoice voice) {
+    final index = candidates.indexWhere((candidate) {
+      final tag = candidate.toLowerCase();
+      return voice._tag == tag || voice._tag.startsWith('$tag-');
+    });
+    return index < 0 ? candidates.length : index;
+  }
+
+  final language = languageRank(first).compareTo(languageRank(second));
+  if (language != 0) return language;
   final preference = _voicePreferenceRank(
     first,
   ).compareTo(_voicePreferenceRank(second));
@@ -238,12 +263,15 @@ class SpokenGuidanceSuperseded implements Exception {
   const SpokenGuidanceSuperseded();
 }
 
-String requireCurrentSpokenPhrase(CurrentSpokenPhrase currentPhrase) {
+String requireCurrentSpokenPhrase(
+  CurrentSpokenPhrase currentPhrase, {
+  Locale? locale,
+}) {
   final phrase = currentPhrase();
   if (phrase == null || phrase.trim().isEmpty) {
     throw const SpokenGuidanceSuperseded();
   }
-  return _expandSpokenAbbreviations(phrase);
+  return _expandSpokenAbbreviations(phrase, locale: locale);
 }
 
 Future<void> deliverCurrentSpokenPhrase(
@@ -512,6 +540,8 @@ class FlutterTtsSpokenGuidanceEngine
   FlutterTtsSpokenGuidanceEngine({
     FlutterTts? tts,
     this.voiceProvider,
+    this.preferredLocale,
+    this.languageLocaleProvider,
     this._audioFocus,
     this.onLifecycle,
     this.intercom,
@@ -526,8 +556,14 @@ class FlutterTtsSpokenGuidanceEngine
   final IntercomAudioPreferences? intercom;
   final SpokenGuidanceAudioFocus? _audioFocus;
   final SpokenGuidanceVoice? Function()? voiceProvider;
+  final Locale? preferredLocale;
+  final Locale? Function()? languageLocaleProvider;
+  Locale get _locale =>
+      languageLocaleProvider?.call() ??
+      preferredLocale ??
+      NavigationLanguage.currentLocale;
   final SpokenGuidanceLifecycleObserver? onLifecycle;
-  SpokenGuidanceVoice? _appliedVoice;
+  ({Locale locale, SpokenGuidanceVoice? voice})? _appliedSelection;
   String? _activePhrase;
   ({bool duck, bool callChannel})? _appliedSession;
 
@@ -551,7 +587,7 @@ class FlutterTtsSpokenGuidanceEngine
     // helmet has to land first time.
     await _tts.setSpeechRate(0.48);
     await _tts.awaitSpeakCompletion(true);
-    await _applyVoice();
+    await _applyVoice(_locale);
   }
 
   @override
@@ -567,11 +603,12 @@ class FlutterTtsSpokenGuidanceEngine
     CurrentSpokenPhrase currentPhrase, {
     SpokenAudioClass audioClass = SpokenAudioClass.navigation,
   }) async {
-    var phrase = requireCurrentSpokenPhrase(currentPhrase);
+    final locale = _locale;
+    var phrase = requireCurrentSpokenPhrase(currentPhrase, locale: locale);
     final stopCount = _stopCount;
     // Settings can change during a ride. Read the selection at the next phrase
     // rather than requiring the ride shell to rebuild its speaker.
-    await _applyVoice();
+    await _applyVoice(locale);
     final choices = await currentIntercomAudioPreferences(intercom);
     if (_appliedSession != null) await _applyAudioSession(choices);
     // The map needs compact labels such as "55 yd", but those same labels are
@@ -604,10 +641,10 @@ class FlutterTtsSpokenGuidanceEngine
         await _playWakeTone(choices.leadInDuration);
         if (stopCount != _stopCount) throw const SpokenGuidanceSuperseded();
       }
-      phrase = requireCurrentSpokenPhrase(currentPhrase);
+      phrase = requireCurrentSpokenPhrase(currentPhrase, locale: locale);
       _activePhrase = phrase;
       final result = await _tts.speak(
-        choices.prepareSpokenText(_expandSpokenAbbreviations(phrase)),
+        choices.prepareSpokenText(phrase),
         // Direct/test engines still use the plugin's short-lived focus. The
         // production Android engine uses the app bridge, which can reject and
         // interrupt playback correctly.
@@ -695,21 +732,68 @@ class FlutterTtsSpokenGuidanceEngine
     }
   }
 
-  Future<void> _applyVoice() async {
+  Future<void> _applyVoice(Locale locale) async {
     final chosen = voiceProvider?.call();
-    if (chosen == _appliedVoice) return;
-    if (chosen == null) {
-      await _tts.clearVoice();
-      _appliedVoice = null;
+    final selection = (locale: locale, voice: chosen);
+    if (selection == _appliedSelection) return;
+    await _selectVoice(locale, chosen);
+    _appliedSelection = selection;
+  }
+
+  Future<void> _selectVoice(Locale locale, SpokenGuidanceVoice? chosen) async {
+    final language = locale.languageCode;
+    if (chosen != null &&
+        chosen.languageCode == language &&
+        await _tryVoice(chosen)) {
       return;
     }
-    final result = await _tts.setVoice(chosen.platformArguments);
-    if (result is num && result != 1) {
-      // The voice may have been removed since it was saved. Keep speaking with
-      // the system default instead of failing the prompt.
-      await _tts.clearVoice();
+
+    // Never apply an English preference (including the default Daniel) over
+    // an installed native voice. Enumerate only when the selection changes.
+    SpokenGuidanceVoice? englishFallback;
+    if (language != 'en') {
+      final voices = await loadSpokenGuidanceVoices(_tts, locale);
+      final native = voices
+          .where((v) => v.languageCode == language && v != chosen)
+          .firstOrNull;
+      if (native != null && await _tryVoice(native)) return;
+      englishFallback = chosen != null && chosen.languageCode == 'en'
+          ? chosen
+          : voices.where((v) => v.languageCode == 'en').firstOrNull;
     }
-    _appliedVoice = chosen;
+
+    // Some engines support a language but cannot enumerate its voices. On
+    // iOS clearing a voice alone leaves the previous language selected.
+    if (_appliedSelection != null || chosen != null) {
+      try {
+        await _tts.clearVoice();
+      } on Object {
+        // Some providers expose language selection only.
+      }
+    }
+    for (final tag in ttsLocaleCandidatesFor(locale)) {
+      if (tag == 'en-GB' &&
+          englishFallback != null &&
+          await _tryVoice(englishFallback)) {
+        return;
+      }
+      try {
+        final result = await _tts.setLanguage(tag);
+        if (result == 1 || result == true) return;
+      } on Object {
+        // An unavailable language must not cost the rider the prompt.
+      }
+    }
+  }
+
+  Future<bool> _tryVoice(SpokenGuidanceVoice voice) async {
+    try {
+      final result = await _tts.setVoice(voice.platformArguments);
+      return result != false && (result is! num || result == 1);
+    } on Object {
+      // The installed voice may have been removed since Settings saved it.
+      return false;
+    }
   }
 }
 
@@ -727,7 +811,10 @@ const _spokenUnits = <({String abbreviation, String singular, String plural})>[
   (abbreviation: 'm', singular: 'metre', plural: 'metres'),
 ];
 
-String _expandSpokenAbbreviations(String phrase) {
+String _expandSpokenAbbreviations(String phrase, {Locale? locale}) {
+  if ((locale ?? NavigationLanguage.currentLocale).languageCode != 'en') {
+    return phrase;
+  }
   var expanded = phrase;
   for (final unit in _spokenUnits) {
     final abbreviation = RegExp.escape(unit.abbreviation);

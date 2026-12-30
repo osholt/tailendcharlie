@@ -9,6 +9,7 @@ import '../../controllers/rider_profile_controller.dart';
 import '../../domain/bike_profile.dart';
 import '../../domain/distance_unit.dart';
 import '../../domain/rider_color.dart';
+import '../../l10n/l10n_extensions.dart';
 import '../../services/bike_profile_store.dart';
 import '../../services/group_tank_range.dart';
 import '../map/motorcycle_icon.dart';
@@ -481,7 +482,7 @@ class _RiderProfileSheetState extends State<RiderProfileSheet> {
               onChanged: (_) => setState(() {}),
             ),
             _selector(
-              label: 'Road quality preference',
+              label: context.l10n.roadQualityPreference,
               value: _roads,
               options: RoadSuitabilityPreference.values,
               describe: (value) => value.label,
@@ -490,10 +491,8 @@ class _RiderProfileSheetState extends State<RiderProfileSheet> {
             const SizedBox(height: 8),
             SwitchListTile(
               contentPadding: EdgeInsets.zero,
-              title: const Text('Stay on main roads in cities'),
-              subtitle: const Text(
-                'Avoid narrow residential shortcuts and alleys',
-              ),
+              title: Text(context.l10n.stayOnMainUrbanRoads),
+              subtitle: Text(context.l10n.stayOnMainUrbanRoadsSubtitle),
               value: _mainUrbanRoads,
               onChanged: _saving
                   ? null
@@ -605,90 +604,93 @@ class _BikeFuelRangeSection extends StatelessWidget {
   final VoidCallback onEdited;
 
   @override
-  Widget build(BuildContext context) => Column(
-    key: const Key('rider-profile-tank-range-section'),
-    crossAxisAlignment: CrossAxisAlignment.stretch,
-    children: [
-      const Text(
-        'Bike fuel range',
-        style: TextStyle(
-          color: TecColors.text,
-          fontSize: 16,
-          fontWeight: FontWeight.w600,
+  Widget build(BuildContext context) {
+    final l10n = context.l10n;
+    return Column(
+      key: const Key('rider-profile-tank-range-section'),
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text(
+          l10n.bikeFuelRangeTitle,
+          style: const TextStyle(
+            color: TecColors.text,
+            fontSize: 16,
+            fontWeight: FontWeight.w600,
+          ),
         ),
-      ),
-      const SizedBox(height: 8),
-      const Text(
-        'Optional. Your typical range is shared with your group during live location sharing. Your reserve stays on this phone.',
-        style: TextStyle(color: TecColors.textMuted, height: 1.4),
-      ),
-      const SizedBox(height: 12),
-      if (!loaded)
-        const Padding(
-          padding: EdgeInsets.symmetric(vertical: 8),
-          child: LinearProgressIndicator(),
-        )
-      else ...[
-        Wrap(
-          spacing: 8,
-          runSpacing: 8,
-          children: [
-            for (final chip in chips)
-              ChoiceChip(
-                key: Key('rider-profile-tank-range-chip-${chip.round()}'),
-                label: Text(
-                  chip == chips.last
-                      ? '${chip.round()}+ $unitSuffix'
-                      : '${chip.round()} $unitSuffix',
+        const SizedBox(height: 8),
+        const Text(
+          'Optional. Your typical range is shared with your group during live location sharing. Your reserve stays on this phone.',
+          style: TextStyle(color: TecColors.textMuted, height: 1.4),
+        ),
+        const SizedBox(height: 12),
+        if (!loaded)
+          const Padding(
+            padding: EdgeInsets.symmetric(vertical: 8),
+            child: LinearProgressIndicator(),
+          )
+        else ...[
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              for (final chip in chips)
+                ChoiceChip(
+                  key: Key('rider-profile-tank-range-chip-${chip.round()}'),
+                  label: Text(
+                    chip == chips.last
+                        ? '${chip.round()}+ $unitSuffix'
+                        : '${chip.round()} $unitSuffix',
+                  ),
+                  selected:
+                      selectedRange != null &&
+                      (selectedRange! - chip).abs() < 0.6,
+                  onSelected: (_) => onChipSelected(chip),
                 ),
-                selected:
-                    selectedRange != null &&
-                    (selectedRange! - chip).abs() < 0.6,
-                onSelected: (_) => onChipSelected(chip),
-              ),
-          ],
-        ),
-        const SizedBox(height: 12),
-        TextField(
-          key: const Key('rider-profile-tank-range-custom'),
-          controller: customController,
-          keyboardType: const TextInputType.numberWithOptions(decimal: true),
-          inputFormatters: [
-            FilteringTextInputFormatter.allow(RegExp(r'[0-9.]')),
-          ],
-          decoration: InputDecoration(
-            labelText: 'Custom typical range ($unitSuffix)',
-            errorText: rangeError,
+            ],
           ),
-          onChanged: (_) => onEdited(),
-          onSubmitted: (_) => onCustomSubmitted(),
-          onEditingComplete: onCustomSubmitted,
-        ),
-        const SizedBox(height: 12),
-        TextField(
-          key: const Key('rider-profile-tank-reserve-field'),
-          controller: reserveController,
-          keyboardType: const TextInputType.numberWithOptions(decimal: true),
-          inputFormatters: [
-            FilteringTextInputFormatter.allow(RegExp(r'[0-9.]')),
-          ],
-          decoration: InputDecoration(
-            labelText: 'Reserve warning threshold ($unitSuffix)',
-            helperText: 'Warn when this much range remains. Defaults to 15%.',
-            errorText: reserveError,
-            errorMaxLines: 2,
+          const SizedBox(height: 12),
+          TextField(
+            key: const Key('rider-profile-tank-range-custom'),
+            controller: customController,
+            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+            inputFormatters: [
+              FilteringTextInputFormatter.allow(RegExp(r'[0-9.]')),
+            ],
+            decoration: InputDecoration(
+              labelText: l10n.customTypicalRange(unitSuffix),
+              errorText: rangeError,
+            ),
+            onChanged: (_) => onEdited(),
+            onSubmitted: (_) => onCustomSubmitted(),
+            onEditingComplete: onCustomSubmitted,
           ),
-          onChanged: (_) => onEdited(),
-          onSubmitted: (_) => onReserveSubmitted(),
-          onEditingComplete: onReserveSubmitted,
-        ),
-        const SizedBox(height: 12),
-        OutlinedButton(
-          key: const Key('rider-profile-tank-range-clear'),
-          onPressed: onClear,
-          child: const Text('Clear tank range'),
-        ),
+          const SizedBox(height: 12),
+          TextField(
+            key: const Key('rider-profile-tank-reserve-field'),
+            controller: reserveController,
+            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+            inputFormatters: [
+              FilteringTextInputFormatter.allow(RegExp(r'[0-9.]')),
+            ],
+            decoration: InputDecoration(
+              labelText: l10n.reserveWarningThreshold(unitSuffix),
+              helperText: 'Warn when this much range remains. Defaults to 15%.',
+              errorText: reserveError,
+              errorMaxLines: 2,
+            ),
+            onChanged: (_) => onEdited(),
+            onSubmitted: (_) => onReserveSubmitted(),
+            onEditingComplete: onReserveSubmitted,
+          ),
+          const SizedBox(height: 12),
+          OutlinedButton(
+            key: const Key('rider-profile-tank-range-clear'),
+            onPressed: onClear,
+            child: Text(l10n.clearTankRange),
+          ),
+        ],
       ],
-    ],
-  );
+    );
+  }
 }

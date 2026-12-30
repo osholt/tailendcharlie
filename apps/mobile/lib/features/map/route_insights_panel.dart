@@ -9,6 +9,7 @@ import '../../domain/geo_point.dart' as geo;
 import '../../domain/imported_route.dart' as gpx;
 import '../../domain/ride_plan.dart';
 import '../../domain/route_stop_policy.dart';
+import '../../l10n/l10n_extensions.dart';
 import '../../services/geo_calculations.dart';
 import '../../services/gpx_exporter.dart';
 import '../../services/group_tank_range.dart';
@@ -406,7 +407,7 @@ class _RouteInsightsPanelState extends State<RouteInsightsPanel>
               key: const Key('planned-fuel-stops'),
               onPressed: _planFuel,
               icon: const Icon(Icons.local_gas_station_outlined),
-              label: const Text('Planned fuel stops'),
+              label: Text(context.l10n.plannedFuelStopsTitle),
             ),
             for (final stop in widget.route.waypoints)
               if (fuelBackupFor(stop) case final backup?)

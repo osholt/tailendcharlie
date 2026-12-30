@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:math' as math;
+import 'dart:ui' show Locale;
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -8,6 +9,7 @@ import 'package:ride_relay/domain/bike_profile.dart';
 import 'package:ride_relay/services/bike_profile_store.dart';
 import 'package:ride_relay/domain/imported_route.dart';
 import 'package:ride_relay/services/navigation_guidance.dart';
+import 'package:ride_relay/services/navigation_language.dart';
 import 'package:ride_relay/services/road_jurisdiction.dart';
 import 'package:ride_relay/services/road_routing.dart';
 import 'package:ride_relay/services/route_geometry_enricher.dart';
@@ -978,6 +980,10 @@ void main() {
           );
           expect(json['costing'], 'motorcycle');
           expect(json['units'], 'kilometers');
+          expect(json['directions_options'], {
+            'units': 'kilometers',
+            'language': 'en-GB',
+          });
           expect((json['locations'] as List), hasLength(2));
           return http.Response(_valhallaResponse(), 200);
         }),
@@ -1012,6 +1018,96 @@ void main() {
       // no longer has them discarded — see the group below.
       expect(result.maneuvers, isEmpty);
     });
+
+    test(
+      'Valhalla keeps the localized turn without changing the road name',
+      () async {
+        final service = ValhallaMotorcycleRoutingService(
+          languageLocaleProvider: () => const Locale('fr', 'CA'),
+          client: MockClient((request) async {
+            final json =
+                jsonDecode(request.url.queryParameters['json']!) as Map;
+            expect(json['directions_options'], {
+              'units': 'kilometers',
+              'language': 'fr-FR',
+            });
+            return http.Response.bytes(
+              utf8.encode(
+                _valhallaResponse(
+                  maneuvers: [
+                    {
+                      'type': 15,
+                      'begin_shape_index': 1,
+                      'street_names': ['Rue du Marché'],
+                      'instruction': 'Tournez à gauche sur Rue du Marché.',
+                      'verbal_pre_transition_instruction': 'Tournez à gauche.',
+                    },
+                  ],
+                ),
+              ),
+              200,
+            );
+          }),
+          routeUrl: Uri.parse('https://valhalla.example.test/route'),
+        );
+        final turn = (await service.routeThrough(_twoPoints)).maneuvers.single;
+        expect(turn.name, 'Rue du Marché');
+        expect(turn.modifier, 'left');
+        expect(turn.localizedInstruction, (
+          language: 'fr-FR',
+          text: 'Tournez à gauche sur Rue du Marché.',
+          verbal: 'Tournez à gauche.',
+        ));
+        expect(turn.toJson(), isNot(contains('localizedInstruction')));
+      },
+    );
+
+    test(
+      'dispatcher resolves the current locale on each Valhalla path',
+      () async {
+        final original = NavigationLanguage.currentLocale;
+        addTearDown(() => NavigationLanguage.currentLocale = original);
+        NavigationLanguage.currentLocale = const Locale('ja');
+        Locale? override;
+        final languages = <String>[];
+        final valhalla = ValhallaMotorcycleRoutingService(
+          client: MockClient((request) async {
+            final json =
+                jsonDecode(request.url.queryParameters['json']!) as Map;
+            languages.add(
+              (json['directions_options'] as Map)['language'] as String,
+            );
+            return http.Response(_valhallaResponse(), 200);
+          }),
+          routeUrl: Uri.parse('https://valhalla.example.test/route'),
+        );
+        final dispatcher = PreferenceAwareRoadRoutingService(
+          osrm: _FakeRoadRoutingService(),
+          motorcycle: valhalla,
+          languageLocaleProvider: () => override,
+        );
+        await dispatcher.routeThroughMotorcycle(_twoPoints);
+        override = const Locale('pt', 'BR');
+        await dispatcher.routeThrough(
+          _twoPoints,
+          preferences: const RoutePreferences(avoidMotorways: true),
+        );
+        override = const Locale('ar');
+        await dispatcher.routeThroughShapingPoints(
+          _twoPoints,
+          shapingPointIndexes: {},
+          costing: RoadRoutingCosting.motorcycle,
+        );
+        override = const Locale('is');
+        await dispatcher.routeThroughExcluding(
+          _twoPoints,
+          excludeLocations: [],
+        );
+        NavigationLanguage.currentLocale = const Locale('de');
+        await valhalla.routeThrough(_twoPoints);
+        expect(languages, ['ja-JP', 'pt-BR', 'ar-SA', 'en-GB', 'de-DE']);
+      },
+    );
 
     test('Valhalla uses non-reversing nearby-road shaping controls', () async {
       List<dynamic>? requestedLocations;

@@ -32,6 +32,8 @@
 /// walking pace should not push the first prompt ten miles out.
 library;
 
+import 'navigation_language.dart';
+
 /// One announcement in the run-up to a junction.
 enum GuidanceStage {
   /// The early heads-up. "In 2 miles, take the 3rd exit."
@@ -205,14 +207,16 @@ GuidanceAnnouncement? nextGuidanceAnnouncement({
   );
   if (stage == null) return null;
 
+  final isEnglish =
+      NavigationLanguage.currentLocale.languageCode.toLowerCase() == 'en';
   final subject = guidanceSubject(
     instructionText: instructionText,
     followingInstructionText: followingInstructionText,
   );
-  final spokenSubject = _naturaliseArrival(
-    subject,
-    immediate: stage == GuidanceStage.immediate,
-  );
+  final spokenSubject = isEnglish
+      ? _naturaliseArrival(subject, immediate: stage == GuidanceStage.immediate)
+      : subject;
+  final distanceText = distanceFormatter(distanceToManeuverMeters);
   return GuidanceAnnouncement(
     key: '$maneuverIdentity|${stage.name}',
     // The immediate prompt carries no distance: at eight seconds out, "in 90
@@ -220,8 +224,9 @@ GuidanceAnnouncement? nextGuidanceAnnouncement({
     // time for.
     phrase: stage == GuidanceStage.immediate
         ? spokenSubject
-        : 'In ${distanceFormatter(distanceToManeuverMeters)}, '
-              '${_midSentence(spokenSubject)}',
+        : isEnglish
+        ? 'In $distanceText, ${_midSentence(spokenSubject)}'
+        : '$distanceText, $spokenSubject',
     stage: stage,
     subject: spokenSubject,
   );
@@ -267,6 +272,9 @@ String guidanceSubject({
 }) {
   final following = followingInstructionText?.trim();
   if (following == null || following.isEmpty) return instructionText;
+  if (NavigationLanguage.currentLocale.languageCode.toLowerCase() != 'en') {
+    return '$instructionText. $following';
+  }
   // "then", not "and then": one syllable fewer, and it is the word a pillion
   // would use. The second instruction is now the middle of a sentence, so it
   // loses its capital: the 4 Oct ride logged "Turn right, then Turn right"
