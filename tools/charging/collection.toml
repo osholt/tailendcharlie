@@ -1,4 +1,4 @@
-# Explicit initial rollout. Missing credentials skip the source.
+# Explicit rollout allowlist. Missing credentials skip the source.
 # Conservative origin-wide spacing; no automatic discovery of other feeds.
 
 [[collect]]
@@ -12,6 +12,11 @@ request_interval_seconds = 240
 refresh_seconds = 600
 
 [[collect]]
+id = "amey"
+request_interval_seconds = 125
+refresh_seconds = 600
+
+[[collect]]
 id = "arnold-clark"
 request_interval_seconds = 125
 refresh_seconds = 600
@@ -19,6 +24,11 @@ refresh_seconds = 600
 [[collect]]
 id = "blink"
 request_interval_seconds = 240
+refresh_seconds = 600
+
+[[collect]]
+id = "bright-green"
+request_interval_seconds = 125
 refresh_seconds = 600
 
 [[collect]]
@@ -37,12 +47,22 @@ request_interval_seconds = 240
 refresh_seconds = 600
 
 [[collect]]
-id = "evolt"
+id = "clenergy"
+request_interval_seconds = 125
+refresh_seconds = 600
+
+[[collect]]
+id = "ev-dot"
 request_interval_seconds = 125
 refresh_seconds = 600
 
 [[collect]]
 id = "evology"
+request_interval_seconds = 125
+refresh_seconds = 600
+
+[[collect]]
+id = "evolt"
 request_interval_seconds = 125
 refresh_seconds = 600
 
@@ -62,6 +82,11 @@ request_interval_seconds = 125
 refresh_seconds = 600
 
 [[collect]]
+id = "go-zero"
+request_interval_seconds = 125
+refresh_seconds = 600
+
+[[collect]]
 id = "gridserve"
 request_interval_seconds = 125
 refresh_seconds = 600
@@ -69,6 +94,16 @@ refresh_seconds = 600
 [[collect]]
 id = "ionity"
 request_interval_seconds = 240
+refresh_seconds = 600
+
+[[collect]]
+id = "mer"
+request_interval_seconds = 125
+refresh_seconds = 600
+
+[[collect]]
+id = "mfg"
+request_interval_seconds = 125
 refresh_seconds = 600
 
 [[collect]]
@@ -82,7 +117,22 @@ request_interval_seconds = 125
 refresh_seconds = 600
 
 [[collect]]
+id = "park-recharge"
+request_interval_seconds = 125
+refresh_seconds = 600
+
+[[collect]]
 id = "pogo"
+request_interval_seconds = 125
+refresh_seconds = 600
+
+[[collect]]
+id = "roam"
+request_interval_seconds = 900
+refresh_seconds = 1800
+
+[[collect]]
+id = "scottishpower"
 request_interval_seconds = 125
 refresh_seconds = 600
 
@@ -93,11 +143,6 @@ refresh_seconds = 600
 
 [[collect]]
 id = "source"
-request_interval_seconds = 240
-refresh_seconds = 600
-
-[[collect]]
-id = "ubitricity"
 request_interval_seconds = 240
 refresh_seconds = 600
 
