@@ -117,6 +117,24 @@ class PassportStore {
       ),
   ];
 
+  /// A custom passport only exposes stops in the current catalogue. Joining
+  /// or leaving it must not overwrite the stored list with that partial view.
+  Future<void> setJoined(RidePassport passport, {required bool join}) async {
+    if (!passport.custom) return savePassport(passport, join: join);
+    if (join &&
+        (passport.stops.isEmpty || passport.ended(visitDay(DateTime.now())))) {
+      throw ArgumentError('Choose an active passport with at least one place.');
+    }
+    final count = await _db.update(
+      'passports',
+      {'joined': join ? 1 : 0},
+      where: 'id = ?',
+      whereArgs: [passport.id],
+    );
+    if (count != 1) throw StateError('This passport no longer exists.');
+    await _reloadPassports();
+  }
+
   Future<void> savePassport(RidePassport passport, {required bool join}) async {
     if (passport.archive ||
         (join && passport.ended(visitDay(DateTime.now())))) {

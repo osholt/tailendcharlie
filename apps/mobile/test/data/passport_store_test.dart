@@ -134,6 +134,29 @@ void main() {
       expect(lists.removed, ['missing']);
     },
   );
+  test('leaving a custom passport preserves unavailable stops', () async {
+    await sqliteHost();
+    databaseFactory = databaseFactorySqflitePlugin;
+    final store = await PassportStore.open(databasePath: inMemoryDatabasePath);
+    addTearDown(store.close);
+    final own = RidePassport(
+      id: 'own',
+      name: 'Day out',
+      stops: [a, b],
+      custom: true,
+    );
+    await store.savePassport(own, join: true);
+    // A catalogue can be missing while offline or after a pin is removed.
+    final empty = store.customPassports({}).single;
+    await store.setJoined(empty, join: false);
+    await expectLater(store.setJoined(empty, join: true), throwsArgumentError);
+    expect(store.joined, isEmpty);
+    final partial = store.customPassports({'a': a}).single;
+    await store.setJoined(partial, join: true);
+    expect(store.joined, {'own'});
+    expect(store.customPassports({'a': a, 'b': b}).single.stops, [a, b]);
+  });
+
   test(
     'journal survives reopening, keeps photos out of progress, edits and removes a stamp',
     () async {

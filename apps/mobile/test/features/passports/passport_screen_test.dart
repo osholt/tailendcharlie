@@ -43,10 +43,18 @@ class _Store extends Fake implements PassportStore {
   final excluded = <String>{};
   @override
   bool suggest = false;
+  final custom = <String, RidePassport>{};
   @override
-  List<RidePassport> customPassports(Map<String, BikerPlace> places) => [];
+  List<RidePassport> customPassports(Map<String, BikerPlace> places) =>
+      custom.values.toList();
   @override
   Future<void> savePassport(RidePassport passport, {required bool join}) async {
+    if (passport.custom) custom[passport.id] = passport;
+    await setJoined(passport, join: join);
+  }
+
+  @override
+  Future<void> setJoined(RidePassport passport, {required bool join}) async {
     if (join) {
       joined.add(passport.id);
     } else {
@@ -145,6 +153,65 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
+
+  testWidgets('create and leave a named passport at double text size', (
+    tester,
+  ) async {
+    final store = _Store();
+    final catalogue = PassportCatalogue(
+      store: store,
+      everyday: const BikerPlaceCatalogue(places: places),
+      archive: BikerPlaceCatalogue.empty,
+      discovery: const MotorcycleDiscoveryCatalogue([]),
+      personal: const [],
+    );
+    await showSmall(
+      tester,
+      PassportScreen(catalogue: catalogue, unit: DistanceUnit.kilometres),
+    );
+    await tester.tap(find.byTooltip('New passport'));
+    await tester.pumpAndSettle();
+    const title = 'Sunday rides around the north coast and old harbours';
+    await tester.enterText(find.byType(TextField).first, title);
+    await tester.pumpAndSettle();
+    final choice = find.text(places.first.name);
+    await tester.scrollUntilVisible(
+      choice,
+      180,
+      scrollable: find
+          .descendant(
+            of: find.byType(ListView),
+            matching: find.byType(Scrollable),
+          )
+          .first,
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(choice);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Save passport (1)'));
+    await tester.pumpAndSettle();
+    final own = store.custom.values.single;
+    expect(own.name, title);
+    expect(own.stops, [places.first]);
+    expect(store.joined, {own.id});
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    final card = find.byKey(Key('passport-${own.id}'));
+    final before = tester.getSemantics(card).label;
+    expect(before, contains(title));
+    expect(before, contains('Joined'));
+    await tester.tap(card);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Leave passport'));
+    await tester.pumpAndSettle();
+    expect(store.joined, isEmpty);
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    final after = tester.getSemantics(card).label;
+    expect(after, contains(title));
+    expect(after, contains('Not joined'));
+    expect(tester.takeException(), isNull);
+  });
 
   testWidgets('a long journal keeps its close button in reach', (tester) async {
     final store = _Store();

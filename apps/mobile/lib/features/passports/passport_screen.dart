@@ -115,6 +115,11 @@ class _PassportScreenState extends State<PassportScreen> {
             ? Icons.bookmark
             : Icons.bookmark_border,
         color: joined ? TecColors.brand : TecColors.textMuted,
+        semanticLabel: p.archive
+            ? null
+            : joined
+            ? 'Joined'
+            : 'Not joined',
       ),
       title: Text(p.name),
       subtitle: Column(
@@ -286,7 +291,7 @@ class _PassportScreenState extends State<PassportScreen> {
                 FilledButton.tonalIcon(
                   onPressed: saving || (!joined && p.stops.isEmpty)
                       ? null
-                      : () => _save(() => store.savePassport(p, join: !joined)),
+                      : () => _save(() => store.setJoined(p, join: !joined)),
                   icon: Icon(
                     joined
                         ? Icons.bookmark_remove_outlined
