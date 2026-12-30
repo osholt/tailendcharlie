@@ -39,10 +39,18 @@ void main() {
     expect(preferences.categories.contains(category), !before);
     expect(changes, 1, reason: 'the host has to know to redraw');
 
+    expect(preferences.showArchive, isFalse);
+    await tester.tap(find.byKey(const Key('archive-2026-layer')));
+    await tester.pumpAndSettle();
+    expect(preferences.showArchive, isTrue);
+    expect(preferences.bikerCafesVisible, isTrue);
+    expect(changes, 2);
+
     // Read back through a fresh load: the choice is on the phone, not just in
     // this widget's state.
     final reloaded = await DiscoveryLayerPreferences.load();
     expect(reloaded.categories.contains(category), !before);
+    expect(reloaded.showArchive, isTrue);
   });
 
   testWidgets('a control that cannot work says so instead of doing nothing', (

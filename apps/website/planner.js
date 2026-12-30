@@ -34,12 +34,13 @@ import {
   normalizePlaceQuery,
   searchBikerPlaces,
   sortBikerPlaces,
-} from "./biker-places.mjs?v=0c5424d7";
+} from "./biker-places.mjs?v=677b35c8";
 import { bikeRoutingPreferences, mustAvoidMotorways } from "./planner-bike.mjs?v=fe571e9e";
 import { createBikePanel } from "./planner-bike-panel.mjs?v=6a02a304";
 import { sameSite } from "./planner-fuel.mjs?v=37eb0dfc";
 import { createFuelPanel } from "./planner-fuel-panel.mjs?v=7883d1f6";
-import { createPlacesPanel } from "./planner-places-panel.mjs?v=3eca35bd";
+import { createPassports } from "./planner-passports.mjs?v=8f05089e";
+import { createPlacesPanel } from "./planner-places-panel.mjs?v=5104652f";
 import {
   BIKE_PROFILE_KEY,
   CUSTOM_PLACES_KEY,
@@ -310,7 +311,34 @@ const placesPanel = createPlacesPanel({
     addStop(place);
     setStatus(`${place.name} added to the route.`);
   },
-  onChange: () => map.getSource("own-places")?.setData(placesPanel.geoJson()),
+  onChange: () => passports.refresh(),
+});
+
+const passports = createPassports({
+  personal: () => placesPanel.search(""),
+  refreshMap: updatePassportPins,
+  fit: fitBikerPlaces,
+  start: () => stops[0],
+  add: (place) => {
+    const before = stops.length;
+    addStop(place);
+    if (stops.length > before) setStatus(`${place.name} added to the route.`);
+  },
+  estimate: async (from, to, signal) => {
+    await routingServicesReady;
+    const points = [from, to].map(p => `${p.longitude.toFixed(6)},${p.latitude.toFixed(6)}`).join(";");
+    const url = new URL(`${routingServices.osrmBaseUrl}/table/v1/driving/${points}`);
+    url.search = "sources=0&destinations=1&annotations=distance,duration";
+    const response = await fetch(url, { signal: AbortSignal.any([signal, AbortSignal.timeout(10000)]) });
+    if (!response.ok) throw new Error("No road estimate");
+    const data = await response.json();
+    const distance = data.distances?.[0]?.[0];
+    const duration = data.durations?.[0]?.[0];
+    if (!Number.isFinite(distance) || !Number.isFinite(duration) || distance <= 0 || duration <= 0) {
+      throw new Error("No road estimate");
+    }
+    return { distance, duration };
+  },
 });
 
 const globalHeatmapLoader = new GlobalHeatmapLoader({
@@ -468,7 +496,7 @@ map.on("load", () => {
   });
   map.addSource("biker-places", {
     type: "geojson",
-    data: bikerPlacesGeoJson(),
+    data: bikerPlacesGeoJson(passports.pins(elements.bikerLayerVisible.checked), passports.latest),
     cluster: true,
     clusterMaxZoom: 9,
     clusterRadius: 42,
@@ -504,19 +532,24 @@ map.on("load", () => {
     source: "biker-places",
     filter: ["!", ["has", "point_count"]],
     paint: {
-      "circle-color": "#7b4a1e",
-      "circle-radius": 7,
+      "circle-color": [
+        "case",
+        ["!=", ["get", "visited"], ""], "#00764d",
+        ["==", ["get", "archived"], true], "#606c76",
+        "#7b4a1e",
+      ],
+      "circle-radius": ["case", ["!=", ["get", "visited"], ""], 10, 7],
       "circle-stroke-color": "#ffffff",
       "circle-stroke-width": 2,
     },
   });
-  map.addSource("own-places", { type: "geojson", data: placesPanel.geoJson() });
+  map.addSource("own-places", { type: "geojson", data: placesPanel.geoJson(passports.latest) });
   map.addLayer({
     id: "own-place-dots",
     type: "circle",
     source: "own-places",
     paint: {
-      "circle-color": "#ffffff",
+      "circle-color": ["case", ["!=", ["get", "visited"], ""], "#00764d", "#ffffff"],
       "circle-radius": 7,
       "circle-stroke-color": "#7b4a1e",
       "circle-stroke-width": 5,
@@ -565,7 +598,7 @@ map.on("click", async (event) => {
   if (ownPlace) {
     const place = placesPanel.find(ownPlace.properties.id);
     if (place) {
-      showPlacePopup({ ...place, address: place.note }, "Your place", [
+      showPlacePopup({ ...place, own: true, address: place.note }, "Your place", [
         place.longitude,
         place.latitude,
       ]);
@@ -892,6 +925,7 @@ function finishPlacePick(position) {
 }
 
 function renderStops() {
+  passports.suggest();
   elements.stopList.replaceChildren();
   elements.emptyStops.hidden = stops.length > 0;
   elements.clearRoute.disabled = stops.length === 0;
@@ -2386,7 +2420,7 @@ function renderSearchResults(results) {
   const attribution = document.createElement("div");
   attribution.className = "search-attribution";
   attribution.innerHTML =
-    'General search uses <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">OpenStreetMap</a>. Biker venues are authorised from the <a href="https://www.google.com/maps/d/viewer?mid=1N4Oey1CiDFqn2vJuqrgnT4oQhTvyxqU" target="_blank" rel="noreferrer">Bike + Brew 2026 map</a> and checked against its <a href="https://ukbikercafes.co.uk/bike-and-brew-list/" target="_blank" rel="noreferrer">current directory</a>.';
+    'General search uses <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">OpenStreetMap</a>. Check opening hours before riding to a café.';
   elements.searchResults.append(attribution);
 }
 
@@ -2597,7 +2631,8 @@ function renderSearchMessage(message) {
 }
 
 function showBikerPlacePopup(feature) {
-  const place = BIKER_PLACES[Number(feature.properties.index)];
+  const place = passports.pins(elements.bikerLayerVisible.checked)
+    .find(p => bikerPlaceKey(p) === feature.properties.key);
   if (place) showPlacePopup(place, bikerPlaceLabel(place), feature.geometry.coordinates);
 }
 
@@ -2625,10 +2660,19 @@ function showPlacePopup(place, kind, coordinates) {
     sourceLink.href = place.sourceUrl;
     sourceLink.target = "_blank";
     sourceLink.rel = "noreferrer";
-    sourceLink.textContent = "Check venue details";
+    sourceLink.textContent = place.category === "pass" ? "View on OpenStreetMap" : "Check venue details";
     content.append(sourceLink);
   }
-  content.append(addButton);
+  const day = passports.latest(place);
+  const visits = document.createElement("button");
+  visits.type = "button";
+  visits.textContent = day ? `✓ Visited ${day} · View visits` : "Log a visit";
+  visits.onclick = () => {
+    bikerPlacePopup?.remove();
+    passports.history(place);
+  };
+  content.append(visits);
+  if (!place.archived) content.append(addButton);
   bikerPlacePopup = new maplibregl.Popup({
     className: "biker-place-popup",
     offset: 12,
@@ -2639,13 +2683,13 @@ function showPlacePopup(place, kind, coordinates) {
     .addTo(map);
 }
 
-function fitBikerPlaces() {
-  if (!map.getSource("biker-places")) return;
-  const bounds = BIKER_PLACES.reduce(
+function fitBikerPlaces(places = passports.pins(elements.bikerLayerVisible.checked)) {
+  if (!map.getSource("biker-places") || !places.length) return;
+  const bounds = places.reduce(
     (current, place) => current.extend([place.longitude, place.latitude]),
     new maplibregl.LngLatBounds(),
   );
-  map.fitBounds(bounds, { padding: 60, maxZoom: 8, duration: 700 });
+  map.fitBounds(bounds, { padding: 60, maxZoom: 13, duration: 700 });
 }
 
 function changeBikerLayerVisibility(event) {
@@ -2655,27 +2699,30 @@ function changeBikerLayerVisibility(event) {
   updateBikerLayerVisibility();
 }
 
-function updateBikerLayerVisibility() {
-  const visibility = elements.bikerLayerVisible.checked ? "visible" : "none";
-  elements.bikerLayerVisibleMenu.checked = elements.bikerLayerVisible.checked;
-  for (const layerId of [
-    "biker-place-clusters",
-    "biker-place-cluster-count",
-    "biker-place-dots",
-    "own-place-dots",
-  ]) {
-    if (map.getLayer(layerId)) map.setLayoutProperty(layerId, "visibility", visibility);
+function updatePassportPins() {
+  const enabled = elements.bikerLayerVisible.checked;
+  const source = map.getSource("biker-places");
+  if (!source) return;
+  source.setData(bikerPlacesGeoJson(passports.pins(enabled), passports.latest));
+  map.getSource("own-places")?.setData(placesPanel.geoJson(passports.latest));
+  if (map.getLayer("own-place-dots")) {
+    map.setLayoutProperty("own-place-dots", "visibility", passports.focused ? "none" : "visible");
   }
-  if (visibility === "none") bikerPlacePopup?.remove();
+  bikerPlacePopup?.remove();
+}
+
+function updateBikerLayerVisibility() {
+  elements.bikerLayerVisibleMenu.checked = elements.bikerLayerVisible.checked;
+  updatePassportPins();
   scheduleDraftSave();
 }
 
 function bikerPlaceLabel(place) {
-  if (place.category === "start" || /car park/i.test(place.name)) return "Common start";
-  if (place.source === "Bike + Brew Passport 2026") return "Bike + Brew 2026";
-  return place.passportNumber
-    ? `Bike + Brew #${place.passportNumber}`
-    : "Biker café";
+  if (place.archived) return "Bike + Brew 2026 · May have closed";
+  if (place.category === "start") return "Meeting point";
+  if (place.category === "pass") return "Mountain pass";
+  if (place.own) return "Your place";
+  return "Biker café";
 }
 
 function scheduleDraftSave() {
@@ -2783,13 +2830,20 @@ function restorePlannerDraft() {
   }
 }
 
-function clearSavedPlannerData() {
+async function clearSavedPlannerData() {
   if (
     !window.confirm(
-      "Clear this route, your preferences, bike, fuel settings, saved places and recent searches from this browser?",
+      "Clear this route, your preferences, bike, fuel settings, saved places, passports, visits, photos and recent searches from this browser?",
     )
   ) {
     return;
+  }
+  try {
+    await passports.clear();
+  } catch {
+    if (!window.confirm("Could not access the visit journal. Clear the rest of the planner data anyway?")) {
+      return;
+    }
   }
   window.clearTimeout(draftSaveTimer);
   // Leaving the page saves the draft, which would put back what was cleared.

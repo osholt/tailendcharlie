@@ -28,7 +28,7 @@
       integrity="sha384-uTttxo/aOKbdE5RlD/SPzSDoDmNvGlUYPjONi2MN/b7c9HPSvW07OIuyP7uL6jxK"
       crossorigin="anonymous"
     />
-    <link rel="stylesheet" href="/planner.css?v=6adf2927" />
+    <link rel="stylesheet" href="/planner.css?v=7cc95e29" />
     <title>Ride planner | Tail End Charlie</title>
   </head>
   <body class="planner-page">
@@ -125,7 +125,7 @@
                 for="biker-layer-visible-menu"
               >
                 <input id="biker-layer-visible-menu" type="checkbox" checked />
-                <span>Show café dots on the map</span>
+                <span>Show cafés and meeting points</span>
               </label>
               <p
                 class="catalog-status"
@@ -137,14 +137,14 @@
                 id="biker-catalog-results"
                 aria-label="Biker café results"
               ></div>
+              <label class="checkbox-field">
+                <input type="checkbox" id="brew-2026" />
+                Bike + Brew 2026 archive
+              </label>
               <p class="catalog-attribution">
-                Authorised Bike + Brew 2026 venues, checked against the
-                <a
-                  href="https://ukbikercafes.co.uk/bike-and-brew-list/"
-                  target="_blank"
-                  rel="noreferrer"
-                  >current directory</a
-                >.
+                Some <a href="https://ukbikercafes.co.uk/bike-and-brew-list/"
+                  target="_blank" rel="noreferrer">2026 venues</a> have closed.
+                Grey dots mark archived stops. Green dots mark visits.
               </p>
             </div>
           </details>
@@ -154,6 +154,24 @@
             aria-live="polite"
           ></div>
         </form>
+
+        <div id="passport-ride" aria-live="polite" hidden></div>
+        <details class="fold" id="passports">
+          <summary>Passports <small id="passport-count"></small></summary>
+          <div class="fold-body">
+            <p id="passport-message" role="status" class="field-help"></p>
+            <div id="passport-list" class="passport-body"></div>
+            <label class="checkbox-field">
+              <input type="checkbox" id="passport-suggest" />
+              Suggest a ride from my route start
+            </label>
+            <p class="field-help">
+              When a route start is set, send it and one unvisited stop to
+              the routing service for a distance and time estimate.
+              Your visits stay in this browser.
+            </p>
+          </div>
+        </details>
 
         <details class="fold" id="own-places">
           <summary>Your places <small id="own-places-count"></small></summary>
@@ -711,7 +729,7 @@
           <label class="map-layer-toggle" for="biker-layer-visible">
             <input id="biker-layer-visible" type="checkbox" checked />
             <i class="legend-poi"></i>
-            <span>Biker places</span>
+            <span>Cafés and meeting points</span>
           </label>
           <span><i class="legend-route"></i> Route</span>
           <span><i class="legend-marker"></i> Turn marker</span>
@@ -801,6 +819,6 @@
       integrity="sha384-5+cfbwT0iiub6VsQAdn6yz16nr6sDiQoHx6tm4O8OVYXHYOxcffFmCJBL0dgdvGp"
       crossorigin="anonymous"
     ></script>
-    <script type="module" src="/planner.js?v=fcf5d5db"></script>
+    <script type="module" src="/planner.js?v=4d3dab96"></script>
   </body>
 </html>

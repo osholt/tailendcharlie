@@ -156,11 +156,11 @@ export function createPlacesPanel({ map, pickOnMap, onAdd, onChange }) {
         )
         .map((place) => ({ ...place, address: place.note, catalog: true, own: true }));
     },
-    geoJson: () => ({
+    geoJson: (lastVisit = () => "") => ({
       type: "FeatureCollection",
       features: places.map(({ id, name, longitude, latitude }) => ({
         type: "Feature",
-        properties: { id, name },
+        properties: { id, name, visited: lastVisit({ id, own: true }) },
         geometry: { type: "Point", coordinates: [longitude, latitude] },
       })),
     }),

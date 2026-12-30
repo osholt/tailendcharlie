@@ -11,13 +11,12 @@ are the ones the relay advertises in `/api/v1/compatibility` `serviceUrls`
 (the self-hosted Valhalla and Photon of
 [`docs/routing-service.md`](../../docs/routing-service.md)), resolved by
 `planner-services.mjs`; with none advertised, or the relay unreachable, the
-planner uses the public OSRM, Valhalla and Nominatim instances. It includes a default-on,
-toggleable catalogue containing the authorised Bike + Brew Passport 2026 Google
-My Maps export plus locally maintained common starts. Exported venues are
-retained only while they also appear on the event's current directory map, so
-withdrawn or stale entries are excluded. Routes can be reshaped with visible,
-reusable adjustment handles; the road route previews while a handle is dragged,
-and route edits can be undone or redone. Direction arrows follow the route,
+planner uses the public OSRM, Valhalla and Nominatim instances. The everyday map shows
+independently listed cafés and meeting points. Riders can switch on the
+historical Bike + Brew 2026 layer separately. Some venues have closed, so
+archive-only stops stay out of search, route planning and suggestions.
+Riders can drag handles to reshape the route, see it change as they drag,
+and undo or redo edits. Direction arrows follow the route,
 with larger arrows distinguishing each traversal near a self-crossing. Flowing,
 twisty and very-twisty choices use a reproducible bend score and explicit detour
 limits, documented in
@@ -96,15 +95,24 @@ app screenshots.
 
 ### Catalogue and site checks
 
-Refresh and revalidate the authorised catalogue with:
+The 2026 event has finished. Keep the authorised roster in
+`bike-and-brew-places.mjs` as an archive. A new event needs its own verified
+list, start and end dates and organiser link. Rebuild both mobile catalogues
+after editing `biker-places.mjs` and the compact pass list after updating
+`data/discovery-catalogue.geojson`.
 
 ```bash
-node scripts/refresh-bike-and-brew.mjs
 node scripts/export-mobile-biker-places.mjs
+node scripts/export-web-passport-stops.mjs
 ```
 
-The second command packages the web planner's combined, curated biker-place
-catalogue as the mobile app's offline point-of-interest asset.
+`ride-passports.mjs` matches visits by place ID and local calendar day.
+Only one visit per place counts in each eligible list. The browser keeps
+list preferences in local storage and the journal, including photos, in
+IndexedDB. The app has a separate SQLite journal. Joining a challenge is
+local to that installation. The organiser handles external registrations.
+Ride suggestions require explicit opt-in and a start. The planner uses
+a single OSRM distance and duration lookup per proposed destination.
 
 Refresh the planner copies of the app's station list, country rules and road
 jurisdictions after the app's data changes:
@@ -121,8 +129,7 @@ browsers load matching files:
 node scripts/stamp-asset-versions.mjs
 ```
 
-All three take `--check`, which changes nothing and fails when a file is out of
-date.
+The web export and asset stamping scripts accept `--check` to report stale files without rewriting them.
 
 Run the planner unit tests with:
 

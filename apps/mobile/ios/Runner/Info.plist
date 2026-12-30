@@ -157,6 +157,8 @@
 		<string>audio</string>
 		<string>location</string>
 	</array>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>Choose a photo to keep with a passport visit on this phone.</string>
 	<key>NSCameraUsageDescription</key>
 	<string>Scanning a ride invitation code lets you join a group ride with no mobile signal. The camera is used only while that scanner is open, and no image is stored or sent anywhere.</string>
 	<key>ITSAppUsesNonExemptEncryption</key>

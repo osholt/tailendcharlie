@@ -178,6 +178,48 @@ class DiscoveryLayerToggles extends StatefulWidget {
   State<DiscoveryLayerToggles> createState() => _DiscoveryLayerTogglesState();
 }
 
+class ArchiveLayerToggle extends StatelessWidget {
+  const ArchiveLayerToggle({
+    super.key,
+    required this.preferences,
+    this.onChanged,
+  });
+  final DiscoveryLayerPreferences? preferences;
+  final VoidCallback? onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final model = preferences;
+    return ValueListenableBuilder<int>(
+      valueListenable: DiscoveryLayerPreferences.archiveChanges,
+      builder: (context, _, _) => SwitchListTile(
+        key: const Key('archive-2026-layer'),
+        value: model?.showArchive ?? false,
+        secondary: const Icon(Icons.history),
+        title: const Text('Bike + Brew 2026'),
+        subtitle: const Text('Archive only. Some venues have closed.'),
+        contentPadding: EdgeInsets.zero,
+        onChanged: model == null
+            ? null
+            : (visible) async {
+                try {
+                  await model.setArchive(visible);
+                  if (context.mounted) onChanged?.call();
+                } catch (_) {
+                  if (context.mounted) {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      const SnackBar(
+                        content: Text('Could not save the archive setting.'),
+                      ),
+                    );
+                  }
+                }
+              },
+      ),
+    );
+  }
+}
+
 class _DiscoveryLayerTogglesState extends State<DiscoveryLayerToggles> {
   static Color _colour(MotorcycleDiscoveryCategory category) =>
       switch (category) {
@@ -202,7 +244,7 @@ class _DiscoveryLayerTogglesState extends State<DiscoveryLayerToggles> {
           key: const Key('biker-cafes-layer-toggle'),
           value: preferences?.bikerCafesVisible ?? false,
           secondary: const Icon(Icons.local_cafe, color: Color(0xFFFFC857)),
-          title: const Text('Biker cafés'),
+          title: const Text('Cafés and meeting points'),
           contentPadding: EdgeInsets.zero,
           onChanged: preferences == null
               ? null
@@ -212,6 +254,10 @@ class _DiscoveryLayerTogglesState extends State<DiscoveryLayerToggles> {
                   setState(() {});
                   widget.onChanged?.call();
                 },
+        ),
+        ArchiveLayerToggle(
+          preferences: preferences,
+          onChanged: widget.onChanged,
         ),
         SwitchListTile(
           key: const Key('fuel-stations-layer-toggle'),

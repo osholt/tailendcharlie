@@ -1519,3 +1519,129 @@
     align-items: stretch;
   }
 }
+
+/* Passports use the same list on the map and in the ride journal. */
+.passport-body,
+.passport-stops,
+.passport-dialog label:not(.checkbox-field) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+  min-width: 0;
+}
+
+.passport-dialog .row-actions,
+.passport-body .row-actions {
+  justify-content: space-between;
+  align-items: center;
+}
+
+.passport-dialog h2,
+.passport-body p,
+.passport-error {
+  margin: 0;
+}
+
+.passport-body,
+.passport-dialog,
+#passport-ride {
+  overflow-wrap: anywhere;
+}
+
+.passport-body button,
+.passport-dialog button {
+  min-height: 44px;
+}
+
+.passport-card,
+.passport-name {
+  width: 100%;
+  border: 0;
+  padding: 0;
+  color: var(--ink);
+  background: var(--panel);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.passport-card {
+  display: grid;
+  gap: 7px;
+  padding: 14px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
+
+.passport-card small {
+  color: var(--muted);
+  font-size: 0.95rem;
+}
+
+.passport-card progress {
+  width: 100%;
+  height: 10px;
+  accent-color: var(--sign);
+}
+
+.passport-card:hover strong,
+.passport-name:hover {
+  text-decoration: underline;
+}
+
+.passport-name {
+  font-weight: 700;
+}
+
+.passport-stops {
+  max-height: min(50vh, 30rem);
+  overflow-y: auto;
+  padding-inline: 5px;
+}
+
+.passport-stops label {
+  min-height: 44px;
+}
+
+.passport-stop {
+  border-top: 1px solid var(--line);
+}
+
+.passport-dialog {
+  max-height: 90dvh;
+  width: min(94vw, 30rem);
+  padding: 18px;
+  border: 2px solid var(--ink);
+  border-radius: 10px;
+  color: var(--ink);
+  background: var(--panel);
+}
+
+.passport-dialog > .row-actions {
+  margin-bottom: 14px;
+}
+
+.passport-dialog::backdrop {
+  background: rgb(10 25 19 / 58%);
+}
+
+.passport-dialog img {
+  max-width: 100%;
+  max-height: 32vh;
+  margin-inline: auto;
+}
+
+.passport-error {
+  color: var(--warn);
+}
+
+#passport-ride {
+  padding: 12px 16px;
+  border-left: 5px solid var(--sign);
+  background: var(--land);
+}
+
+#passport-message:empty,
+.passport-body p:empty {
+  display: none;
+}

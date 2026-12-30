@@ -29,6 +29,12 @@ import '../../data/json_file_completed_ride_store.dart';
 import '../../data/json_file_recorded_route_store.dart';
 import '../../data/json_file_route_store.dart';
 import '../../data/personal_poi_store.dart';
+import '../../data/passport_store.dart';
+import '../../domain/ride_passport.dart';
+import '../passports/passport_catalogue.dart';
+import '../passports/passport_screen.dart';
+import '../passports/passport_suggestion.dart';
+import '../passports/visit_editor.dart';
 import '../../domain/completed_ride.dart';
 import '../../domain/completed_ride_store.dart';
 import '../../domain/distance_unit.dart';
@@ -131,6 +137,7 @@ import 'place_search_sheet.dart';
 import 'circular_ride_sheet.dart';
 import 'discovery_layer_toggles.dart'
     show
+        ArchiveLayerToggle,
         LayerLoadFailureNotice,
         RainRadarLayerPreference,
         RainRadarLayerToggle,
@@ -1902,6 +1909,12 @@ class _RideMapScreenState extends State<RideMapScreen>
   Timer? _fuelPriceDebounce;
   final RideChromeStateMachine _chromeStateMachine = RideChromeStateMachine();
   Timer? _chromeTickTimer;
+  PassportStore? _passports;
+  BikerPlaceCatalogue _archive = BikerPlaceCatalogue.empty;
+  RidePassport? _mapPassport;
+  List<PassportTarget>? _passportTargets;
+  bool _dismissedPassport = false;
+  bool _discoveryLoaded = false;
   PersonalPoiStore? _personalPoiStore;
   List<PersonalPoi> _personalPois = const [];
   GeoPoint? _droppedPinPoint;
@@ -2057,11 +2070,13 @@ class _RideMapScreenState extends State<RideMapScreen>
     _rainRadarService =
         widget.rainRadarService ??
         RainRadarLayerService(client: _routingClient);
+    DiscoveryLayerPreferences.archiveChanges.addListener(_archiveChanged);
     RainRadarLayerPreference.changes.addListener(_loadRainRadarPreference);
     _suggestionQueue = DiscoverySuggestionQueue.openDefault();
     _suggestionConfiguration =
         DiscoverySuggestionConfiguration.fromEnvironment();
     unawaited(_openPersonalPoiStore());
+    if (widget.hostChrome != null) unawaited(_openPassportStore());
     _chromeStateMachine.update(
       at: _navigationFix?.recordedAt ?? DateTime.now(),
       speedMetersPerSecond: _navigationFix?.speedMetersPerSecond,
@@ -2343,6 +2358,8 @@ class _RideMapScreenState extends State<RideMapScreen>
     _chargingRefresh?.cancel();
     _chromeTickTimer?.cancel();
     _chromeTickTimer = null;
+    DiscoveryLayerPreferences.archiveChanges.removeListener(_archiveChanged);
+    unawaited(_passports?.close());
     if (_personalPoiStore != null) {
       unawaited(_personalPoiStore!.close());
       _personalPoiStore = null;
@@ -2581,6 +2598,10 @@ class _RideMapScreenState extends State<RideMapScreen>
         if (!mounted) return;
         setState(() => _bikerPlaceCatalogue = catalogue);
       }),
+      load('the Bike + Brew archive', () async {
+        final archive = await BikerPlaceCatalogue.loadArchive();
+        if (mounted) setState(() => _archive = archive);
+      }),
       load('the saved layer choices', () async {
         final preferences = await DiscoveryLayerPreferences.load();
         if (!mounted) return;
@@ -2614,6 +2635,7 @@ class _RideMapScreenState extends State<RideMapScreen>
       setState(() => _discoveryLayerFailures = List.unmodifiable(failures));
     }
     _scheduleMapLibreSync(overlays: true);
+    setState(() => _discoveryLoaded = true);
     unawaited(_refreshRemoteDiscoveryOverlays());
   }
 
@@ -2654,6 +2676,7 @@ class _RideMapScreenState extends State<RideMapScreen>
       setState(() {
         _discoveryCatalogue = merged.catalogue;
         _bikerPlaceCatalogue = merged.bikerPlaces;
+        _passportTargets = null;
       });
       _scheduleMapLibreSync(overlays: true);
     } on Object {
@@ -2979,6 +3002,23 @@ class _RideMapScreenState extends State<RideMapScreen>
                                 ),
                         ),
                       if (_showHostBar) ...[
+                        if (!_loading &&
+                            _route == null &&
+                            !_isMoving &&
+                            !_mapRenderingPaused)
+                          Positioned(
+                            top: overlayTop + 12,
+                            left: overlayLeft + 12,
+                            right: overlayRight + 12,
+                            child: Center(
+                              child: ConstrainedBox(
+                                constraints: const BoxConstraints(
+                                  maxWidth: 460,
+                                ),
+                                child: _passportBanner(),
+                              ),
+                            ),
+                          ),
                         Positioned(
                           right: overlayRight + hostMapBarMargin,
                           bottom: overlayBottom + 12,
@@ -4087,11 +4127,15 @@ class _RideMapScreenState extends State<RideMapScreen>
                       child: GestureDetector(
                         onTap: () => _showDiscoveryFeature(feature),
                         child: Icon(
-                          feature.category ==
-                                  MotorcycleDiscoveryCategory.mountainPass
+                          _passVisited(feature)
+                              ? Icons.check_circle
+                              : feature.category ==
+                                    MotorcycleDiscoveryCategory.mountainPass
                               ? Icons.terrain
                               : Icons.route,
-                          color: _discoveryColour(feature.category),
+                          color: _passVisited(feature)
+                              ? TecColors.ok
+                              : _discoveryColour(feature.category),
                           size: 30,
                           shadows: const [
                             Shadow(color: Color(0xFF10151C), blurRadius: 4),
@@ -4114,14 +4158,21 @@ class _RideMapScreenState extends State<RideMapScreen>
                     height: 42,
                     child: Semantics(
                       button: true,
-                      label: 'Biker café: ${place.name}',
+                      label:
+                          '${place.isCafe ? 'Biker café' : 'Place'}: ${place.name}${_stampDescription(place.id)}',
                       child: GestureDetector(
                         onTap: () => _showBikerPlace(place),
-                        child: const Icon(
-                          Icons.local_cafe,
-                          color: Color(0xFFFFC857),
+                        child: Icon(
+                          _visited(place.id)
+                              ? Icons.check_circle
+                              : stopIcon(place),
+                          color: _visited(place.id)
+                              ? TecColors.ok
+                              : place.archived
+                              ? TecColors.textMuted
+                              : TecColors.caution,
                           size: 30,
-                          shadows: [
+                          shadows: const [
                             Shadow(color: Color(0xFF10151C), blurRadius: 4),
                           ],
                         ),
@@ -4156,7 +4207,7 @@ class _RideMapScreenState extends State<RideMapScreen>
         // behind the rider. The former keeps route progress legible even when
         // location recording has a gap; the latter shows where the bike really
         // went, including while navigating without a group ride (#658).
-        if (_personalPois.isNotEmpty)
+        if (_activePassport == null && _personalPois.isNotEmpty)
           MarkerLayer(
             key: const Key('personal-pois-layer'),
             markers: _personalPois
@@ -4183,7 +4234,9 @@ class _RideMapScreenState extends State<RideMapScreen>
                             ],
                           ),
                           child: Icon(
-                            _personalCategoryIcon(poi.category),
+                            _visited(personalStop(poi).id)
+                                ? Icons.check_circle
+                                : _personalCategoryIcon(poi.category),
                             color: Colors.white,
                             size: 20,
                           ),
@@ -7843,6 +7896,9 @@ class _RideMapScreenState extends State<RideMapScreen>
     final key = (
       _discoveryCatalogue,
       _bikerPlaceCatalogue,
+      _activePassport,
+      _discoveryLayerPreferences?.showArchive,
+      _archive,
       Object.hashAll(_enabledDiscoveryCategories),
       _bikerCafesVisible,
       _usesMapLibreRenderer,
@@ -7851,6 +7907,27 @@ class _RideMapScreenState extends State<RideMapScreen>
     );
     if (key == _discoverySelectionKey) return _discoverySelectionCache;
     _discoverySelectionKey = key;
+    final focus = _activePassport;
+    if (focus != null) {
+      return _discoverySelectionCache = selectDiscoveryMarkers<Object>(
+        [
+          for (final p in focus.stops)
+            DiscoveryMarkerCandidate(
+              id: p.id,
+              point: p.point,
+              value: p,
+              usefulness: _visited(p.id)
+                  ? DiscoveryMarkerUsefulness.useful
+                  : DiscoveryMarkerUsefulness.standard,
+            ),
+        ],
+        zoom: _lastViewportZoom,
+        minimumZoom: 0,
+        separationPixels: 36,
+        viewport: _discoveryViewportCorners ?? const [],
+        tileSize: _usesMapLibreRenderer ? 512 : 256,
+      );
+    }
     if (anchors.isEmpty ||
         !motorcycleDiscoveryVisibleAtZoom(_lastViewportZoom)) {
       return _discoverySelectionCache = const [];
@@ -7866,9 +7943,16 @@ class _RideMapScreenState extends State<RideMapScreen>
       east: east + .6,
       north: north + .6,
     );
-    final cafes = _bikerCafesVisible
-        ? _bikerPlaceCatalogue.nearRoute(anchors).where((place) => place.isCafe)
-        : const <BikerPlace>[];
+    final cafes = <String, BikerPlace>{
+      if (_discoveryLayerPreferences?.showArchive == true)
+        for (final place in _archive.nearRoute(anchors)) place.id: place,
+      if (_bikerCafesVisible)
+        for (final place in _bikerPlaceCatalogue.nearRoute(anchors))
+          if (place.isCafe ||
+              place.category == 'start' ||
+              place.category == 'viewpoint')
+            place.id: place,
+    }.values;
     return _discoverySelectionCache = selectDiscoveryMarkers<Object>(
       [
         for (final feature in features)
@@ -8235,6 +8319,177 @@ class _RideMapScreenState extends State<RideMapScreen>
     );
   }
 
+  RidePassport? get _activePassport =>
+      _showHostBar && _route == null ? _mapPassport : null;
+
+  String? _lastVisit(String id) {
+    final store = _passports;
+    if (store == null) return null;
+    final passport = _activePassport;
+    if (passport != null) return passport.lastVisit(store.visits, id);
+    return store.visits[id]?.firstOrNull;
+  }
+
+  bool _passVisited(MotorcycleDiscoveryFeature feature) =>
+      feature.category == MotorcycleDiscoveryCategory.mountainPass &&
+      _visited(passStop(feature).id);
+
+  bool _visited(String id) => _lastVisit(id) != null;
+  String _stampDescription(String id) => switch (_lastVisit(id)) {
+    final day? => ' · Visited ${displayDay(context, day)}',
+    null => '',
+  };
+
+  void _archiveChanged() {
+    if (!mounted) return;
+    setState(() => _discoverySelectionKey = null);
+    _scheduleMapLibreSync(overlays: true);
+  }
+
+  Future<void> _openPassportStore() async {
+    try {
+      final store = await PassportStore.open();
+      if (!mounted) {
+        await store.close();
+        return;
+      }
+      setState(() => _passports = store);
+      _scheduleMapLibreSync(overlays: true);
+    } catch (error) {
+      if (kDebugMode) debugPrint('Passports unavailable: $error');
+    }
+  }
+
+  PassportCatalogue _passportCatalogue(PassportStore store) =>
+      PassportCatalogue(
+        store: store,
+        everyday: _bikerPlaceCatalogue,
+        archive: _archive,
+        discovery: _discoveryCatalogue,
+        personal: _personalPois,
+      );
+
+  void _setPassportMap(RidePassport? list) {
+    setState(() {
+      _mapPassport = list;
+      _passportTargets = null;
+      _discoverySelectionKey = null;
+    });
+    _scheduleMapLibreSync(overlays: true);
+    if (list != null && list.stops.isNotEmpty) {
+      _suppressFollowForMapGesture();
+      _framePoints([
+        for (final place in list.stops) place.point,
+      ], const EdgeInsets.fromLTRB(36, 140, 50, 150));
+    }
+  }
+
+  Future<void> _openPassports() async {
+    final store = _passports;
+    if (store == null) {
+      _showMessage(
+        'Passports are unavailable. Check phone storage and try again.',
+      );
+      return;
+    }
+    if (!_discoveryLoaded) {
+      _showMessage('Places are still loading. Try again in a moment.');
+      return;
+    }
+    final wasEnabled = store.suggest;
+    final choice = await Navigator.of(context).push<PassportChoice>(
+      MaterialPageRoute(
+        builder: (_) => PassportScreen(
+          catalogue: _passportCatalogue(store),
+          origin: _effectivePosition,
+          initial: _activePassport?.id,
+          unit: widget.distanceUnit,
+        ),
+      ),
+    );
+    if (!mounted) return;
+    if (!wasEnabled && store.suggest) _dismissedPassport = false;
+    _setPassportMap(choice?.destination == null ? choice?.passport : null);
+    if (choice?.destination case final place?) {
+      await _planPassportStop(place);
+    }
+  }
+
+  Future<void> _planPassportStop(BikerPlace place) async {
+    setState(() => _dismissedPassport = true);
+    await _addPlaceToPlan(RidePlanPlace(point: place.point, label: place.name));
+  }
+
+  Future<void> _visits(BikerPlace place) async {
+    final store = _passports;
+    if (store == null) return;
+    await visitHistory(context, store, place, passport: _activePassport);
+    if (!mounted) return;
+    setState(() {
+      _passportTargets = null;
+      _discoverySelectionKey = null;
+    });
+    _scheduleMapLibreSync(overlays: true);
+  }
+
+  Widget _passportBanner() {
+    final store = _passports;
+    if (store == null) return const SizedBox.shrink();
+    final passport = _activePassport;
+    if (passport != null) {
+      return Material(
+        color: TecColors.surface1,
+        elevation: 5,
+        borderRadius: BorderRadius.circular(18),
+        child: ListTile(
+          leading: const Icon(Icons.beenhere_outlined, color: TecColors.ok),
+          title: Text(
+            passport.name,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+          ),
+          subtitle: Text(
+            '${passport.progress(store.visits)} · Tap pins for visits',
+          ),
+          onTap: _openPassports,
+          trailing: IconButton(
+            tooltip: 'Close passport map',
+            icon: const Icon(Icons.close),
+            onPressed: () => _setPassportMap(null),
+          ),
+        ),
+      );
+    }
+    final origin = _effectivePosition;
+    if (!store.suggest ||
+        !_discoveryLoaded ||
+        _archive.places.isEmpty ||
+        origin == null ||
+        _dismissedPassport ||
+        _routing ||
+        store.joined.isEmpty) {
+      return const SizedBox.shrink();
+    }
+    final targets = _passportTargets ??= nextPassportStops(
+      passports: _passportCatalogue(store).all,
+      joined: store.joined,
+      visits: store.visits,
+      excluded: store.excluded,
+      origin: origin,
+      today: visitDay(DateTime.now()),
+    );
+    if (targets.isEmpty) return const SizedBox.shrink();
+    return PassportSuggestion(
+      key: ObjectKey(targets),
+      targets: targets,
+      origin: origin,
+      routing: _planningRoutingService,
+      unit: widget.distanceUnit,
+      onPlan: _planPassportStop,
+      onDismiss: () => setState(() => _dismissedPassport = true),
+    );
+  }
+
   Future<void> _openPersonalPoiStore() async {
     if (_personalPoiStore != null) return;
     try {
@@ -8256,7 +8511,10 @@ class _RideMapScreenState extends State<RideMapScreen>
     try {
       final pois = await store.query();
       if (!mounted) return;
-      setState(() => _personalPois = pois);
+      setState(() {
+        _personalPois = pois;
+        _passportTargets = null;
+      });
       _scheduleMapLibreSync(overlays: true);
     } on Object {
       // Keep last known personal places if storage is temporarily unavailable.
@@ -8456,6 +8714,7 @@ class _RideMapScreenState extends State<RideMapScreen>
   Future<void> _showPersonalPoiSheet(PersonalPoi poi) async {
     await MapPlaceSheet.show(
       context,
+      onVisits: _passports == null ? null : () => _visits(personalStop(poi)),
       routeVia: _route != null,
       data: MapPlaceSheetData(
         title: poi.name,
@@ -8463,7 +8722,8 @@ class _RideMapScreenState extends State<RideMapScreen>
         kind: MapPlaceKind.personal,
         latitude: poi.latitude,
         longitude: poi.longitude,
-        statusLine: 'Private on this phone',
+        statusLine:
+            'Private on this phone${_stampDescription(personalStop(poi).id)}',
         isSaved: true,
       ),
       onNavigate: _routing
@@ -8780,10 +9040,14 @@ class _RideMapScreenState extends State<RideMapScreen>
         properties: {
           'name': feature.name,
           'category': feature.category.apiValue,
-          'glyph': feature.category == MotorcycleDiscoveryCategory.mountainPass
+          'glyph': _passVisited(feature)
+              ? '✓'
+              : feature.category == MotorcycleDiscoveryCategory.mountainPass
               ? 'P'
               : 'R',
-          'color': _hexColor(_discoveryColour(feature.category)),
+          'color': _passVisited(feature)
+              ? '#4CD08A'
+              : _hexColor(_discoveryColour(feature.category)),
         },
       ),
     for (final place in _visibleBikerCafes)
@@ -8793,21 +9057,33 @@ class _RideMapScreenState extends State<RideMapScreen>
         properties: {
           'name': place.name,
           'category': 'biker_cafe',
-          'glyph': 'C',
-          'color': '#FFC857',
+          'glyph': _visited(place.id)
+              ? '✓'
+              : switch (place.category) {
+                  'pass' => 'P',
+                  'personal' => '★',
+                  'start' => 'M',
+                  _ => 'C',
+                },
+          'color': _visited(place.id)
+              ? '#4CD08A'
+              : place.archived
+              ? '#A7B1BE'
+              : '#FFC857',
         },
       ),
-    for (final poi in _personalPois)
-      MapGeoJsonPoint(
-        id: 'personal-poi-${poi.id}',
-        point: GeoPoint(latitude: poi.latitude, longitude: poi.longitude),
-        properties: {
-          'name': poi.name,
-          'category': 'personal_poi',
-          'glyph': '★',
-          'color': '#A855F7',
-        },
-      ),
+    if (_activePassport == null)
+      for (final poi in _personalPois)
+        MapGeoJsonPoint(
+          id: 'personal-poi-${poi.id}',
+          point: GeoPoint(latitude: poi.latitude, longitude: poi.longitude),
+          properties: {
+            'name': poi.name,
+            'category': 'personal_poi',
+            'glyph': _visited(personalStop(poi).id) ? '✓' : '★',
+            'color': _visited(personalStop(poi).id) ? '#4CD08A' : '#A855F7',
+          },
+        ),
   ]);
 
   Map<String, dynamic> _riderTrailGeoJson() => {
@@ -9056,7 +9332,7 @@ class _RideMapScreenState extends State<RideMapScreen>
       }
       if (id.startsWith('biker-cafe-')) {
         final placeId = id.substring('biker-cafe-'.length);
-        final place = _bikerPlaceCatalogue.places
+        final place = _visibleBikerCafes
             .where((place) => place.id == placeId)
             .firstOrNull;
         if (place != null) unawaited(_showBikerPlace(place));
@@ -10289,6 +10565,10 @@ class _RideMapScreenState extends State<RideMapScreen>
     final padding = _routeFitPadding;
     final planned = _route?.allPoints.toList(growable: false) ?? const [];
     final routePoints = planned.isNotEmpty ? planned : [?_effectivePosition];
+    _framePoints(routePoints, padding);
+  }
+
+  void _framePoints(List<GeoPoint> routePoints, EdgeInsets padding) {
     if (_usesMapLibreRenderer) {
       if (_mapRenderingPaused) return;
       final controller = _mapLibreController;
@@ -10388,7 +10668,7 @@ class _RideMapScreenState extends State<RideMapScreen>
                     Icons.local_cafe,
                     color: Color(0xFFFFC857),
                   ),
-                  title: const Text('Biker cafés'),
+                  title: const Text('Cafés and meeting points'),
                   contentPadding: EdgeInsets.zero,
                   onChanged: (enabled) {
                     final visible = enabled;
@@ -10400,6 +10680,7 @@ class _RideMapScreenState extends State<RideMapScreen>
                     _scheduleMapLibreSync(overlays: true);
                   },
                 ),
+                ArchiveLayerToggle(preferences: _discoveryLayerPreferences),
                 SwitchListTile(
                   key: const Key('fuel-stations-layer-toggle'),
                   value: _fuelStationsVisible,
@@ -10543,9 +10824,23 @@ class _RideMapScreenState extends State<RideMapScreen>
   }
 
   Future<void> _showDiscoveryFeature(MotorcycleDiscoveryFeature feature) async {
+    final stop =
+        feature.category == MotorcycleDiscoveryCategory.mountainPass &&
+            _passports != null
+        ? passStop(feature)
+        : null;
     await DiscoveryRoadSheet.show(
       context,
       feature: feature,
+      visitLabel: stop == null
+          ? null
+          : 'Visits and photos${_stampDescription(stop.id)}',
+      onVisits: stop == null
+          ? null
+          : () {
+              Navigator.of(context).pop();
+              unawaited(_visits(stop));
+            },
       onAddToRoute: _routing
           ? null
           : () {
@@ -10565,6 +10860,10 @@ class _RideMapScreenState extends State<RideMapScreen>
   }
 
   Future<void> _showBikerPlace(BikerPlace place) async {
+    if (_activePassport != null) {
+      await _visits(place);
+      return;
+    }
     final savedPoi = _findSavedPersonalPoi(
       sourceNamespace: 'biker_cafe',
       sourceId: place.id,
@@ -10577,7 +10876,12 @@ class _RideMapScreenState extends State<RideMapScreen>
       data: MapPlaceSheetData(
         title: place.name,
         subtitle: place.address.isEmpty ? null : place.address,
-        kind: MapPlaceKind.cafe,
+        kind: place.isCafe ? MapPlaceKind.cafe : MapPlaceKind.discovery,
+        statusLine: place.archived
+            ? 'Archive · may have closed${_stampDescription(place.id)}'
+            : _visited(place.id)
+            ? 'Visited ${displayDay(context, _lastVisit(place.id)!)}'
+            : null,
         latitude: place.point.latitude,
         longitude: place.point.longitude,
         attribution: place.source,
@@ -10586,7 +10890,8 @@ class _RideMapScreenState extends State<RideMapScreen>
         sourceId: place.id,
         sourceNamespace: 'biker_cafe',
       ),
-      onNavigate: _routing
+      onVisits: _passports == null ? null : () => _visits(place),
+      onNavigate: _routing || place.archived
           ? null
           : () => unawaited(_addBikerPlaceToRoute(place)),
       onToggleSave: (save) => _toggleSaveFromPlaceSheet(
@@ -10595,7 +10900,9 @@ class _RideMapScreenState extends State<RideMapScreen>
         name: place.name,
         latitude: place.point.latitude,
         longitude: place.point.longitude,
-        category: PersonalPoiCategory.cafe,
+        category: place.isCafe
+            ? PersonalPoiCategory.cafe
+            : PersonalPoiCategory.meetup,
         notes: place.address.isEmpty ? null : place.address,
         sourceNamespace: 'biker_cafe',
         sourceId: place.id,
@@ -10920,6 +11227,13 @@ class _RideMapScreenState extends State<RideMapScreen>
                   key: 'home-ride-library',
                 ),
             ],
+            if (host != null && !widget.isNavigating)
+              _menuEntry(
+                _MapAction.passports,
+                Icons.beenhere_outlined,
+                'Passports',
+                key: 'menu-passports',
+              ),
             _menuEntry(
               _MapAction.myPlaces,
               Icons.bookmarks_outlined,
@@ -10980,6 +11294,8 @@ class _RideMapScreenState extends State<RideMapScreen>
         await _loadDemoRoute();
       case _MapAction.circularRide:
         await _planCircularRide();
+      case _MapAction.passports:
+        await _openPassports();
       case _MapAction.myPlaces:
         await _openMyPlacesSheet();
       case _MapAction.saveCurrentSpot:
@@ -12125,6 +12441,7 @@ enum _MapAction {
   importGpx,
   loadDemo,
   circularRide,
+  passports,
   myPlaces,
   saveCurrentSpot,
   discoveryLayers,

@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'motorcycle_discovery.dart';
@@ -10,6 +11,19 @@ class DiscoveryLayerPreferences {
     this.bikerCafesVisible,
     this.fuelStationsVisible,
   );
+
+  // The map and Settings have separate sheets but share the same cache.
+  static const _archiveKey = 'map_layer_brew_2026';
+  static final _archiveChanges = ValueNotifier<int>(0);
+  static ValueListenable<int> get archiveChanges => _archiveChanges;
+
+  bool get showArchive => _preferences.getBool(_archiveKey) ?? false;
+  Future<void> setArchive(bool enabled) async {
+    if (!await _preferences.setBool(_archiveKey, enabled)) {
+      throw StateError('The archive layer choice was not saved.');
+    }
+    _archiveChanges.value++;
+  }
 
   static const bikerCafesKey = 'map_layer_biker_cafes_visible';
 

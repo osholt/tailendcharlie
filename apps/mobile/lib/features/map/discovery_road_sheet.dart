@@ -18,6 +18,8 @@ class DiscoveryRoadSheet extends StatelessWidget {
     required this.feature,
     this.onAddToRoute,
     this.onSuggestCorrection,
+    this.onVisits,
+    this.visitLabel,
     this.onOpenLink,
   });
 
@@ -26,6 +28,8 @@ class DiscoveryRoadSheet extends StatelessWidget {
   /// Null while a route is already being calculated, which disables the action.
   final VoidCallback? onAddToRoute;
   final VoidCallback? onSuggestCorrection;
+  final VoidCallback? onVisits;
+  final String? visitLabel;
   final void Function(String url)? onOpenLink;
 
   static Future<void> show(
@@ -33,6 +37,8 @@ class DiscoveryRoadSheet extends StatelessWidget {
     required MotorcycleDiscoveryFeature feature,
     VoidCallback? onAddToRoute,
     VoidCallback? onSuggestCorrection,
+    VoidCallback? onVisits,
+    String? visitLabel,
     void Function(String url)? onOpenLink,
   }) => showModalBottomSheet<void>(
     context: context,
@@ -42,6 +48,8 @@ class DiscoveryRoadSheet extends StatelessWidget {
       feature: feature,
       onAddToRoute: onAddToRoute,
       onSuggestCorrection: onSuggestCorrection,
+      onVisits: onVisits,
+      visitLabel: visitLabel,
       onOpenLink: onOpenLink,
     ),
   );
@@ -174,6 +182,12 @@ class DiscoveryRoadSheet extends StatelessWidget {
                       icon: const Icon(Icons.add_road),
                       label: const Text('Add to route via here'),
                     ),
+                    if (onVisits != null)
+                      TextButton.icon(
+                        onPressed: onVisits,
+                        icon: const Icon(Icons.beenhere_outlined),
+                        label: Text(visitLabel ?? 'Visits and photos'),
+                      ),
                     TextButton.icon(
                       onPressed: onSuggestCorrection,
                       icon: const Icon(Icons.edit_location_alt_outlined),

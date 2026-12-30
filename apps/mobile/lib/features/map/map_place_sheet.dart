@@ -114,6 +114,7 @@ class MapPlaceSheet extends StatefulWidget {
     this.onToggleSave,
     this.onSubmitPublicSuggestion,
     this.onShareWithGroup,
+    this.onVisits,
     this.onEdit,
     this.onDelete,
     this.onOpenLink,
@@ -134,6 +135,8 @@ class MapPlaceSheet extends StatefulWidget {
   onSubmitPublicSuggestion;
   final VoidCallback? onShareWithGroup;
 
+  final VoidCallback? onVisits;
+
   /// Personal places only.
   final VoidCallback? onEdit;
 
@@ -153,6 +156,7 @@ class MapPlaceSheet extends StatefulWidget {
     Future<void> Function(MapPlaceSuggestion suggestion)?
     onSubmitPublicSuggestion,
     VoidCallback? onShareWithGroup,
+    VoidCallback? onVisits,
     VoidCallback? onEdit,
     VoidCallback? onDelete,
     void Function(String url)? onOpenLink,
@@ -176,6 +180,7 @@ class MapPlaceSheet extends StatefulWidget {
         onToggleSave: onToggleSave,
         onSubmitPublicSuggestion: onSubmitPublicSuggestion,
         onShareWithGroup: closing(onShareWithGroup),
+        onVisits: closing(onVisits),
         onEdit: closing(onEdit),
         onDelete: closing(onDelete),
         onOpenLink: onOpenLink,
@@ -274,6 +279,13 @@ class _MapPlaceSheetState extends State<MapPlaceSheet> {
     final theme = Theme.of(context);
     final url = data.externalUrl;
     final more = [
+      if (widget.onVisits case final visits?)
+        _MoreAction(
+          key: const Key('place-visits'),
+          icon: Icons.beenhere_outlined,
+          label: 'Visits and photos',
+          onTap: visits,
+        ),
       // The rider's own copy first. What is sent to the public map comes after
       // it, so the two are not taken for each other.
       if (data.kind == MapPlaceKind.personal) ...[
