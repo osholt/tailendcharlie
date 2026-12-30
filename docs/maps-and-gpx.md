@@ -5,6 +5,18 @@ and rendered locally. The production map path uses the open-source MapLibre
 Native SDK on both iOS and Android. It does not depend on Apple Maps and it does
 not bulk-download from the public OpenStreetMap tile servers.
 
+## Sharing a Club GPX
+
+From the route library, route options or a touring day, choose **Club GPX**
+to share a single file. It includes the full track, separate stop waypoints
+and a route with at most 30 route points by default. For riders who want to
+follow the planned roads exactly, use the track. A satnav that recalculates
+between route points can choose different roads.
+
+The file includes precise coordinates, including the start and finish.
+Review these before sharing a recorded ride. If the share sheet fails, the
+app reports the error and leaves the clipboard untouched.
+
 ## Personal ride heatmap stays on the phone
 
 The map layer menu can show **Personal rides heatmap**. It is on by default

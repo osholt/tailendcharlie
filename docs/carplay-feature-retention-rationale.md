@@ -64,6 +64,7 @@ Authoritative Apple sources:
 | Clock | CarPlay's persistent system clock | The information is always present, so drawing a second clock would add no capability and would violate the root-view rule. |
 | Marker and TEC warnings | Ride rows and time-bounded `CPNavigationAlert` for active safety events | Keeps the information without disguising group events as road manoeuvres. |
 | Route planning and route preview | Search, `CPTrip` choices and Apple's trip-preview UI | Keeps route selection and makes the explicit Go decision host-owned. |
+| Skip stop and Rejoin route | The Ride list offers available actions during guidance. An off-route alert can also offer Rejoin. | The phone checks the route before acting. A skip applies to this rider alone. |
 | Free roam and ride recording | System action starts free roam; navigation cancellation remains separate from ride lifecycle | Projection changes do not end or suppress ride recording. |
 
 ## Interpretation rule

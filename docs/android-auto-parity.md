@@ -25,7 +25,8 @@ versioned V2 snapshot via `projectAndroidAutoNavigationV2(...)`:
   locale, camera follow, bounded actions, optional alert
 - host events parsed by `AndroidAutoNavigationHostEvent.tryParse`:
   `started`, `stopped`, `externalDestination`, `autoDriveEnabled`,
-  `rerouteRequested`, `arrived`, `restorationAcknowledged`
+  `rerouteRequested`, `arrived`, `restorationAcknowledged`,
+  `skipNextStopRequested`, `rejoinRouteRequested`
 
 `active_ride_shell.dart` is the current Dart owner of that projection.
 
@@ -110,7 +111,8 @@ declarations into `src/main`.
 2. Run the existing Kotlin contract tests:
    `AndroidAutoNavigationProjectionTest`, `AndroidAutoNavigationCoordinatorTest`,
    `AndroidAutoManeuverFactoryTest`, `AndroidAutoNavigationIntentTest`,
-   `AndroidAutoChannelContractTest`, `ProjectedMapRendererTest`.
+   `AndroidAutoChannelContractTest`, `AndroidAutoCockpitActionTest`,
+   `ProjectedMapRendererTest`.
 3. Run the Dart fixture test
    `apps/mobile/test/services/android_auto_navigation_projection_test.dart`
    against `test/fixtures/android_auto_navigation_v2.json`.
@@ -119,7 +121,10 @@ declarations into `src/main`.
    round-trip through `AndroidAutoNavigationHostEvent.tryParse`.
 5. On the Desktop Head Unit, exercise compact, standard, and ultrawide
    configurations, day/night, touch and rotary, parked and driving, cluster
-   emulation, process recreation, and reconnect.
+   emulation, process recreation, and reconnect. With an intermediate stop
+   ahead, go off route and check that Rejoin and Skip stop fit in the
+   four-action strip. Verify that a personal skip leaves the shared route
+   unchanged and that returning to the route removes Rejoin.
 6. Repeat on a physical Android Auto phone and head unit: phone locked,
    another navigation app, radio / music / calls, network loss, UK and France
    routes, solo / group / free-roam recording.
