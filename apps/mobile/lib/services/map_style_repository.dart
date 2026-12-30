@@ -3,6 +3,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:http/http.dart' as http;
 import 'package:path/path.dart' as path;
 import 'package:path_provider/path_provider.dart';
@@ -77,6 +78,47 @@ class MapStyleRepository {
   // regions keep their provider namespace; only this small style cache rotates.
   static const _styleCacheVersion = 3;
 
+  // Process-wide in-memory cache of normalised styles keyed by basemap config.
+  // Allows route preview sheets to mount MapLibre on frame 0 without re-reading
+  // or re-parsing the ~300 KB style JSON from disk on every open.
+  static final Map<String, ({String style, DateTime storedAt})>
+  _configMemoryCache = {};
+
+  /// Returns a freshly resolved style JSON synchronously if this process has
+  /// already loaded [configuration], or null on a cold start.
+  static String? cachedStyleFor(
+    BasemapConfiguration configuration, {
+    Duration maxAge = const Duration(hours: 24),
+  }) {
+    if (!configuration.usesMapLibre) return null;
+    final entry = _configMemoryCache[_configCacheKey(configuration)];
+    if (entry == null) return null;
+    if (DateTime.now().difference(entry.storedAt) >= maxAge) return null;
+    return entry.style;
+  }
+
+  /// Clears the in-memory style cache (used in tests for cold-start assertions).
+  @visibleForTesting
+  static void clearMemoryCache() => _configMemoryCache.clear();
+
+  static String _configCacheKey(BasemapConfiguration configuration) {
+    final lightVariant =
+        configuration.styleUrl == BasemapConfiguration.defaultLightStyleUrl
+        ? configuration.restrainedLightStyle
+        : true;
+    return '$_styleCacheVersion:${configuration.styleUrl}:$lightVariant';
+  }
+
+  static void _rememberInMemory(
+    BasemapConfiguration configuration,
+    String style,
+  ) {
+    _configMemoryCache[_configCacheKey(configuration)] = (
+      style: style,
+      storedAt: DateTime.now(),
+    );
+  }
+
   MapStyleRepository({
     required this.directory,
     required this.configuration,
@@ -119,6 +161,7 @@ class MapStyleRepository {
     final cachedStyle = await _readValid(cached);
     if (cachedStyle != null &&
         DateTime.now().difference(await cached.lastModified()) < refreshAfter) {
+      _rememberInMemory(configuration, cachedStyle);
       return MapStyleResolution(cachedStyle, MapStyleOutcome.cached);
     }
     try {
@@ -130,12 +173,14 @@ class MapStyleRepository {
         if (await cached.exists()) await cached.delete();
         await temporary.rename(cached.path);
       }
+      _rememberInMemory(configuration, style);
       return MapStyleResolution(style, MapStyleOutcome.live);
     } on Object catch (error) {
       // A stale cached style is still a real basemap, so it is reported as one.
       // Only the case with nothing to fall back on is a failure, and it is
       // named rather than dressed up as a map (#281).
       if (cachedStyle != null) {
+        _rememberInMemory(configuration, cachedStyle);
         return MapStyleResolution(
           cachedStyle,
           MapStyleOutcome.cached,

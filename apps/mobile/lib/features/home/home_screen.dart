@@ -1170,6 +1170,7 @@ class _HomeScreenState extends State<HomeScreen> {
         searchService: _destinationPlanner.searchService,
         currentLocation: _position,
         offerCoordinationChoice: true,
+        loadStyleAlternatives: true,
         confirmLabel: (plan) => plan.isGroup ? 'Create group ride' : 'Start',
       ),
       distanceUnit: widget.distanceUnits.value,

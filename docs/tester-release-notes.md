@@ -38,6 +38,31 @@ permissions by design.
 - ...
 ```
 
+## iOS build 109 / Android build 109 — 1.0.1 — December 2026
+
+Adds 42-language app localisations and multilingual spoken guidance, cost-optimised planned fuel stops with backup stations, clickable Direct / Flowing / Twisty route alternatives on the plan map, faster route previews, and a refreshed website and browser planner.
+
+### What to test
+
+1. **App language & spoken guidance** — open **Settings → Language**, switch between languages (including Arabic RTL and non-English European/Asian languages), and check turn prompts and voice selection.
+2. **Clickable Direct / Flowing / Twisty routes** — search a destination and compare the **Direct**, **Flowing**, and **Twisty** cards (duration, distance, and `°/km` bendiness) or tap alternative route lines and callout pills directly on the map.
+3. **Open with sheet** — tap **Open with** on a planned route and verify the obsidian layout and the new **Back** button.
+4. **Planned fuel stops with backups** — open **Planned fuel stops** in Route Insights, switch between *Save on fuel*, *Balanced*, and *Min detour*, inspect the contingency backup stations, add stops to the route, and export a Club GPX.
+5. **Website & browser planner** — test planned fuel stops, bike profile routing, 74-country border briefs, saved places, and Club GPX export at `tailendcharlie.app/planner.html`.
+
+### Added & improved
+
+- **42 languages across all 74 reviewed countries**: bundled UI translations, searchable **Settings → Language** picker, RTL support for Arabic, Valhalla turn-language requests, native-language TTS voice selection, and 43 iOS `CFBundleLocalizations` entries.
+- **Cost-optimised planned fuel stops**: range-based planning for solo or shared group ranges, reserve protection, live fuel/EV pricing, contingency backup stops, explicit remote-stretch warnings, one-tap route insertion, and optional backup GPX waypoints.
+- **Route setup & clickable alternatives**: Direct, Flowing, and Twisty routes load in parallel as selectable map lines, floating pills, and side-by-side cards with prominent bendiness metrics; in-memory MapLibre style caching removes repeat preview load delays; **Open with** sheet uses the obsidian design with a back button; cleaner itinerary, party, and route-options cards.
+- **Website & browser planner redesign**: replaced the old dark-glow homepage and planner styling with a UK direction-sign / road-book theme, brought the web planner to parity with mobile (planned fuel stops, bike profile, 74-country border notes, mountain passes, saved places, Club GPX), and fixed five pre-existing planner storage and GPX bugs.
+
+### Known limitations
+
+- Live helmet audio wake tone, iOS call-channel prompts, and physical CarPlay / Android Auto head-unit checks still require on-bike hardware validation.
+- Crash & tip-over detection remains disabled until native motion-sensor calibration is wired.
+- Website privacy policy updates (covering local browser storage for bike/fuel/places and coarse grid fuel-price queries) await operator sign-off before public web deploy.
+
 ## iOS build 108 / Android build 108 — 1.0.1 — December 2026
 
 Major rider-experience update with decluttered gloves-on chrome, bike-aware

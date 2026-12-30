@@ -8,6 +8,7 @@ import 'package:maplibre_gl/maplibre_gl.dart' as ml;
 
 import 'map_camera_guard.dart';
 
+import '../../app/tec_theme.dart';
 import '../../domain/imported_route.dart';
 import '../../services/basemap_configuration.dart';
 import '../../services/map_style_repository.dart';
@@ -41,6 +42,120 @@ class RoutePreviewPin {
   /// Whether a drag that begins on this pin, while drawing, moves the pin
   /// rather than the line under it: a plan's named places (#891).
   final bool draggable;
+}
+
+/// One selectable route alternative drawn on the preview canvas (for example
+/// Direct, Flowing, or Twisty), paired with a compact Google Maps-style pill.
+class RoutePreviewAlternativeLine {
+  const RoutePreviewAlternativeLine({
+    required this.id,
+    required this.label,
+    required this.paths,
+    this.anchorPoint,
+    this.selected = false,
+  });
+
+  final String id;
+  final String label;
+  final List<List<GeoPoint>> paths;
+  final GeoPoint? anchorPoint;
+  final bool selected;
+}
+
+/// Picks a representative point along [paths] for a floating route pill,
+/// preferring a point well separated from [avoidPoints] so callout pills for
+/// parallel alternatives do not stack on top of each other.
+GeoPoint? alternativeAnchorPoint(
+  List<List<GeoPoint>> paths, {
+  List<GeoPoint> avoidPoints = const [],
+}) {
+  List<GeoPoint>? longest;
+  for (final path in paths) {
+    if (path.length >= 2 && (longest == null || path.length > longest.length)) {
+      longest = path;
+    }
+  }
+  if (longest == null || longest.isEmpty) return null;
+  if (longest.length == 1) return longest.first;
+  // Interpolate by cumulative polyline distance so even sparse 2- or 3-point
+  // routes produce interior anchor points well away from start/finish pins.
+  final cumulative = <double>[0.0];
+  for (var i = 1; i < longest.length; i += 1) {
+    final dLat = longest[i].latitude - longest[i - 1].latitude;
+    final dLon = longest[i].longitude - longest[i - 1].longitude;
+    cumulative.add(cumulative.last + math.sqrt(dLat * dLat + dLon * dLon));
+  }
+  final total = cumulative.last;
+  GeoPoint pointAtFraction(double fraction) {
+    if (total <= 0) return longest![longest.length ~/ 2];
+    final target = total * fraction;
+    for (var i = 1; i < longest!.length; i += 1) {
+      if (cumulative[i] >= target) {
+        final segLen = cumulative[i] - cumulative[i - 1];
+        final t = segLen <= 0 ? 0.0 : (target - cumulative[i - 1]) / segLen;
+        return GeoPoint(
+          latitude:
+              longest[i - 1].latitude +
+              (longest[i].latitude - longest[i - 1].latitude) * t,
+          longitude:
+              longest[i - 1].longitude +
+              (longest[i].longitude - longest[i - 1].longitude) * t,
+        );
+      }
+    }
+    return longest[longest.length ~/ 2];
+  }
+
+  const fractions = [0.5, 0.35, 0.65, 0.25, 0.75];
+  var best = pointAtFraction(0.5);
+  var bestMinDistSq = -1.0;
+  for (final fraction in fractions) {
+    final candidate = pointAtFraction(fraction);
+    if (avoidPoints.isEmpty) return candidate;
+    var minDistSq = double.infinity;
+    for (final other in avoidPoints) {
+      final dLat = candidate.latitude - other.latitude;
+      final dLon = candidate.longitude - other.longitude;
+      final distSq = dLat * dLat + dLon * dLon;
+      if (distSq < minDistSq) minDistSq = distSq;
+    }
+    if (minDistSq > bestMinDistSq) {
+      bestMinDistSq = minDistSq;
+      best = candidate;
+    }
+  }
+  return best;
+}
+
+/// Returns the [RoutePreviewAlternativeLine.id] of the closest unselected
+/// alternative polyline within [radius] pixels of [tap], or null.
+String? hitTestAlternativeLine(
+  List<RoutePreviewAlternativeLine> alternatives,
+  Map<String, List<List<math.Point<num>>>> screenPaths,
+  math.Point<num> tap, {
+  required double radius,
+}) {
+  String? closestId;
+  var closestDistance = double.infinity;
+  for (final alt in alternatives) {
+    if (alt.selected) continue;
+    final paths = screenPaths[alt.id];
+    if (paths == null) continue;
+    for (final screens in paths) {
+      for (var i = 1; i < screens.length; i += 1) {
+        final distance = _pointToSegmentDistance(
+          tap,
+          screens[i - 1],
+          screens[i],
+        );
+        if (distance < closestDistance) {
+          closestDistance = distance;
+          closestId = alt.id;
+        }
+      }
+    }
+  }
+  return closestDistance <= radius ? closestId : null;
 }
 
 /// The pin a drawing drag that began at [tap] takes hold of, if any.
@@ -124,11 +239,13 @@ class ResolvedRouteMapPreview extends StatefulWidget {
     required this.paths,
     required this.basemapConfiguration,
     this.referencePaths = const [],
+    this.alternativeLines = const [],
     this.pins = const [],
     this.mapStyleString,
     this.lineColor = '#3478F6',
     this.onPointTap,
     this.onPinTap,
+    this.onAlternativeTap,
     this.onControllerReady,
     this.onStyleReady,
     this.reshapeEnabled = false,
@@ -145,12 +262,14 @@ class ResolvedRouteMapPreview extends StatefulWidget {
 
   final List<List<GeoPoint>> paths;
   final List<List<GeoPoint>> referencePaths;
+  final List<RoutePreviewAlternativeLine> alternativeLines;
   final List<RoutePreviewPin> pins;
   final BasemapConfiguration basemapConfiguration;
   final String? mapStyleString;
   final String lineColor;
   final ValueChanged<int>? onPointTap;
   final ValueChanged<RoutePreviewPin>? onPinTap;
+  final ValueChanged<String>? onAlternativeTap;
   final bool reshapeEnabled;
   final bool preserveCameraOnUpdate;
   final EdgeInsets fitPadding;
@@ -174,6 +293,7 @@ class ResolvedRouteMapPreview extends StatefulWidget {
 
 class _ResolvedRouteMapPreviewState extends State<ResolvedRouteMapPreview> {
   static const _routeSource = 'route-preview-lines';
+  static const _alternativeRouteSource = 'route-preview-alternative-lines';
   static const _referenceRouteSource = 'route-preview-reference-lines';
   static const _pinSource = 'route-preview-pins';
   ml.MapLibreMapController? _controller;
@@ -181,6 +301,7 @@ class _ResolvedRouteMapPreviewState extends State<ResolvedRouteMapPreview> {
   bool _initialFitComplete = false;
   bool _initialFitInProgress = false;
   List<GeoPoint> _discoveryViewport = const [];
+  Map<String, Offset> _alternativePillOffsets = const {};
   List<RoutePreviewPin> get _visiblePins => visibleRoutePreviewPins(
     widget.pins,
     zoom: _controller?.cameraPosition?.zoom ?? 13,
@@ -194,10 +315,21 @@ class _ResolvedRouteMapPreviewState extends State<ResolvedRouteMapPreview> {
   int _reshapeUpdate = 0;
   bool _reshapeAccepted = false;
   Offset? _latestReshapePosition;
-  late final Future<String> _style = _resolveStyle();
+  late final String? _immediateStyle =
+      widget.mapStyleString ??
+      MapStyleRepository.cachedStyleFor(widget.basemapConfiguration);
+  late final Future<String>? _style = _immediateStyle != null
+      ? null
+      : _resolveStyle();
+
+  List<List<GeoPoint>> get _unselectedAlternativePaths => [
+    for (final alt in widget.alternativeLines)
+      if (!alt.selected) ...alt.paths,
+  ];
 
   List<GeoPoint> get _points => routePreviewFramingPoints([
     ...widget.referencePaths,
+    ..._unselectedAlternativePaths,
     ...widget.paths,
   ], widget.pins);
 
@@ -222,6 +354,10 @@ class _ResolvedRouteMapPreviewState extends State<ResolvedRouteMapPreview> {
               oldWidget.referencePaths,
               widget.referencePaths,
             ) ||
+            !_samePreviewAlternatives(
+              oldWidget.alternativeLines,
+              widget.alternativeLines,
+            ) ||
             !_samePreviewPins(oldWidget.pins, widget.pins))) {
       unawaited(
         _syncAndFit(
@@ -235,6 +371,10 @@ class _ResolvedRouteMapPreviewState extends State<ResolvedRouteMapPreview> {
   Widget build(BuildContext context) {
     final points = _points;
     final initial = points.firstOrNull;
+    final immediate = _immediateStyle;
+    if (immediate != null) {
+      return _buildMapStack(context, immediate, initial);
+    }
     return FutureBuilder<String>(
       future: _style,
       builder: (context, snapshot) {
@@ -245,129 +385,160 @@ class _ResolvedRouteMapPreviewState extends State<ResolvedRouteMapPreview> {
             child: Center(child: CircularProgressIndicator()),
           );
         }
-        return Stack(
-          children: [
-            Positioned.fill(
-              child: ml.MapLibreMap(
-                key: const Key('resolved-route-map-preview'),
-                styleString: style,
-                initialCameraPosition: ml.CameraPosition(
-                  target: ml.LatLng(
-                    initial?.latitude ?? 54.5,
-                    initial?.longitude ?? -3.2,
-                  ),
-                  zoom: initial == null ? 5 : 13,
-                ),
-                onMapCreated: (controller) {
-                  _controller = controller;
-                  widget.onControllerReady?.call(controller);
-                },
-                onStyleLoadedCallback: () => unawaited(_prepareStyle()),
-                onMapIdle: () => unawaited(_onMapIdle()),
-                onMapClick: widget.onPointTap == null && widget.onPinTap == null
-                    ? null
-                    : (point, _) => unawaited(_handlePointTap(point)),
-                featureTapsTriggersMapClick: true,
-                gestureRecognizers: embeddedMapGestureRecognizers,
-                logoEnabled: false,
-                // The native compass defaults to top-right, underneath this
-                // preview's zoom control. Use the app-owned control below so
-                // it remains visible and tappable in drawing mode too (#671).
-                compassEnabled: false,
-                minMaxZoomPreference: ml.MinMaxZoomPreference(
-                  3,
-                  widget.basemapConfiguration.maximumNativeZoom.toDouble(),
-                ),
-              ),
-            ),
-            if (widget.reshapeEnabled)
-              Positioned.fill(
-                child: GestureDetector(
-                  key: const Key('route-preview-reshape-surface'),
-                  behavior: HitTestBehavior.opaque,
-                  onPanStart: _beginReshape,
-                  onPanUpdate: _updateReshape,
-                  onPanEnd: (_) => _endReshape(),
-                  onPanCancel: _endReshape,
-                  onTapUp: (details) => unawaited(
-                    _handlePointTap(_platformPoint(details.localPosition)),
-                  ),
-                ),
-              ),
-            Positioned(
-              left: 8,
-              top: 64,
-              child: Material(
-                color: const Color(0xD9182029),
-                shape: const CircleBorder(),
-                child: IconButton(
-                  key: const Key('route-preview-fit-route'),
-                  tooltip: 'Fit the whole route',
-                  onPressed: _fit,
-                  color: Colors.white,
-                  icon: const Icon(Icons.fit_screen),
-                ),
-              ),
-            ),
-            Positioned(
-              left: 8,
-              top: 8,
-              child: Material(
-                color: const Color(0xD9182029),
-                shape: const CircleBorder(),
-                child: IconButton(
-                  key: const Key('route-preview-north-up'),
-                  tooltip: 'Reset map to north',
-                  onPressed: () => unawaited(_resetNorth()),
-                  color: Colors.white,
-                  icon: const Icon(Icons.explore_outlined),
-                ),
-              ),
-            ),
-            if (widget.referencePaths.isNotEmpty)
-              const Positioned(
-                right: 8,
-                top: 8,
-                child: _RouteComparisonLegend(),
-              ),
-            Positioned(
-              right: 8,
-              top: widget.referencePaths.isEmpty ? 8 : 66,
-              child: RoutePreviewZoomControls(
-                onZoomIn: () => unawaited(_zoomBy(1)),
-                onZoomOut: () => unawaited(_zoomBy(-1)),
-              ),
-            ),
-            if (widget.reshapeEnabled)
-              const Positioned(
-                left: 58,
-                right: 58,
-                bottom: 10,
-                child: IgnorePointer(
-                  child: DecoratedBox(
-                    decoration: BoxDecoration(
-                      color: Color(0xE61A2029),
-                      borderRadius: BorderRadius.all(Radius.circular(18)),
-                    ),
-                    child: Padding(
-                      padding: EdgeInsets.symmetric(
-                        horizontal: 12,
-                        vertical: 7,
-                      ),
-                      child: Text(
-                        'Drag route, handle or stop · +/− zoom · Finish drawing to pan',
-                        textAlign: TextAlign.center,
-                        style: TextStyle(color: Colors.white, fontSize: 12),
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-          ],
-        );
+        return _buildMapStack(context, style, initial);
       },
     );
   }
+
+  Widget _buildMapStack(
+    BuildContext context,
+    String style,
+    GeoPoint? initial,
+  ) => LayoutBuilder(
+    builder: (context, constraints) => Stack(
+      children: [
+        Positioned.fill(
+          child: ml.MapLibreMap(
+            key: const Key('resolved-route-map-preview'),
+            styleString: style,
+            initialCameraPosition: ml.CameraPosition(
+              target: ml.LatLng(
+                initial?.latitude ?? 54.5,
+                initial?.longitude ?? -3.2,
+              ),
+              zoom: initial == null ? 5 : 13,
+            ),
+            onMapCreated: (controller) {
+              _controller = controller;
+              widget.onControllerReady?.call(controller);
+            },
+            onStyleLoadedCallback: () => unawaited(_prepareStyle()),
+            onMapIdle: () => unawaited(_onMapIdle()),
+            onMapClick:
+                widget.onPointTap == null &&
+                    widget.onPinTap == null &&
+                    widget.onAlternativeTap == null
+                ? null
+                : (point, _) => unawaited(_handlePointTap(point)),
+            featureTapsTriggersMapClick: true,
+            gestureRecognizers: embeddedMapGestureRecognizers,
+            logoEnabled: false,
+            // The native compass defaults to top-right, underneath this
+            // preview's zoom control. Use the app-owned control below so
+            // it remains visible and tappable in drawing mode too (#671).
+            compassEnabled: false,
+            minMaxZoomPreference: ml.MinMaxZoomPreference(
+              3,
+              widget.basemapConfiguration.maximumNativeZoom.toDouble(),
+            ),
+          ),
+        ),
+        if (!widget.reshapeEnabled &&
+            widget.alternativeLines.length > 1 &&
+            _alternativePillOffsets.isNotEmpty)
+          for (final alt in widget.alternativeLines)
+            if (_alternativePillOffsets[alt.id] case final offset?)
+              if (offset.dx > 8 &&
+                  offset.dx < constraints.maxWidth - 8 &&
+                  offset.dy > 8 &&
+                  offset.dy < constraints.maxHeight - 8)
+                Positioned(
+                  left: (offset.dx - 54).clamp(
+                    8.0,
+                    math.max(8.0, constraints.maxWidth - 136),
+                  ),
+                  top: (offset.dy - 16).clamp(
+                    8.0,
+                    math.max(8.0, constraints.maxHeight - 36),
+                  ),
+                  child: _AlternativeMapCalloutPill(
+                    key: Key('map-alternative-pill-${alt.id}'),
+                    label: alt.label,
+                    selected: alt.selected,
+                    onTap: widget.onAlternativeTap == null
+                        ? null
+                        : () => widget.onAlternativeTap!(alt.id),
+                  ),
+                ),
+        if (widget.reshapeEnabled)
+          Positioned.fill(
+            child: GestureDetector(
+              key: const Key('route-preview-reshape-surface'),
+              behavior: HitTestBehavior.opaque,
+              onPanStart: _beginReshape,
+              onPanUpdate: _updateReshape,
+              onPanEnd: (_) => _endReshape(),
+              onPanCancel: _endReshape,
+              onTapUp: (details) => unawaited(
+                _handlePointTap(_platformPoint(details.localPosition)),
+              ),
+            ),
+          ),
+        Positioned(
+          left: 8,
+          top: 64,
+          child: Material(
+            color: const Color(0xD9182029),
+            shape: const CircleBorder(),
+            child: IconButton(
+              key: const Key('route-preview-fit-route'),
+              tooltip: 'Fit the whole route',
+              onPressed: _fit,
+              color: Colors.white,
+              icon: const Icon(Icons.fit_screen),
+            ),
+          ),
+        ),
+        Positioned(
+          left: 8,
+          top: 8,
+          child: Material(
+            color: const Color(0xD9182029),
+            shape: const CircleBorder(),
+            child: IconButton(
+              key: const Key('route-preview-north-up'),
+              tooltip: 'Reset map to north',
+              onPressed: () => unawaited(_resetNorth()),
+              color: Colors.white,
+              icon: const Icon(Icons.explore_outlined),
+            ),
+          ),
+        ),
+        if (widget.referencePaths.isNotEmpty)
+          const Positioned(right: 8, top: 8, child: _RouteComparisonLegend()),
+        Positioned(
+          right: 8,
+          top: widget.referencePaths.isEmpty ? 8 : 66,
+          child: RoutePreviewZoomControls(
+            onZoomIn: () => unawaited(_zoomBy(1)),
+            onZoomOut: () => unawaited(_zoomBy(-1)),
+          ),
+        ),
+        if (widget.reshapeEnabled)
+          const Positioned(
+            left: 58,
+            right: 58,
+            bottom: 10,
+            child: IgnorePointer(
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  color: Color(0xE61A2029),
+                  borderRadius: BorderRadius.all(Radius.circular(18)),
+                ),
+                child: Padding(
+                  padding: EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+                  child: Text(
+                    'Drag route, handle or stop · +/− zoom · Finish drawing to pan',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(color: Colors.white, fontSize: 12),
+                  ),
+                ),
+              ),
+            ),
+          ),
+      ],
+    ),
+  );
 
   Future<String> _resolveStyle() async {
     final supplied = widget.mapStyleString;
@@ -402,6 +573,34 @@ class _ResolvedRouteMapPreviewState extends State<ResolvedRouteMapPreview> {
           lineWidth: 5,
           lineOpacity: 0.9,
           lineDasharray: [2, 2],
+          lineCap: 'round',
+          lineJoin: 'round',
+        ),
+        enableInteraction: false,
+      );
+      await controller.addGeoJsonSource(
+        _alternativeRouteSource,
+        _routeGeoJson(_unselectedAlternativePaths),
+      );
+      await controller.addLineLayer(
+        _alternativeRouteSource,
+        'route-preview-alternative-border',
+        const ml.LineLayerProperties(
+          lineColor: '#10151C',
+          lineWidth: 7.5,
+          lineOpacity: 0.85,
+          lineCap: 'round',
+          lineJoin: 'round',
+        ),
+        enableInteraction: false,
+      );
+      await controller.addLineLayer(
+        _alternativeRouteSource,
+        'route-preview-alternative-line',
+        const ml.LineLayerProperties(
+          lineColor: '#7A8A9E',
+          lineWidth: 4.5,
+          lineOpacity: 0.82,
           lineCap: 'round',
           lineJoin: 'round',
         ),
@@ -516,11 +715,11 @@ class _ResolvedRouteMapPreviewState extends State<ResolvedRouteMapPreview> {
       _styleReady = true;
       await _syncAndFit(fit: false);
       // MapLibre can report the style before the native view has its final
-      // dimensions. Fitting in that instant leaves long routes at the initial
-      // point zoom. Give layout one frame, then keep onMapIdle as a second safe
-      // opportunity; the guard ensures this happens only once (#543).
-      await Future<void>.delayed(const Duration(milliseconds: 100));
+      // dimensions. Waiting one frame keeps initial framing snappy while
+      // onMapIdle remains a second safe opportunity (#543).
+      await WidgetsBinding.instance.endOfFrame;
       await _fitInitialRoute();
+      await _refreshAlternativePillOffsets();
     } on Object catch (error) {
       if (kDebugMode) debugPrint('Could not prepare route preview map: $error');
     }
@@ -541,11 +740,16 @@ class _ResolvedRouteMapPreviewState extends State<ResolvedRouteMapPreview> {
         _routeGeoJson(widget.referencePaths),
       );
       await controller.setGeoJsonSource(
+        _alternativeRouteSource,
+        _routeGeoJson(_unselectedAlternativePaths),
+      );
+      await controller.setGeoJsonSource(
         _routeSource,
         _routeGeoJson(widget.paths),
       );
       await controller.setGeoJsonSource(_pinSource, _pinGeoJson());
       if (fit) await _fit();
+      await _refreshAlternativePillOffsets();
     } on Object catch (error) {
       if (kDebugMode) debugPrint('Could not refresh route preview map: $error');
     } finally {
@@ -602,8 +806,47 @@ class _ResolvedRouteMapPreviewState extends State<ResolvedRouteMapPreview> {
         ),
       ];
       await controller.setGeoJsonSource(_pinSource, _pinGeoJson());
+      await _refreshAlternativePillOffsets();
     } on Object catch (error) {
       if (kDebugMode) debugPrint('Could not refresh discovery pins: $error');
+    }
+  }
+
+  Future<void> _refreshAlternativePillOffsets() async {
+    final controller = _controller;
+    if (controller == null || !_styleReady || !mounted) return;
+    final lines = widget.alternativeLines;
+    if (lines.length <= 1) {
+      if (_alternativePillOffsets.isNotEmpty) {
+        setState(() => _alternativePillOffsets = const {});
+      }
+      return;
+    }
+    final anchors = <(String id, GeoPoint point)>[];
+    final placed = <GeoPoint>[];
+    for (final alt in lines) {
+      final anchor =
+          alt.anchorPoint ??
+          alternativeAnchorPoint(alt.paths, avoidPoints: placed);
+      if (anchor != null) {
+        anchors.add((alt.id, anchor));
+        placed.add(anchor);
+      }
+    }
+    if (anchors.isEmpty) return;
+    try {
+      final screens = await controller.toScreenLocationBatch(
+        anchors.map((a) => ml.LatLng(a.$2.latitude, a.$2.longitude)),
+      );
+      if (!mounted || controller != _controller) return;
+      final scale = _platformPixelScale;
+      final next = <String, Offset>{
+        for (var i = 0; i < anchors.length && i < screens.length; i += 1)
+          anchors[i].$1: Offset(screens[i].x / scale, screens[i].y / scale),
+      };
+      setState(() => _alternativePillOffsets = next);
+    } on Object {
+      // Ignore projection races while camera is still attaching.
     }
   }
 
@@ -685,6 +928,41 @@ class _ResolvedRouteMapPreviewState extends State<ResolvedRouteMapPreview> {
       }
       if (closest >= 0 && closestDistance <= 36 * _platformPixelScale) {
         pinCallback(interactivePins[closest]);
+        return;
+      }
+    }
+
+    final altCallback = widget.onAlternativeTap;
+    final unselectedAlternatives = widget.alternativeLines
+        .where((alt) => !alt.selected)
+        .toList(growable: false);
+    if (altCallback != null && unselectedAlternatives.isNotEmpty) {
+      final screenPaths = <String, List<List<math.Point<num>>>>{};
+      for (final alt in unselectedAlternatives) {
+        final projected = <List<math.Point<num>>>[];
+        for (final path in alt.paths) {
+          if (path.length < 2) continue;
+          // Sample long lines to keep screen projection responsive.
+          final step = math.max(1, (path.length / 80).ceil());
+          final sampled = <GeoPoint>[
+            for (var i = 0; i < path.length; i += step) path[i],
+            if ((path.length - 1) % step != 0) path.last,
+          ];
+          final screens = await controller.toScreenLocationBatch(
+            sampled.map((p) => ml.LatLng(p.latitude, p.longitude)),
+          );
+          projected.add(screens);
+        }
+        screenPaths[alt.id] = projected;
+      }
+      final hitId = hitTestAlternativeLine(
+        unselectedAlternatives,
+        screenPaths,
+        tap,
+        radius: 28 * _platformPixelScale,
+      );
+      if (hitId != null) {
+        altCallback(hitId);
         return;
       }
     }
@@ -1037,6 +1315,65 @@ bool _samePreviewPaths(
     }
   }
   return true;
+}
+
+bool _samePreviewAlternatives(
+  List<RoutePreviewAlternativeLine> first,
+  List<RoutePreviewAlternativeLine> second,
+) {
+  if (first.length != second.length) return false;
+  for (var i = 0; i < first.length; i += 1) {
+    if (first[i].id != second[i].id ||
+        first[i].label != second[i].label ||
+        first[i].selected != second[i].selected ||
+        !_samePreviewPaths(first[i].paths, second[i].paths)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+class _AlternativeMapCalloutPill extends StatelessWidget {
+  const _AlternativeMapCalloutPill({
+    super.key,
+    required this.label,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final String label;
+  final bool selected;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) => Material(
+    color: selected ? const Color(0xF23478F6) : const Color(0xE6182029),
+    elevation: selected ? 4 : 2,
+    shape: RoundedRectangleBorder(
+      borderRadius: BorderRadius.circular(16),
+      side: BorderSide(
+        color: selected ? Colors.white : const Color(0xFF7A8A9E),
+        width: selected ? 1.5 : 1,
+      ),
+    ),
+    clipBehavior: Clip.antiAlias,
+    child: InkWell(
+      onTap: onTap,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+        child: Text(
+          label,
+          maxLines: 1,
+          softWrap: false,
+          style: TextStyle(
+            color: selected ? Colors.white : TecColors.text,
+            fontSize: 12,
+            fontWeight: FontWeight.w700,
+          ),
+        ),
+      ),
+    ),
+  );
 }
 
 bool _samePreviewPins(

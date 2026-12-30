@@ -63,7 +63,12 @@ class RidePlanItinerary extends StatelessWidget {
     const muted = TextStyle(color: TecColors.textMuted);
     return Card(
       key: const Key('ride-plan-itinerary'),
+      margin: EdgeInsets.zero,
       color: TecColors.surface1,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(TecRadius.card),
+        side: const BorderSide(color: TecColors.hairline),
+      ),
       child: Padding(
         padding: const EdgeInsets.symmetric(vertical: 4),
         child: Column(
@@ -72,6 +77,8 @@ class RidePlanItinerary extends StatelessWidget {
           children: [
             ListTile(
               key: const Key('ride-plan-start'),
+              dense: true,
+              visualDensity: VisualDensity.compact,
               leading: Icon(
                 start is CurrentLocationStart
                     ? Icons.my_location
@@ -101,6 +108,12 @@ class RidePlanItinerary extends StatelessWidget {
                 ],
               ),
             ),
+            const Divider(
+              height: 1,
+              thickness: 1,
+              indent: 52,
+              color: TecColors.hairline,
+            ),
             // Dragged by the handle, as in Google Maps (#891). The list adds
             // "move before / after" to each row's semantics, so a screen
             // reader keeps the reordering the up and down buttons gave it.
@@ -118,11 +131,18 @@ class RidePlanItinerary extends StatelessWidget {
                   final stop = plan.stops[index];
                   return ListTile(
                     key: Key('ride-plan-stop-$index'),
+                    dense: true,
+                    visualDensity: VisualDensity.compact,
                     leading: CircleAvatar(
                       radius: 13,
+                      backgroundColor: TecColors.surface3,
+                      foregroundColor: TecColors.text,
                       child: Text(
                         '${index + 1}',
-                        style: const TextStyle(fontSize: 12),
+                        style: const TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w700,
+                        ),
                       ),
                     ),
                     title: Text(stop.label),
@@ -161,8 +181,17 @@ class RidePlanItinerary extends StatelessWidget {
                   );
                 },
               ),
+            if (plan.stops.isNotEmpty)
+              const Divider(
+                height: 1,
+                thickness: 1,
+                indent: 52,
+                color: TecColors.hairline,
+              ),
             ListTile(
               key: const Key('ride-plan-destination'),
+              dense: true,
+              visualDensity: VisualDensity.compact,
               leading: const Icon(Icons.place, color: Color(0xFFFF7A5C)),
               title: Text(destination?.label ?? 'Choose a destination'),
               subtitle: const Text('Destination', style: muted),
@@ -183,7 +212,7 @@ class RidePlanItinerary extends StatelessWidget {
               ),
             ),
             Padding(
-              padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
+              padding: const EdgeInsets.fromLTRB(14, 4, 14, 10),
               child: Align(
                 alignment: Alignment.centerLeft,
                 child: OutlinedButton.icon(
@@ -237,63 +266,83 @@ class RidePlanPartySelector extends StatelessWidget {
   final ValueChanged<RideCoordinationMode> onChanged;
 
   @override
-  Widget build(BuildContext context) => Column(
+  Widget build(BuildContext context) => Material(
     key: const Key('ride-plan-party'),
-    crossAxisAlignment: CrossAxisAlignment.stretch,
-    mainAxisSize: MainAxisSize.min,
-    children: [
-      Text('Who is riding?', style: Theme.of(context).textTheme.titleMedium),
-      const SizedBox(height: 8),
-      SegmentedButton<bool>(
-        segments: const [
-          ButtonSegment(
-            value: false,
-            icon: Icon(Icons.person_outline),
-            label: Text('Solo'),
+    color: TecColors.surface1,
+    shape: RoundedRectangleBorder(
+      borderRadius: BorderRadius.circular(TecRadius.card),
+      side: const BorderSide(color: TecColors.hairline),
+    ),
+    clipBehavior: Clip.antiAlias,
+    child: Padding(
+      padding: const EdgeInsets.all(14),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(
+            'Who is riding?',
+            style: Theme.of(context).textTheme.titleMedium,
           ),
-          ButtonSegment(
-            value: true,
-            icon: Icon(Icons.groups_2_outlined),
-            label: Text('Group'),
-          ),
-        ],
-        selected: {mode.isGroup},
-        onSelectionChanged: (selection) => onChanged(
-          selection.first
-              ? (mode.isGroup ? mode : RideCoordinationMode.secondBikeDropOff)
-              : RideCoordinationMode.solo,
-        ),
-      ),
-      const SizedBox(height: 6),
-      Text(
-        mode.isGroup
-            ? 'Others join with a code once the ride is created. Choose how '
-                  'the group will handle junctions.'
-            : 'Navigation for just you. You can ride with others later.',
-        style: const TextStyle(color: TecColors.textMuted, fontSize: 13),
-      ),
-      if (mode.isGroup)
-        RadioGroup<RideCoordinationMode>(
-          groupValue: mode,
-          onChanged: (value) {
-            if (value != null) onChanged(value);
-          },
-          child: Column(
-            children: [
-              for (final groupMode in const [
-                RideCoordinationMode.secondBikeDropOff,
-                RideCoordinationMode.keepTogether,
-              ])
-                RadioListTile<RideCoordinationMode>(
-                  key: Key('ride-plan-mode-${groupMode.name}'),
-                  contentPadding: EdgeInsets.zero,
-                  value: groupMode,
-                  title: Text(groupMode.label),
-                  subtitle: Text(groupMode.description),
-                ),
+          const SizedBox(height: 8),
+          SegmentedButton<bool>(
+            showSelectedIcon: false,
+            segments: const [
+              ButtonSegment(
+                value: false,
+                icon: Icon(Icons.person_outline),
+                label: Text('Solo'),
+              ),
+              ButtonSegment(
+                value: true,
+                icon: Icon(Icons.groups_2_outlined),
+                label: Text('Group'),
+              ),
             ],
+            selected: {mode.isGroup},
+            onSelectionChanged: (selection) => onChanged(
+              selection.first
+                  ? (mode.isGroup
+                        ? mode
+                        : RideCoordinationMode.secondBikeDropOff)
+                  : RideCoordinationMode.solo,
+            ),
           ),
-        ),
-    ],
+          const SizedBox(height: 6),
+          Text(
+            mode.isGroup
+                ? 'Others join with a code once the ride is created. Choose how '
+                      'the group will handle junctions.'
+                : 'Navigation for just you. You can ride with others later.',
+            style: const TextStyle(color: TecColors.textMuted, fontSize: 13),
+          ),
+          if (mode.isGroup) ...[
+            const SizedBox(height: 6),
+            RadioGroup<RideCoordinationMode>(
+              groupValue: mode,
+              onChanged: (value) {
+                if (value != null) onChanged(value);
+              },
+              child: Column(
+                children: [
+                  for (final groupMode in const [
+                    RideCoordinationMode.secondBikeDropOff,
+                    RideCoordinationMode.keepTogether,
+                  ])
+                    RadioListTile<RideCoordinationMode>(
+                      key: Key('ride-plan-mode-${groupMode.name}'),
+                      dense: true,
+                      contentPadding: EdgeInsets.zero,
+                      value: groupMode,
+                      title: Text(groupMode.label),
+                      subtitle: Text(groupMode.description),
+                    ),
+                ],
+              ),
+            ),
+          ],
+        ],
+      ),
+    ),
   );
 }

@@ -9235,6 +9235,7 @@ class _RideMapScreenState extends State<RideMapScreen>
         confirmLabel: (_) => widget.rideStarted ? 'Update route' : 'Use route',
         replanOnOpen: replanOnOpen,
         keepRouteUntilEdited: keepRouteUntilEdited,
+        loadStyleAlternatives: !keepRouteUntilEdited,
         preferencesMemory: _preferencesMemory,
         exportCoordinator:
             widget.navigationExportCoordinator ??
