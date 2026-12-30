@@ -157,3 +157,24 @@ test("discovery source confidence is surfaced in the road details", () => {
   assert.match(plannerJs, /facts\.sourceVerificationLabel/);
   assert.match(plannerJs, /facts\.sourceVerificationDetail/);
 });
+
+test("approved remote discovery records override bundled IDs and tombstones hide them", () => {
+  assert.match(plannerJs, /include_removals: "true"/);
+  assert.match(plannerJs, /mergeDiscoveryFeatures\(local\.features, publicFeatures\.features\)/);
+  assert.match(plannerJs, /status === "removed" \|\| status === "closed"/);
+});
+
+test("the Liberty basemap hides provider POI labels that carry a reference", () => {
+  assert.match(plannerJs, /applyProviderLabelGuardToMap\(map\)/);
+  assert.match(plannerJs, /charging_station: "EV charging"/);
+  assert.match(plannerJs, /tecPoiLabel/);
+});
+
+test("the planner can import a GPX file and show a QR for the app code", () => {
+  assert.match(plannerHtml, /id="import-gpx"/);
+  assert.match(plannerHtml, /id="plan-code-qr"/);
+  assert.match(plannerJs, /parseImportedGpx/);
+  assert.match(plannerJs, /encodeQrSvg\(planUrl/);
+  assert.doesNotMatch(plannerHtml, /cdn\.jsdelivr|unpkg.com\/qrcode|googleapis\.com\/qr/);
+});
+

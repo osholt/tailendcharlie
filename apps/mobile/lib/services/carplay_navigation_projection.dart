@@ -4,6 +4,26 @@ import 'guidance_time_remaining.dart';
 import 'navigation_guidance.dart';
 import 'route_journey_progress.dart';
 
+/// What the rider can do about the route from a projected screen.
+///
+/// Only what is on offer is sent: a missing key means false or unknown to every
+/// decoder, so a snapshot with nothing to offer is the one that was sent before
+/// these fields existed.
+Map<String, Object?> projectCockpitActions({
+  bool canSkipNextStop = false,
+  String? nextStopName,
+  bool offRoute = false,
+  bool canRejoinRoute = false,
+}) {
+  final name = nextStopName?.trim();
+  return {
+    if (canSkipNextStop) 'canSkipNextStop': true,
+    if (name != null && name.isNotEmpty) 'nextStopName': name,
+    if (offRoute) 'offRoute': true,
+    if (canRejoinRoute) 'canRejoinRoute': true,
+  };
+}
+
 /// Navigation state intended only for the native CarPlay adapter.
 ///
 /// This payload is deliberately additive to the legacy shared snapshot. Android
@@ -22,7 +42,17 @@ Map<String, Object?> projectCarPlayNavigationV2({
   required String? localeIdentifier,
   required double? speedMetersPerSecond,
   required RouteJourneyProgress? journeyProgress,
+  bool canSkipNextStop = false,
+  String? nextStopName,
+  bool offRoute = false,
+  bool canRejoinRoute = false,
 }) {
+  final actions = projectCockpitActions(
+    canSkipNextStop: canSkipNextStop,
+    nextStopName: nextStopName,
+    offRoute: offRoute,
+    canRejoinRoute: canRejoinRoute,
+  );
   final projectedRoute = navigationEnabled ? route : null;
   final projectedGuidance = navigationEnabled ? guidance : null;
   final navigationPhase = switch ((
@@ -33,7 +63,7 @@ Map<String, Object?> projectCarPlayNavigationV2({
     (null, _, _) => 'inactive',
     (_, 'endedRide', _) => 'ended',
     (_, 'activeRide', true) => 'paused',
-    (_, 'activeRide', false) => 'navigating',
+    (_, 'activeRide' || 'home', false) => 'navigating',
     _ => 'routeReady',
   };
   final trafficSide = _trafficSide(
@@ -88,6 +118,7 @@ Map<String, Object?> projectCarPlayNavigationV2({
       },
     },
     'localeIdentifier': localeIdentifier,
+    if (actions.isNotEmpty) 'actions': actions,
   };
 }
 

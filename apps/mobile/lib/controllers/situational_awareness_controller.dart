@@ -14,8 +14,22 @@ import '../services/external_hazard_provider.dart';
 import '../services/hazard_deduplicator.dart';
 import '../services/route_deviation_detector.dart';
 import '../services/leader_track_exemption.dart';
+import '../services/country_road_rules.dart'
+    show CountryRoadRulesRegistry, EnforcementAlertPolicy;
 import '../services/road_jurisdiction.dart';
 import '../services/situation_event_factory.dart';
+
+export '../services/country_road_rules.dart' show EnforcementAlertPolicy;
+
+/// The policy for an ISO 3166-1 alpha-2 [countryCode].
+///
+/// A country that is not listed, or not known, is allowed: the bundled
+/// boundaries do not cover open water or every territory. A caller with no
+/// boundaries loaded yet must not ask (see
+/// [SituationalAwarenessController.enforcementPolicyAt]).
+EnforcementAlertPolicy enforcementPolicyForCountry(String? countryCode) =>
+    CountryRoadRulesRegistry.lookup(countryCode)?.enforcementPolicy ??
+    EnforcementAlertPolicy.allowed;
 
 class SituationalAwarenessController extends ChangeNotifier {
   SituationalAwarenessController(
@@ -141,7 +155,9 @@ class SituationalAwarenessController extends ChangeNotifier {
         .where(
           (hazard) =>
               !_isEnforcementHazard(hazard.type) ||
-              allowsEnforcementAt(hazard.position),
+              allowsEnforcementAt(hazard.position) ||
+              (_isFixedCamera(hazard) &&
+                  allowsFixedCameraAlertsAt(hazard.position)),
         )
         .toList();
     values.sort((first, second) {
@@ -189,17 +205,39 @@ class SituationalAwarenessController extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// France prohibits carrying or using devices that warn of enforcement
-  /// controls. Ordinary road hazards remain available there.
+  /// What may be warned about at [position].
+  ///
+  /// Prohibited until the country boundaries have loaded: which country this is
+  /// cannot be known yet, and the strictest rule is the safe one to assume.
+  EnforcementAlertPolicy enforcementPolicyAt(GeoPoint position) =>
+      _roadJurisdictionsReady
+      ? enforcementPolicyForCountry(_jurisdictionAt(position)?.countryCode)
+      : EnforcementAlertPolicy.prohibited;
+
+  /// Whether every enforcement warning, a rider's own alert included, may be
+  /// raised and shown at [position]. Ordinary road hazards always may.
   bool allowsEnforcementAt(GeoPoint position) =>
-      _roadJurisdictionsReady &&
-      _roadJurisdictions
-              .resolve(
-                latitude: position.latitude,
-                longitude: position.longitude,
-              )
-              ?.countryCode !=
-          'FR';
+      enforcementPolicyAt(position) == EnforcementAlertPolicy.allowed;
+
+  /// Whether a permanent, published camera may be warned about at [position].
+  bool allowsFixedCameraAlertsAt(GeoPoint position) =>
+      enforcementPolicyAt(position) != EnforcementAlertPolicy.prohibited;
+
+  RoadJurisdiction? _jurisdictionAt(GeoPoint position) => _roadJurisdictions
+      .resolve(latitude: position.latitude, longitude: position.longitude);
+
+  String _enforcementRefusalAt(GeoPoint position) {
+    final country = _roadJurisdictionsReady
+        ? _jurisdictionAt(position)?.name
+        : null;
+    if (country == null) {
+      return 'Alerts are unavailable until your country is known.';
+    }
+    return enforcementPolicyAt(position) ==
+            EnforcementAlertPolicy.fixedCamerasOnly
+        ? 'Rider alerts are disabled in $country. Fixed cameras are still shown.'
+        : 'Alerts are disabled in $country.';
+  }
 
   /// Whether [riderId]'s most recent fix was inside the ride leader's live
   /// track corridor. Such a rider is on route by definition.
@@ -309,7 +347,7 @@ class SituationalAwarenessController extends ChangeNotifier {
       );
     }
     if (_isEnforcementHazard(type) && !allowsEnforcementAt(reportPosition)) {
-      throw const FormatException('Alerts are disabled in France.');
+      throw FormatException(_enforcementRefusalAt(reportPosition));
     }
     if (type == HazardType.alert) return _publishAlert(reportPosition);
     HazardReport? result;
@@ -866,7 +904,11 @@ class SituationalAwarenessController extends ChangeNotifier {
   };
 }
 
-/// The kinds a rider may not be warned about in France: the generic alert is one,
+/// A permanent camera from the bundled map layer, as opposed to one a rider saw.
+bool _isFixedCamera(HazardReport hazard) =>
+    hazard.type == HazardType.speedCamera && hazard.isStandingRecord;
+
+/// The kinds an [EnforcementAlertPolicy] governs: the generic alert is one,
 /// because it can be a speed camera or the police just as well as anything else.
 bool _isEnforcementHazard(HazardType type) =>
     type == HazardType.speedCamera ||

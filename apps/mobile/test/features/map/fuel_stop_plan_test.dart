@@ -172,6 +172,68 @@ void main() {
     expect(stop.name, 'Near Pump');
     expect(stop.symbol, fuelStopSymbol);
   });
+
+  testWidgets(
+    'hides Navigate to fuel when the destination is already a fuel or charging stop',
+    (tester) async {
+      final routing = _StraightRouting();
+      final router = RidePlanRouter(routingService: routing);
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: ThemeData.dark(useMaterial3: true),
+          home: RouteReviewScreen(
+            route: placeholderPlanRoute(
+              RidePlan.toDestination(
+                const RidePlanPlace(
+                  point: _town,
+                  label: 'Shell Services',
+                  description: 'Fuel station',
+                  symbol: fuelStopSymbol,
+                ),
+              ),
+              currentLocation: _here,
+            ),
+            distanceUnit: DistanceUnit.miles,
+            basemapConfiguration: const BasemapConfiguration(),
+            planning: RidePlanEditing(
+              plan: RidePlan.toDestination(
+                const RidePlanPlace(
+                  point: _town,
+                  label: 'Shell Services',
+                  description: 'Fuel station',
+                  symbol: fuelStopSymbol,
+                ),
+              ),
+              route: (plan, location) =>
+                  router.route(plan, currentLocation: location),
+              searchService: _NoSearch(),
+              currentLocation: ValueNotifier<GeoPoint?>(_here),
+              acquireCurrentLocation: () async => _here,
+              confirmLabel: (_) => 'Start',
+            ),
+            pointOfInterestLoader: () async => BikerPlaceCatalogue.empty,
+            discoveryLoader: () async => const MotorcycleDiscoveryCatalogue([]),
+            discoveryPreferencesLoader: DiscoveryLayerPreferences.load,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // The figures are on screen without scrolling, with the button they are
+      // the case for.
+      final strip = tester.getRect(
+        find.byKey(const Key('route-review-summary-strip')),
+      );
+      final start = tester.getRect(
+        find.byKey(const Key('confirm-reviewed-route')),
+      );
+      final screen = tester.view.physicalSize / tester.view.devicePixelRatio;
+      expect((Offset.zero & screen).contains(strip.center), isTrue);
+      expect((Offset.zero & screen).contains(start.center), isTrue);
+      // Destination is already a fuel stop, so Navigate to fuel is hidden.
+      expect(find.byKey(const Key('fuel-stop-button')), findsNothing);
+    },
+  );
 }
 
 class _StraightRouting

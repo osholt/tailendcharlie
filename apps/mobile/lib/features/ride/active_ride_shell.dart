@@ -1,3 +1,4 @@
+import '../../app/tec_theme.dart';
 import '../../controllers/eta_calibration_controller.dart';
 import 'dart:async';
 
@@ -77,13 +78,21 @@ import '../../services/basemap_configuration.dart';
 import '../../services/demo_route_loader.dart';
 import '../../services/device_location_source.dart';
 import '../../services/external_hazard_provider.dart';
+import '../../services/auto_day_night_policy.dart';
+import '../../services/crash_detection_service.dart';
 import '../../services/fixed_speed_camera_catalogue.dart';
 import '../../services/fixed_speed_camera_provider.dart';
 import '../../services/gpx_import_source.dart';
+import '../../services/group_catchup_planner.dart';
+import '../../services/group_readiness_tracker.dart';
+import '../../services/group_tank_range.dart';
+import '../../services/handlebar_controller.dart';
 import '../../services/leader_ride_status.dart';
+import '../../services/leader_tec_audio_alert.dart';
 import '../../services/measurement_formatter.dart';
 import '../../services/native_push_token_source.dart';
 import '../../services/position_report_policy.dart';
+import '../../services/rain_lock_controller.dart';
 import '../../services/received_quick_message.dart';
 import '../../services/navigation_guidance.dart';
 import '../../services/route_decision_point_extractor.dart';
@@ -108,26 +117,33 @@ import '../../services/relay_traffic_reroute_provider.dart';
 import '../../services/rejoin_route_share.dart';
 import '../../services/rider_contact_share.dart';
 import '../../services/road_jurisdiction.dart';
+import '../../services/bike_profile_store.dart';
 import '../../services/road_routing.dart';
 import '../../services/verified_road_routing.dart';
 import '../../services/ride_connectivity_summary.dart';
 import '../../services/tec_gap_trend.dart';
 import '../../services/route_rejoin_planner.dart';
 import '../../services/trail_display_simplifier.dart';
+import '../map/discovery_layer_toggles.dart';
 import '../map/hazard_map_symbol.dart';
 import '../map/maneuver_diagnostics.dart';
 import '../map/maneuver_list_screen.dart';
+import '../map/map_menu_sheet.dart';
 import '../map/motorcycle_icon.dart';
+import '../map/ride_dock.dart';
 import '../map/ride_map.dart';
 import '../map/route_review_screen.dart';
+import '../map/sheet_close_button.dart';
 import '../settings/emergency_info_sheet.dart';
 import '../settings/notification_preferences_sheet.dart';
+import '../settings/settings_group.dart';
 import '../settings/unit_settings_sheet.dart';
 import 'ice_share_inbox_sheet.dart';
 import 'location_sharing_widgets.dart';
 import '../situational_awareness/situational_awareness_screen.dart';
 import '../simulation/demo_route_picker.dart';
 import '../simulation/ride_simulation_screen.dart';
+import 'crash_countdown_dialog.dart';
 import 'end_ride_confirmation.dart';
 import 'ended_ride_screen.dart';
 import 'observer_access_sheet.dart';
@@ -363,9 +379,38 @@ class ActiveRideShell extends StatefulWidget {
     this.spokenGuidance,
     this.rideDiagnostics,
     this.onJoinGroupRequested,
+    this.handlebarPreferences,
+    this.crashDetection,
+    this.accelerationG,
+    this.ambientLux,
+    this.catchupRoutingService,
+    this.preStartPresenceApi,
   });
 
   final RideController rideController;
+
+  /// The rider's handlebar layout. Null reads the saved one.
+  final HandlebarControllerPreferences? handlebarPreferences;
+
+  /// Whether the rider asked for crash detection. Null reads the saved choice,
+  /// and only where there is [accelerationG] to watch.
+  final CrashDetectionPreferences? crashDetection;
+
+  /// Total acceleration in g, about 1 at rest. Crash detection cannot arm
+  /// without it, whatever the rider chose, and nothing in this build supplies
+  /// it yet.
+  final Stream<double>? accelerationG;
+
+  /// The light on the phone, for a map that goes dark in a tunnel. Null leaves
+  /// the sun-based map to the sun.
+  final ValueListenable<double?>? ambientLux;
+
+  /// Supplied by tests, for the way to the leader, the next stop or the route.
+  final RoadRoutingService? catchupRoutingService;
+
+  /// Optional presence transport injected by tests or custom harnesses so live
+  /// multi-rider telemetry can sync without native GPS or radio plugins.
+  final PreStartPresenceApi? preStartPresenceApi;
 
   /// Both null unless this build carries the test-control define. The shell
   /// forwards [testControl] to the settings sheet and publishes each
@@ -415,6 +460,482 @@ class ActiveRideShell extends StatefulWidget {
 
   @override
   State<ActiveRideShell> createState() => _ActiveRideShellState();
+}
+
+/// Watches one ride for a crash, and says when to ask and when to call for help.
+///
+/// Decides nothing itself: [CrashDetectionEngine] does. What it adds is the
+/// clock, the sensor, and the zero that a stopped bike never reports.
+@visibleForTesting
+class RideCrashMonitor {
+  RideCrashMonitor({
+    required this.accelerationG,
+    required this.isEnabled,
+    required this.isRiding,
+    required this.onCountdown,
+    required this.onEscalated,
+    DateTime Function()? now,
+  }) : _now = now ?? DateTime.now {
+    engine.addListener(_onEngineChanged);
+  }
+
+  /// How long without a fix before the bike counts as stopped. The location
+  /// stream has a distance filter, so standing still is silence. At a speed the
+  /// engine calls riding a fix comes every two seconds, and the engine only
+  /// waits eight for the stop.
+  static const stoppedAfterSilence = Duration(seconds: 4);
+
+  final Stream<double> accelerationG;
+  final bool Function() isEnabled;
+  final bool Function() isRiding;
+
+  /// A crash looks likely and the countdown has begun.
+  final VoidCallback onCountdown;
+
+  /// Nobody answered, or the rider asked for help now. Called once per crash.
+  final VoidCallback onEscalated;
+  final DateTime Function() _now;
+  final engine = CrashDetectionEngine();
+
+  StreamSubscription<double>? _readings;
+  Timer? _ticker;
+  DateTime? _lastFixAt;
+  double? _lastSpeed;
+  bool _countdownAnnounced = false;
+  bool _disposed = false;
+
+  bool get isArmed => _readings != null;
+
+  /// Arms or disarms for the ride and the setting as they now are.
+  void update() {
+    if (_disposed) return;
+    if (isEnabled() && isRiding()) {
+      if (isArmed) return;
+      _readings = accelerationG.listen(_onReading, onError: (Object _) {});
+      _ticker = Timer.periodic(
+        const Duration(seconds: 1),
+        (_) => engine.tick(_now()),
+      );
+    } else if (engine.state is! CrashCountdownActive) {
+      // A question already on screen is answered first, even if the leader ends
+      // the ride while the rider is lying in the road.
+      _disarm();
+    }
+  }
+
+  void observeFix({required double? speedMetersPerSecond}) {
+    _lastFixAt = _now();
+    _lastSpeed = speedMetersPerSecond;
+  }
+
+  double get _speed {
+    final lastFixAt = _lastFixAt;
+    if (lastFixAt == null) return double.nan;
+    if (_now().difference(lastFixAt) >= stoppedAfterSilence) return 0;
+    return _lastSpeed ?? double.nan;
+  }
+
+  void _onReading(double accelG) => engine.addSample(
+    MotionSample(
+      timestamp: _now(),
+      accelG: accelG,
+      speedMetersPerSecond: _speed,
+    ),
+  );
+
+  void _onEngineChanged() {
+    switch (engine.state) {
+      case CrashCountdownActive():
+        if (_countdownAnnounced) return;
+        _countdownAnnounced = true;
+        onCountdown();
+      case CrashEscalated():
+        _countdownAnnounced = false;
+        onEscalated();
+        // Watching again, after the engine's own pause for being picked up.
+        engine.cancel();
+      case CrashIdle():
+        _countdownAnnounced = false;
+        update();
+      case CrashImpactDetected() || CrashCancelled():
+        break;
+    }
+  }
+
+  void _disarm() {
+    unawaited(_readings?.cancel());
+    _readings = null;
+    _ticker?.cancel();
+    _ticker = null;
+    _lastFixAt = null;
+    _lastSpeed = null;
+    if (engine.state is! CrashIdle) engine.reset();
+  }
+
+  void dispose() {
+    _disposed = true;
+    engine.removeListener(_onEngineChanged);
+    _disarm();
+    engine.dispose();
+  }
+}
+
+/// One way back to the group. [target] is null when it is not on offer, and
+/// [detail] then says why.
+@visibleForTesting
+class GroupCatchupChoice {
+  const GroupCatchupChoice({
+    required this.option,
+    required this.title,
+    required this.detail,
+    this.target,
+  });
+
+  final GroupCatchupOption option;
+  final String title;
+  final String detail;
+  final awareness_geo.GeoPoint? target;
+}
+
+@visibleForTesting
+class GroupCatchupPlan {
+  const GroupCatchupPlan({
+    required this.headline,
+    required this.choices,
+    this.suggested,
+  });
+
+  final String headline;
+  final List<GroupCatchupChoice> choices;
+
+  /// Null when the rider is with the group, or nobody can say.
+  final GroupCatchupOption? suggested;
+}
+
+/// Where a rider could aim to be back with the group, from what this phone knows.
+///
+/// [GroupCatchupPlanner] picks between the targets. It reads "nothing says you
+/// are behind" as "you are with the group", so the words for a leader nobody can
+/// see, or one the rider has overtaken, are decided here.
+@visibleForTesting
+GroupCatchupPlan groupCatchupPlan({
+  required awareness_geo.GeoPoint riderPosition,
+  required double riderProgressMeters,
+  required route_domain.ImportedRoute? route,
+  required awareness_geo.GeoPoint? leaderPosition,
+  required Duration? leaderFixAge,
+  required DistanceUnit distanceUnit,
+}) {
+  final formatter = MeasurementFormatter(distanceUnit);
+  double away(awareness_geo.GeoPoint point) =>
+      GeoCalculations.distanceMeters(riderPosition, point);
+  String straightLine(awareness_geo.GeoPoint point) =>
+      '${formatter.distance(away(point))} away in a straight line';
+
+  final line = _primaryRouteLine(route);
+  final leaderFresh =
+      leaderPosition != null &&
+      leaderFixAge != null &&
+      leaderFixAge <= GroupCatchupPlanner.staleLeaderFix;
+
+  // A route that passes the same place twice has two answers for how far round
+  // the leader is. The one nearest this rider never invents a gap.
+  double? leaderProgress;
+  if (leaderFresh) {
+    for (final pass in GeoCalculations.passesNear(
+      leaderPosition,
+      line,
+      corridorMeters: RouteProgressTracker.defaultMaximumTrackingDistanceMeters,
+    )) {
+      final along = pass.distanceAlongRouteMeters;
+      if (leaderProgress == null ||
+          (along - riderProgressMeters).abs() <
+              (leaderProgress - riderProgressMeters).abs()) {
+        leaderProgress = along;
+      }
+    }
+    // Off the route or without one, the straight line is the least it can be.
+    leaderProgress ??= riderProgressMeters + away(leaderPosition);
+  }
+
+  final groupProgress =
+      leaderProgress == null || leaderProgress < riderProgressMeters
+      ? riderProgressMeters
+      : leaderProgress;
+  final stops = <PlannedCatchupStop>[];
+  if (route != null) {
+    final progresses = routeWaypointProgressMeters(route);
+    for (final (index, progress) in progresses.indexed) {
+      // A stop the leader has already left is not where the group will be.
+      if (progress <= groupProgress + 50) continue;
+      final waypoint = route.waypoints[index];
+      final name = waypoint.name?.trim() ?? '';
+      stops.add(
+        PlannedCatchupStop(
+          name: name.isEmpty ? 'the next stop' : name,
+          point: _awarenessPoint(waypoint.point),
+          distanceAlongRouteMeters: progress,
+        ),
+      );
+    }
+  }
+
+  final onto = line.length < 2
+      ? null
+      : GeoCalculations.projectOntoPolyline(riderPosition, line);
+  final rejoinPoint = onto == null
+      ? null
+      : _pointAlong(line, onto.distanceAlongRouteMeters);
+  final offRoute = onto?.distanceFromRouteMeters ?? 0;
+  final proposal = GroupCatchupPlanner.propose(
+    riderPosition: riderPosition,
+    leaderPosition: leaderPosition,
+    // An undated fix is one nobody can vouch for.
+    leaderFixAge: leaderFixAge ?? const Duration(days: 1),
+    remainingStops: stops,
+    riderProgressMeters: riderProgressMeters,
+    leaderProgressMeters: leaderProgress,
+    distanceFromRouteMeters: offRoute,
+    rejoinPoint: rejoinPoint,
+    distanceUnit: distanceUnit,
+  );
+
+  final nextStop = stops.firstOrNull;
+  final choices = [
+    GroupCatchupChoice(
+      option: GroupCatchupOption.catchLeaderLive,
+      title: 'Catch up to Leader',
+      detail: leaderPosition == null
+          ? 'No position from the leader yet'
+          : leaderFresh
+          ? '${straightLine(leaderPosition)}. Goes to where they are now.'
+          : 'The leader’s last position is too old to ride to',
+      target: leaderFresh ? leaderPosition : null,
+    ),
+    GroupCatchupChoice(
+      option: GroupCatchupOption.meetAtNextStop,
+      title: 'Meet at next stop',
+      detail: nextStop == null
+          ? 'No planned stop left ahead of the group'
+          : '${nextStop.name}, ${straightLine(nextStop.point)}',
+      target: nextStop?.point,
+    ),
+    GroupCatchupChoice(
+      option: GroupCatchupOption.rejoinPlannedRoute,
+      title: 'Rejoin planned route',
+      detail: rejoinPoint == null
+          ? 'This ride has no planned route'
+          : offRoute <= 50
+          ? 'You are on the route'
+          : straightLine(rejoinPoint),
+      target: offRoute <= 50 ? null : rejoinPoint,
+    ),
+  ];
+  GroupCatchupOption? offered(GroupCatchupOption option) =>
+      choices.any((choice) => choice.option == option && choice.target != null)
+      ? option
+      : null;
+
+  final behind =
+      leaderProgress != null &&
+      leaderProgress - riderProgressMeters >
+          GroupCatchupPlanner.behindThresholdMeters;
+  if (behind || offRoute > GroupCatchupPlanner.offRouteThresholdMeters) {
+    return GroupCatchupPlan(
+      headline: proposal.explanation,
+      choices: choices,
+      suggested: offered(proposal.option),
+    );
+  }
+  if (!leaderFresh) {
+    return GroupCatchupPlan(
+      headline:
+          'There is no recent position for the leader, so this phone cannot '
+          'tell how far behind you are.',
+      choices: choices,
+    );
+  }
+  if (away(leaderPosition) > GroupCatchupPlanner.behindThresholdMeters) {
+    return GroupCatchupPlan(
+      headline: 'You are ahead of the leader, ${straightLine(leaderPosition)}.',
+      choices: choices,
+      suggested: offered(GroupCatchupOption.meetAtNextStop),
+    );
+  }
+  return GroupCatchupPlan(
+    headline: 'You are with the leader, ${straightLine(leaderPosition)}.',
+    choices: choices,
+  );
+}
+
+awareness_geo.GeoPoint _awarenessPoint(route_domain.GeoPoint point) =>
+    awareness_geo.GeoPoint(
+      latitude: point.latitude,
+      longitude: point.longitude,
+    );
+
+/// The longest path, which is the one route progress is measured along.
+List<awareness_geo.GeoPoint> _primaryRouteLine(
+  route_domain.ImportedRoute? route,
+) {
+  var longest = const <awareness_geo.GeoPoint>[];
+  var longestLength = -1.0;
+  for (final path in route?.paths ?? const <route_domain.RoutePath>[]) {
+    final points = path.points.map(_awarenessPoint).toList(growable: false);
+    var length = 0.0;
+    for (var index = 1; index < points.length; index += 1) {
+      length += GeoCalculations.distanceMeters(
+        points[index - 1],
+        points[index],
+      );
+    }
+    if (length > longestLength) {
+      longest = points;
+      longestLength = length;
+    }
+  }
+  return longest;
+}
+
+awareness_geo.GeoPoint _pointAlong(
+  List<awareness_geo.GeoPoint> line,
+  double meters,
+) {
+  var left = meters;
+  for (var index = 1; index < line.length; index += 1) {
+    final from = line[index - 1];
+    final to = line[index];
+    final length = GeoCalculations.distanceMeters(from, to);
+    if (length > 0 && left <= length) {
+      final part = left / length;
+      return awareness_geo.GeoPoint(
+        latitude: from.latitude + (to.latitude - from.latitude) * part,
+        longitude: from.longitude + (to.longitude - from.longitude) * part,
+      );
+    }
+    left -= length;
+  }
+  return line.last;
+}
+
+/// The ways back to the group, and what this rider's tank allows.
+class _GroupCatchupSheet extends StatelessWidget {
+  const _GroupCatchupSheet({
+    required this.plan,
+    required this.tankLine,
+    required this.directionsRunning,
+    required this.onStopDirections,
+    required this.onLowFuel,
+  });
+
+  final GroupCatchupPlan plan;
+  final String? tankLine;
+  final bool directionsRunning;
+  final VoidCallback onStopDirections;
+  final VoidCallback onLowFuel;
+
+  static IconData _icon(GroupCatchupOption option) => switch (option) {
+    GroupCatchupOption.catchLeaderLive => Icons.sports_motorsports_rounded,
+    GroupCatchupOption.meetAtNextStop => Icons.local_cafe_rounded,
+    GroupCatchupOption.rejoinPlannedRoute => Icons.route_rounded,
+  };
+
+  @override
+  Widget build(BuildContext context) => SafeArea(
+    child: Padding(
+      padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  'Catch up to group',
+                  style: Theme.of(context).textTheme.titleLarge,
+                ),
+              ),
+              const SheetCloseButton(),
+            ],
+          ),
+          Flexible(
+            child: SingleChildScrollView(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Text(
+                    plan.headline,
+                    key: const Key('catchup-headline'),
+                    style: const TextStyle(color: TecColors.textMuted),
+                  ),
+                  const SizedBox(height: TecSize.margin),
+                  for (final choice in plan.choices)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: TecSize.gap),
+                      child: Material(
+                        color: TecColors.surface2,
+                        borderRadius: BorderRadius.circular(TecRadius.control),
+                        clipBehavior: Clip.antiAlias,
+                        child: ListTile(
+                          key: Key('catchup-option-${choice.option.name}'),
+                          enabled: choice.target != null,
+                          minTileHeight: TecSize.riding,
+                          leading: Icon(_icon(choice.option)),
+                          title: Text(choice.title),
+                          subtitle: Text(choice.detail),
+                          trailing: choice.option == plan.suggested
+                              ? const Text(
+                                  'Suggested',
+                                  style: TextStyle(
+                                    color: TecColors.caution,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                )
+                              : null,
+                          onTap: () => Navigator.of(context).pop(choice),
+                        ),
+                      ),
+                    ),
+                  if (tankLine case final line?)
+                    Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 4),
+                      child: Text(
+                        line,
+                        key: const Key('catchup-tank-range'),
+                        style: const TextStyle(color: TecColors.textMuted),
+                      ),
+                    ),
+                  const SizedBox(height: TecSize.gap),
+                  FilledButton.tonalIcon(
+                    key: const Key('catchup-low-fuel-button'),
+                    onPressed: () {
+                      Navigator.of(context).pop();
+                      onLowFuel();
+                    },
+                    icon: const Icon(Icons.local_gas_station_rounded),
+                    label: const Text('Tell the group I need fuel'),
+                  ),
+                  if (directionsRunning) ...[
+                    const SizedBox(height: TecSize.gap),
+                    FilledButton.tonalIcon(
+                      key: const Key('catchup-stop-button'),
+                      onPressed: () {
+                        Navigator.of(context).pop();
+                        onStopDirections();
+                      },
+                      icon: const Icon(Icons.close_rounded),
+                      label: const Text('Stop catch-up directions'),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
+    ),
+  );
 }
 
 /// Prevents an active ride from mounting the map against its legacy global
@@ -630,7 +1151,14 @@ class _RideActionsPanel extends StatelessWidget {
     required this.coordinationMode,
     required this.rideName,
     required this.onRenameRide,
+    this.groupActions = const [],
+    this.isSimulation = false,
   });
+
+  /// Setting off together and getting back together. Empty on a solo ride.
+  final List<Widget> groupActions;
+
+  final bool isSimulation;
 
   /// The ride's name on this phone, or null when it is known by its code.
   final String? rideName;
@@ -686,218 +1214,245 @@ class _RideActionsPanel extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final hasRoute = maneuverCount > 0 || canEditRoute || canChangeRoute;
     return Padding(
-      padding: const EdgeInsets.only(top: 22),
+      padding: const EdgeInsets.only(top: 24),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Text(
-            'Ride actions',
-            style: Theme.of(context).textTheme.headlineSmall,
-          ),
-          const SizedBox(height: 4),
-          const Text(
-            'Route, group, sharing and ride controls are all on this page.',
-            style: TextStyle(color: Color(0xFF98A3B1)),
-          ),
-          const SizedBox(height: 8),
-          ListTile(
-            key: const Key('ride-actions-alerts'),
-            leading: const Icon(Icons.warning_amber_outlined),
-            title: const Text('Alerts and reports'),
-            subtitle: const Text(
-              'Road alerts, off-route riders and traffic alternatives',
-            ),
-            trailing: const Icon(Icons.chevron_right),
-            onTap: onAlertsAndReports,
-          ),
-          ListTile(
-            key: const Key('ride-actions-share-summary'),
-            leading: const Icon(Icons.summarize_outlined),
-            title: const Text('Share ride summary'),
-            subtitle: const Text('Current ride details and recorded route'),
-            onTap: onShareSummary,
-          ),
-          const Divider(height: 20),
-          if (maneuverCount > 0)
-            ListTile(
-              key: const Key('ride-menu-maneuvers'),
-              leading: const Icon(Icons.list_alt),
-              title: const Text('All turns'),
-              subtitle: Text(
-                '$maneuverCount instruction${maneuverCount == 1 ? '' : 's'} '
-                'for this route',
-              ),
-              onTap: onShowManeuvers,
-            ),
-          ListTile(
-            key: const Key('ride-menu-open-roster'),
-            leading: const Icon(Icons.groups_2_outlined),
-            title: const Text('Ride roster'),
-            subtitle: const Text('Presence, freshness and relay evidence'),
-            onTap: onOpenRoster,
-          ),
-          // Edit before replace (#847): the confirmed route's start, stops,
-          // drawn adjustments and options come back on the plan surface, and
-          // confirming publishes a new revision to the group.
-          if (canEditRoute)
-            ListTile(
-              key: const Key('ride-menu-edit-route'),
-              leading: const Icon(Icons.edit_road_outlined),
-              title: const Text('Edit route'),
-              subtitle: const Text('Start, stops and route options'),
-              onTap: onEditRoute,
-            ),
-          if (canChangeRoute)
-            ListTile(
-              key: const Key('ride-menu-change-route'),
-              leading: const Icon(Icons.alt_route_outlined),
-              title: const Text('Replace route'),
-              subtitle: const Text(
-                'Plan a new destination, use a saved route, or import a GPX file',
-              ),
-              onTap: onChangeRoute,
-            ),
-          if (canManageObserverAccess)
-            ListTile(
-              key: const Key('ride-menu-observer-access'),
-              leading: const Icon(Icons.visibility_outlined),
-              title: const Text('Share watcher link'),
-              subtitle: const Text(
-                'Private, read-only web view for a trusted contact',
-              ),
-              onTap: onObserverAccess,
-            ),
-          ListTile(
-            key: const Key('ride-menu-rename'),
-            leading: const Icon(Icons.drive_file_rename_outline),
-            title: Text(rideName ?? 'Name this ride'),
-            subtitle: Text(
-              rideName == null
-                  ? 'Known by its code until it has a name'
-                  : 'Ride name on this phone and in My rides',
-            ),
-            trailing: const Icon(Icons.edit_outlined),
-            onTap: onRenameRide,
-          ),
-          ExpansionTile(
-            key: const Key('ride-more-options'),
-            leading: const Icon(Icons.more_horiz),
-            title: const Text('Contacts and other sharing'),
-            subtitle: const Text('Less common ride setup'),
+          SettingsGroup(
+            title: 'Ride actions',
             children: [
               ListTile(
-                key: const Key('ride-menu-share-roster'),
-                leading: const Icon(Icons.groups_outlined),
-                title: const Text('Share rider list'),
+                key: const Key('ride-actions-alerts'),
+                leading: const Icon(Icons.warning_amber_outlined),
+                title: const Text('Alerts and reports'),
                 subtitle: const Text(
-                  'Names and roles, to paste into a group chat you create',
+                  'Road alerts, off-route riders and traffic alternatives',
                 ),
-                onTap: onShareRoster,
+                trailing: const Icon(Icons.chevron_right),
+                onTap: onAlertsAndReports,
               ),
               ListTile(
-                key: const Key('ride-menu-emergency-info'),
-                leading: const Icon(Icons.medical_information_outlined),
-                title: const Text('Emergency info'),
-                subtitle: const Text('Edit your details and sharing settings'),
-                onTap: onEmergencyInfo,
+                key: const Key('ride-menu-open-roster'),
+                leading: const Icon(Icons.groups_2_outlined),
+                title: const Text('Ride roster'),
+                subtitle: const Text('Presence, freshness and relay evidence'),
+                onTap: onOpenRoster,
               ),
+              ...groupActions,
               ListTile(
-                key: const Key('ride-menu-notifications'),
-                leading: const Icon(Icons.notifications_outlined),
-                title: const Text('Ride notifications'),
-                subtitle: const Text(
-                  'Background alert permission and preferences',
-                ),
-                onTap: onNotifications,
-              ),
-              if (canShareIceInfo)
-                ListTile(
-                  key: const Key('ride-menu-share-ice-info'),
-                  leading: const Icon(Icons.contact_emergency_outlined),
-                  title: const Text('Share my emergency contact'),
-                  subtitle: const Text('Shares it with the whole group, now'),
-                  onTap: onShareIceInfo,
-                ),
-              ListTile(
-                key: const Key('ride-menu-share-own-number'),
-                leading: const Icon(Icons.phone_forwarded_outlined),
-                title: Text(
-                  ownPhoneNumberShared
-                      ? 'Your number is shared'
-                      : 'Share my phone number',
-                ),
+                key: const Key('ride-menu-rename'),
+                leading: const Icon(Icons.drive_file_rename_outline),
+                title: Text(rideName ?? 'Name this ride'),
                 subtitle: Text(
-                  !hasOwnPhoneNumber
-                      ? 'Optional. Add your number first, so they can ring you '
-                            'if you stop'
-                      : ownPhoneNumberShared
-                      ? 'Sent to $ownPhoneNumberRecipientLabel for this ride. '
-                            'Cleared when the ride ends'
-                      : 'Gives it to $ownPhoneNumberRecipientLabel for this '
-                            'ride only',
+                  rideName == null
+                      ? 'Known by its code until it has a name'
+                      : 'Ride name on this phone and in My rides',
                 ),
-                onTap: onShareOwnPhoneNumber,
-              ),
-              ListTile(
-                key: const Key('ride-menu-view-ice-shares'),
-                leading: Badge(
-                  isLabelVisible: receivedIceShareCount > 0,
-                  label: Text('$receivedIceShareCount'),
-                  child: const Icon(Icons.contacts_outlined),
-                ),
-                title: const Text('Shared emergency contacts'),
-                subtitle: const Text('From other riders, for this ride only'),
-                onTap: onViewIceShares,
+                trailing: const Icon(Icons.edit_outlined),
+                onTap: onRenameRide,
               ),
             ],
           ),
-          if (canToggleRidePause) const Divider(height: 20),
-          if (canToggleRidePause)
-            ListTile(
-              key: const Key('ride-menu-toggle-pause'),
-              leading: Icon(ridePaused ? Icons.play_arrow : Icons.pause),
-              title: Text(ridePaused ? 'Resume ride' : 'Pause ride'),
-              subtitle: Text(
-                coordinationMode.isGroup
-                    ? 'Pauses tracking and progress for the whole group'
-                    : 'Pauses tracking and progress',
+          if (hasRoute)
+            SettingsGroup(
+              title: 'Route',
+              children: [
+                if (maneuverCount > 0)
+                  ListTile(
+                    key: const Key('ride-menu-maneuvers'),
+                    leading: const Icon(Icons.list_alt),
+                    title: const Text('All turns'),
+                    subtitle: Text(
+                      '$maneuverCount instruction${maneuverCount == 1 ? '' : 's'} '
+                      'for this route',
+                    ),
+                    onTap: onShowManeuvers,
+                  ),
+                // Edit before replace (#847): the confirmed route's start,
+                // stops, drawn adjustments and options come back on the plan
+                // surface, and confirming publishes a new revision to the group.
+                if (canEditRoute)
+                  ListTile(
+                    key: const Key('ride-menu-edit-route'),
+                    leading: const Icon(Icons.edit_road_outlined),
+                    title: const Text('Edit route'),
+                    subtitle: const Text('Start, stops and route options'),
+                    onTap: onEditRoute,
+                  ),
+                if (canChangeRoute)
+                  ListTile(
+                    key: const Key('ride-menu-change-route'),
+                    leading: const Icon(Icons.alt_route_outlined),
+                    title: const Text('Replace route'),
+                    subtitle: const Text(
+                      'Plan a new destination, use a saved route, or import a GPX file',
+                    ),
+                    onTap: onChangeRoute,
+                  ),
+              ],
+            ),
+          SettingsGroup(
+            title: 'Sharing',
+            children: [
+              ListTile(
+                key: const Key('ride-actions-share-summary'),
+                leading: const Icon(Icons.summarize_outlined),
+                title: const Text('Share ride summary'),
+                subtitle: const Text('Current ride details and recorded route'),
+                onTap: onShareSummary,
               ),
-              onTap: onToggleRidePause,
-            ),
-          if (onRideWithOthers case final rideWithOthers?)
-            ListTile(
-              key: const Key('ride-menu-ride-with-others'),
-              leading: const Icon(Icons.group_add_outlined),
-              title: const Text('Ride with others'),
-              subtitle: const Text(
-                'Make this a group ride with a code; your route comes too',
+              if (canManageObserverAccess)
+                ListTile(
+                  key: const Key('ride-menu-observer-access'),
+                  leading: const Icon(Icons.visibility_outlined),
+                  title: const Text('Share watcher link'),
+                  subtitle: const Text(
+                    'Private, read-only web view for a trusted contact',
+                  ),
+                  onTap: onObserverAccess,
+                ),
+              ExpansionTile(
+                key: const Key('ride-more-options'),
+                shape: const Border(),
+                leading: const Icon(Icons.more_horiz),
+                title: const Text('Contacts and other sharing'),
+                subtitle: const Text(
+                  'Less common ride setup',
+                  style: TextStyle(color: TecColors.textMuted),
+                ),
+                children: [
+                  ListTile(
+                    key: const Key('ride-menu-share-roster'),
+                    leading: const Icon(Icons.groups_outlined),
+                    title: const Text('Share rider list'),
+                    subtitle: const Text(
+                      'Names and roles, to paste into a group chat you create',
+                    ),
+                    onTap: onShareRoster,
+                  ),
+                  ListTile(
+                    key: const Key('ride-menu-emergency-info'),
+                    leading: const Icon(Icons.medical_information_outlined),
+                    title: const Text('Emergency info'),
+                    subtitle: const Text(
+                      'Edit your details and sharing settings',
+                    ),
+                    onTap: onEmergencyInfo,
+                  ),
+                  ListTile(
+                    key: const Key('ride-menu-notifications'),
+                    leading: const Icon(Icons.notifications_outlined),
+                    title: const Text('Ride notifications'),
+                    subtitle: const Text(
+                      'Background alert permission and preferences',
+                    ),
+                    onTap: onNotifications,
+                  ),
+                  if (canShareIceInfo)
+                    ListTile(
+                      key: const Key('ride-menu-share-ice-info'),
+                      leading: const Icon(Icons.contact_emergency_outlined),
+                      title: const Text('Share my emergency contact'),
+                      subtitle: const Text(
+                        'Shares it with the whole group, now',
+                      ),
+                      onTap: onShareIceInfo,
+                    ),
+                  ListTile(
+                    key: const Key('ride-menu-share-own-number'),
+                    leading: const Icon(Icons.phone_forwarded_outlined),
+                    title: Text(
+                      ownPhoneNumberShared
+                          ? 'Your number is shared'
+                          : 'Share my phone number',
+                    ),
+                    subtitle: Text(
+                      !hasOwnPhoneNumber
+                          ? 'Optional. Add your number first, so they can ring you '
+                                'if you stop'
+                          : ownPhoneNumberShared
+                          ? 'Sent to $ownPhoneNumberRecipientLabel for this ride. '
+                                'Cleared when the ride ends'
+                          : 'Gives it to $ownPhoneNumberRecipientLabel for this '
+                                'ride only',
+                    ),
+                    onTap: onShareOwnPhoneNumber,
+                  ),
+                  ListTile(
+                    key: const Key('ride-menu-view-ice-shares'),
+                    leading: Badge(
+                      isLabelVisible: receivedIceShareCount > 0,
+                      label: Text('$receivedIceShareCount'),
+                      child: const Icon(Icons.contacts_outlined),
+                    ),
+                    title: const Text('Shared emergency contacts'),
+                    subtitle: const Text(
+                      'From other riders, for this ride only',
+                    ),
+                    onTap: onViewIceShares,
+                  ),
+                ],
               ),
-              onTap: rideWithOthers,
-            ),
-          if (onRideOnAlone case final rideOnAlone?)
-            ListTile(
-              key: const Key('ride-menu-ride-on-alone'),
-              leading: const Icon(Icons.person_outline),
-              title: const Text('Ride on alone'),
-              subtitle: const Text(
-                'Leave the group and keep navigating this route on your own',
+            ],
+          ),
+          SettingsGroup(
+            title: 'Pause or leave',
+            children: [
+              if (canToggleRidePause)
+                ListTile(
+                  key: const Key('ride-menu-toggle-pause'),
+                  leading: Icon(ridePaused ? Icons.play_arrow : Icons.pause),
+                  title: Text(ridePaused ? 'Resume ride' : 'Pause ride'),
+                  subtitle: Text(
+                    coordinationMode.isGroup
+                        ? 'Pauses tracking and progress for the whole group'
+                        : 'Pauses tracking and progress',
+                  ),
+                  onTap: onToggleRidePause,
+                ),
+              if (onRideWithOthers case final rideWithOthers?)
+                ListTile(
+                  key: const Key('ride-menu-ride-with-others'),
+                  leading: const Icon(Icons.group_add_outlined),
+                  title: const Text('Ride with others'),
+                  subtitle: const Text(
+                    'Make this a group ride with a code; your route comes too',
+                  ),
+                  onTap: rideWithOthers,
+                ),
+              if (onRideOnAlone case final rideOnAlone?)
+                ListTile(
+                  key: const Key('ride-menu-ride-on-alone'),
+                  leading: const Icon(Icons.person_outline),
+                  title: const Text('Ride on alone'),
+                  subtitle: const Text(
+                    'Leave the group and keep navigating this route on your own',
+                  ),
+                  onTap: rideOnAlone,
+                ),
+              ListTile(
+                key: const Key('ride-actions-leave-or-end'),
+                leading: const Icon(Icons.logout),
+                title: Text(
+                  isSimulation
+                      ? 'Leave simulation'
+                      : coordinationMode.isGroup
+                      ? 'Leave or end ride'
+                      : 'End ride',
+                ),
+                subtitle: Text(
+                  isSimulation
+                      ? leaveSimulationConsequence
+                      : coordinationMode.isGroup
+                      ? 'Leaders can end it for everyone; other riders leave alone'
+                      : 'Ends your ride and stops recording',
+                ),
+                onTap: onLeaveOrEndRide,
               ),
-              onTap: rideOnAlone,
-            ),
-          ListTile(
-            key: const Key('ride-actions-leave-or-end'),
-            leading: const Icon(Icons.logout),
-            title: Text(
-              coordinationMode.isGroup ? 'Leave or end ride' : 'End ride',
-            ),
-            subtitle: Text(
-              coordinationMode.isGroup
-                  ? 'Leaders can end it for everyone; other riders leave alone'
-                  : 'Ends your ride and stops recording',
-            ),
-            onTap: onLeaveOrEndRide,
+            ],
           ),
         ],
       ),
@@ -905,6 +1460,17 @@ class _RideActionsPanel extends StatelessWidget {
   }
 }
 
+/// The panel under the map before a ride starts.
+///
+/// The map is what a gathering group looks at, so it has the whole of the screen
+/// above this. The panel is what a rider at a standstill has to do next: read the
+/// code out, see who is here, check the route, and **Start ride** - the widest
+/// thing on the screen and the only one in the app's own colour. Names are in the
+/// roster and the start confirmation says when sharing begins, so neither is
+/// repeated here.
+///
+/// A demo has no code to read out, nobody to wait for and a route that was
+/// chosen for it, so there it is **Start ride** and the way out (#933).
 class _PreStartRidePanel extends StatelessWidget {
   const _PreStartRidePanel({
     required this.rideCode,
@@ -915,8 +1481,10 @@ class _PreStartRidePanel extends StatelessWidget {
     required this.routeName,
     required this.onStartRide,
     required this.onChooseRoute,
+    required this.onLeave,
+    this.onOpenRoster,
     this.onJoinGroup,
-    this.compact = false,
+    this.isSimulation = false,
   });
 
   final String rideCode;
@@ -927,187 +1495,198 @@ class _PreStartRidePanel extends StatelessWidget {
   final String? routeName;
   final VoidCallback onStartRide;
   final VoidCallback onChooseRoute;
-  final VoidCallback? onJoinGroup;
 
-  /// One slim strip carrying only **Start ride** (#933).
-  ///
-  /// For a Ride Lab demo, which has no code to read out, no roster to wait on
-  /// and a route that was chosen for it. The full panel there took about a third
-  /// of a portrait phone and half of a landscape one before the map began. A
-  /// real ride never sets this: its code, route and roster are what a leader
-  /// checks before setting off, so they stay as they were.
-  final bool compact;
+  /// Leaving a ride made by mistake is an ordinary thing to do, and it is here
+  /// rather than in a menu (#579).
+  final VoidCallback onLeave;
+  final VoidCallback? onOpenRoster;
+  final VoidCallback? onJoinGroup;
+  final bool isSimulation;
 
   @override
-  Widget build(BuildContext context) =>
-      compact ? _buildCompact() : _buildFull();
+  Widget build(BuildContext context) {
+    final landscape =
+        MediaQuery.orientationOf(context) == Orientation.landscape;
+    return Material(
+      key: const Key('pre-start-compact-bar'),
+      color: TecColors.surface1,
+      child: SafeArea(
+        top: false,
+        child: Padding(
+          // A landscape phone is under 400 pt tall, so the row gets a little less
+          // air there and exactly the same buttons.
+          padding: EdgeInsets.symmetric(
+            horizontal: TecSize.margin,
+            vertical: landscape ? 6 : TecSize.gap,
+          ),
+          child: isSimulation
+              ? _row(_actions())
+              : landscape
+              ? _row([(3, _roster()), (3, _route()), ..._actions()])
+              : Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    _row([(1, _roster()), (1, _route())]),
+                    const SizedBox(height: TecSize.gap),
+                    _row(_actions()),
+                  ],
+                ),
+        ),
+      ),
+    );
+  }
 
-  Widget _buildCompact() => Material(
-    key: const Key('pre-start-compact-bar'),
-    color: const Color(0xFF17212B),
-    child: SafeArea(
-      bottom: false,
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-        child: Center(
-          // Full width on a phone held upright; on a wide landscape strip a
-          // button that long is a target nobody needs.
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 420),
-            child: SizedBox(
-              width: double.infinity,
-              child: FilledButton.icon(
-                key: const Key('start-ride-button'),
-                onPressed: busy ? null : onStartRide,
-                icon: const Icon(Icons.play_arrow),
-                label: const Text('Start ride'),
+  /// One row of the panel. Widths are shares of the row and the height is one
+  /// number, so nothing in it can be a different size because of what it says.
+  static Widget _row(List<(int, Widget)> cells) => SizedBox(
+    height: TecSize.control,
+    child: Row(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        for (final (index, (flex, cell)) in cells.indexed) ...[
+          if (index > 0) const SizedBox(width: TecSize.gap),
+          Expanded(flex: flex, child: cell),
+        ],
+      ],
+    ),
+  );
+
+  /// What a rider does here: the way out, others to ride with, and **Start
+  /// ride**, which is the widest and the only one in the app's own colour.
+  List<(int, Widget)> _actions() {
+    final join = isLeader && !coordinationMode.isGroup && !isSimulation
+        ? onJoinGroup
+        : null;
+    // Shares of a row, so the padding only has to keep a word off the corners.
+    const padding = EdgeInsets.symmetric(horizontal: 8);
+    Widget word(String text) =>
+        FittedBox(fit: BoxFit.scaleDown, child: Text(text, maxLines: 1));
+    return [
+      (
+        2,
+        OutlinedButton(
+          key: const Key('leave-ride-button'),
+          style: OutlinedButton.styleFrom(padding: padding),
+          onPressed: onLeave,
+          child: word('Leave'),
+        ),
+      ),
+      if (join != null)
+        (
+          3,
+          OutlinedButton(
+            key: const Key('join-group-before-start-button'),
+            style: OutlinedButton.styleFrom(padding: padding),
+            onPressed: busy ? null : join,
+            child: word('Join group'),
+          ),
+        ),
+      if (isLeader)
+        (
+          4,
+          FilledButton(
+            key: const Key('start-ride-button'),
+            style: FilledButton.styleFrom(padding: padding),
+            onPressed: busy ? null : onStartRide,
+            child: word('Start ride'),
+          ),
+        )
+      else
+        (
+          4,
+          const Center(
+            child: Text(
+              'The leader starts the ride',
+              maxLines: 2,
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                color: TecColors.textMuted,
+                fontSize: 16,
+                height: 1.2,
+                fontWeight: FontWeight.w600,
               ),
             ),
           ),
+        ),
+    ];
+  }
+
+  /// The code to read out and how many have come, which opens who they are.
+  Widget _roster() => _tile(
+    icon: coordinationMode.isGroup
+        ? Icons.groups_rounded
+        : Icons.two_wheeler_rounded,
+    onTap: coordinationMode.isGroup ? onOpenRoster : null,
+    // Shrunk to fit rather than cut short: a code with its end missing is no use
+    // to the rider it is being read out to.
+    child: FittedBox(
+      fit: BoxFit.scaleDown,
+      alignment: Alignment.centerLeft,
+      child: Text(
+        coordinationMode.isGroup
+            ? '$rideCode · ${participants.length} here'
+            : 'Solo ride',
+        key: const Key('pre-start-roster'),
+        maxLines: 1,
+        style: _tileText.copyWith(
+          fontFeatures: const [FontFeature.tabularFigures()],
         ),
       ),
     ),
   );
 
-  Widget _buildFull() => Material(
-    color: const Color(0xFF17212B),
-    child: SafeArea(
-      bottom: false,
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(16, 10, 16, 12),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Row(
-              children: [
-                Icon(
-                  coordinationMode == RideCoordinationMode.solo
-                      ? Icons.person_outline
-                      : Icons.groups_outlined,
-                  color: const Color(0xFFFFC857),
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        coordinationMode == RideCoordinationMode.solo
-                            ? 'Ready for solo ride'
-                            : 'Waiting to start',
-                        style: TextStyle(fontWeight: FontWeight.w800),
-                      ),
-                      Text(
-                        coordinationMode == RideCoordinationMode.solo
-                            ? 'Tracking begins when you start'
-                            : 'Ride $rideCode · Current positions only until the leader starts',
-                        style: const TextStyle(
-                          color: Color(0xFFA9B4C2),
-                          fontSize: 12,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                if (!isLeader)
-                  const Text(
-                    'LEADER STARTS',
-                    style: TextStyle(
-                      color: Color(0xFFFFC857),
-                      fontWeight: FontWeight.w800,
-                      fontSize: 11,
-                    ),
-                  ),
-              ],
-            ),
-            if (isLeader) ...[
-              const SizedBox(height: 10),
-              Row(
-                children: [
-                  if (coordinationMode == RideCoordinationMode.solo &&
-                      onJoinGroup != null) ...[
-                    Expanded(
-                      child: OutlinedButton.icon(
-                        key: const Key('join-group-before-start-button'),
-                        onPressed: busy ? null : onJoinGroup,
-                        icon: const Icon(Icons.group_add_outlined),
-                        label: const Text('Join group'),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                  ],
-                  Expanded(
-                    child: FilledButton.icon(
-                      key: const Key('start-ride-button'),
-                      onPressed: busy ? null : onStartRide,
-                      icon: const Icon(Icons.play_arrow),
-                      label: const Text('Start ride'),
-                    ),
-                  ),
-                ],
-              ),
+  /// The route, which the leader can open.
+  Widget _route() {
+    final route = routeName;
+    return _tile(
+      key: isLeader ? const Key('pre-start-choose-route') : null,
+      icon: route == null ? Icons.route_outlined : Icons.check_circle_rounded,
+      iconColor: route == null ? TecColors.caution : TecColors.ok,
+      enabled: !busy,
+      onTap: isLeader ? onChooseRoute : null,
+      child: Text(
+        route ?? (isLeader ? 'Choose route' : 'No route yet'),
+        maxLines: 2,
+        overflow: TextOverflow.ellipsis,
+        style: _tileText,
+      ),
+    );
+  }
+
+  static const _tileText = TextStyle(
+    color: TecColors.text,
+    fontSize: 16,
+    height: 1.15,
+    fontWeight: FontWeight.w700,
+  );
+
+  /// A fact that may open something. Filled when it does, like every other
+  /// button, and plain when it is only there to be read.
+  static Widget _tile({
+    required IconData icon,
+    required Widget child,
+    required VoidCallback? onTap,
+    Key? key,
+    Color iconColor = TecColors.text,
+    bool enabled = true,
+  }) => Semantics(
+    button: onTap != null,
+    child: Material(
+      color: onTap == null ? Colors.transparent : TecColors.surface3,
+      borderRadius: BorderRadius.circular(TecRadius.control),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        key: key,
+        onTap: enabled ? onTap : null,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12),
+          child: Row(
+            children: [
+              Icon(icon, size: 24, color: iconColor),
+              const SizedBox(width: 10),
+              Expanded(child: child),
             ],
-            const SizedBox(height: 9),
-            Row(
-              children: [
-                Icon(
-                  routeName == null
-                      ? Icons.route_outlined
-                      : Icons.check_circle_outline,
-                  size: 18,
-                  color: routeName == null
-                      ? const Color(0xFFFFC857)
-                      : const Color(0xFF6ED89A),
-                ),
-                const SizedBox(width: 7),
-                Expanded(
-                  child: Text(
-                    routeName == null
-                        ? 'No route selected'
-                        : 'Route: $routeName',
-                    maxLines: 2,
-                    style: const TextStyle(
-                      color: Color(0xFFD4DCE6),
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-                ),
-                if (isLeader)
-                  TextButton(
-                    key: const Key('pre-start-choose-route'),
-                    onPressed: busy ? null : onChooseRoute,
-                    child: Text(routeName == null ? 'Choose route' : 'Change'),
-                  ),
-              ],
-            ),
-            if (coordinationMode.isGroup) ...[
-              const SizedBox(height: 4),
-              Row(
-                key: const Key('pre-start-roster'),
-                children: [
-                  const Icon(
-                    Icons.people_outline,
-                    size: 17,
-                    color: Color(0xFFA9B4C2),
-                  ),
-                  const SizedBox(width: 7),
-                  Expanded(
-                    child: Text(
-                      '${participants.length} ready'
-                      '${participants.isEmpty ? '' : ' · ${participants.map((participant) => '${participant.displayName}${participant.isLocal ? ' (you)' : ''}').join(', ')}'}',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        color: Color(0xFFA9B4C2),
-                        fontSize: 12,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ],
-          ],
+          ),
         ),
       ),
     ),
@@ -1160,21 +1739,22 @@ List<RideDestination> rideDestinations({required bool simulation}) {
 
 /// The destination a tapped push opens, as an index into [rideDestinations].
 ///
-/// A leader's broadcast or a rider's alert opens the map, where it is shown
-/// (#881). Every other category keeps the destination it always had.
+/// A leader's broadcast, a rider's alert (#881) or a safety push (#920) opens
+/// the map, where it is shown. Safety used to open the index the old Safety tab
+/// had, which became Settings when that tab went. Everything else, including a
+/// category this build has never heard of, opens the Ride tab.
 @visibleForTesting
 int pushOpenDestinationIndex({
   required bool isSimulation,
   required PushOpenRequest request,
 }) {
-  if (request.isGroupInstruction) return 0;
-  final safetyAlert = request.category == PushCategory.safety;
-  return switch ((isSimulation, safetyAlert)) {
-    (true, true) => 3,
-    (true, false) => 2,
-    (false, true) => 2,
-    (false, false) => 1,
-  };
+  final opensMap =
+      request.isGroupInstruction || request.category == PushCategory.safety;
+  final label = opensMap ? 'Map' : 'Ride';
+  // Looked up by name: a hard-coded index is what outlived the Safety tab.
+  return rideDestinations(
+    simulation: isSimulation,
+  ).firstWhere((destination) => destination.label == label).index;
 }
 
 enum _StartRideDecision { cancel, chooseRoute, start }
@@ -1196,22 +1776,30 @@ enum RideCompletionDecision { continueRide, endForEveryone }
 /// "end for everyone" are the same act, and offering both asked them to choose
 /// between two descriptions of it while telling them they were about to affect
 /// people who were not there (#362).
+///
+/// [isSimulation] collapses it further. A simulated group is nobody at all, so
+/// there is one action, and nothing to say about other phones or location.
 Future<RideExitDecision?> showRideExitDialog(
   BuildContext context, {
   required bool isLeader,
   bool isSolo = false,
+  bool isSimulation = false,
 }) => showDialog<RideExitDecision>(
   context: context,
   builder: (dialogContext) => AlertDialog(
     title: Text(
-      isSolo
+      isSimulation
+          ? 'Leave this simulation?'
+          : isSolo
           ? 'End this ride?'
           : isLeader
           ? 'Leave or end this ride?'
           : 'Leave this ride?',
     ),
     content: Text(
-      isSolo
+      isSimulation
+          ? leaveSimulationConsequence
+          : isSolo
           ? 'Your ride ends and location sharing stops on this phone.'
           : isLeader
           ? 'Leave only this phone, or end the group ride for everyone.'
@@ -1223,13 +1811,19 @@ Future<RideExitDecision?> showRideExitDialog(
         onPressed: () => Navigator.pop(dialogContext, RideExitDecision.cancel),
         child: const Text('Cancel'),
       ),
-      if (!isSolo)
+      if (isSimulation)
+        FilledButton(
+          key: const Key('leave-simulation'),
+          onPressed: () => Navigator.pop(dialogContext, RideExitDecision.leave),
+          child: const Text('Leave simulation'),
+        )
+      else if (!isSolo)
         TextButton(
           key: const Key('leave-only-this-phone'),
           onPressed: () => Navigator.pop(dialogContext, RideExitDecision.leave),
           child: Text(isLeader ? 'Leave only' : 'Leave ride'),
         ),
-      if (isLeader)
+      if (isLeader && !isSimulation)
         FilledButton(
           key: const Key('end-ride-for-everyone'),
           onPressed: () =>
@@ -1417,6 +2011,36 @@ class _ActiveRideShellState extends State<ActiveRideShell>
   /// they are intent, not recorded history.
   List<MapOverlayTrace> _sharedRejoinTraces = const [];
 
+  /// Directions the rider asked for from "Catch up to group". They stand in for
+  /// the automatic rejoin route until the rider gets there or stops them.
+  route_domain.ImportedRoute? _catchupLeg;
+  RouteRejoinPlan? _lastRejoinPlan;
+  bool _catchupRouting = false;
+  BikeFuelRangeProfile? _fuelRange;
+  bool _localReadyToRoll = false;
+  List<LiveRiderPresence> _latestLivePresence = const [];
+  final Set<String> _readinessTrackedRiderIds = {};
+
+  /// Tracks parked state and live ready-to-roll check-ins across the group.
+  final _readiness = GroupReadinessTracker();
+
+  /// Here because the map goes with its tab, and the rain does not.
+  final _rainLock = RainLockController();
+  HandlebarControllerPreferences? _savedHandlebarPreferences;
+  CrashDetectionPreferences? _savedCrashDetection;
+  RideCrashMonitor? _crashMonitor;
+
+  /// The tab the preferences were last read for. Null before the first.
+  int? _riderPreferencesReadFor;
+  SpokenAudioMode? _modeBeforeMute;
+  final _leaderTecAudio = LeaderTecAudioAlertPolicy();
+
+  final _autoDayNight = AutoDayNightEvaluator();
+
+  /// What the sun, and the light where there is a sensor, last said. Null until
+  /// there is a position to work it out for.
+  bool? _autoDark;
+
   /// Bounds how often the local rider's rejoin plan is relayed, independently of
   /// how often #102 recomputes it locally.
   final _rejoinRelayGate = RejoinRouteRelayGate();
@@ -1436,6 +2060,7 @@ class _ActiveRideShellState extends State<ActiveRideShell>
   RoadJurisdictionCatalogue _roadJurisdictions =
       RoadJurisdictionCatalogue.empty;
   bool _roadJurisdictionsReady = false;
+  final _cockpit = RideMapCockpitBridge();
   CarPlayBridge? _carPlayBridge;
   String? _carPlayMapStyleJson;
   late final http.Client _carPlayRoutingClient;
@@ -1564,6 +2189,7 @@ class _ActiveRideShellState extends State<ActiveRideShell>
     final carPlayRouting = RoutingConfiguration.fromEnvironment();
     _carPlayRoutingClient = http.Client();
     _carPlayDestinationPlanner = DestinationRoutePlanner(
+      loadBikeProfile: BikeProfileStore.load,
       searchService: buildDestinationSearchService(
         client: _carPlayRoutingClient,
         configuration: carPlayRouting,
@@ -1574,6 +2200,24 @@ class _ActiveRideShellState extends State<ActiveRideShell>
       ),
     );
     widget.rideController.addListener(_onRideControllerChanged);
+    _mapNavigationPosition.addListener(_onRiderMoved);
+    widget.ambientLux?.addListener(_refreshAutoDark);
+    if (widget.accelerationG case final acceleration?) {
+      _crashMonitor = RideCrashMonitor(
+        accelerationG: acceleration,
+        isEnabled: () =>
+            (widget.crashDetection ?? _savedCrashDetection)?.enabled ?? false,
+        isRiding: () =>
+            !_isSimulation &&
+            widget.rideController.rideStarted &&
+            !widget.rideController.rideEnded,
+        onCountdown: () => unawaited(_askAfterCrash()),
+        onEscalated: () => unawaited(_sendCrashSos()),
+      );
+      widget.crashDetection?.addListener(_crashMonitor!.update);
+      _crashMonitor!.update();
+    }
+    unawaited(_loadRiderPreferences());
     widget.sharedRoutes.addListener(_onSharedRoutesChanged);
     _capturePlannerLinkError();
     if (widget.sharedRoutes.pending case final file?) {
@@ -1597,7 +2241,10 @@ class _ActiveRideShellState extends State<ActiveRideShell>
     }
     unawaited(_loadRoadJurisdictions());
     unawaited(_initialize());
+    _cockpit.addListener(_publishCockpit);
     _carPlayBridge = CarPlayBridge(
+      onSkipNextStopRequested: _cockpit.skipNextStop,
+      onRejoinRouteRequested: _cockpit.rejoinRoute,
       onEmergencyTriggered: _sendEmergencyMapAlert,
       onLeaveRequested: _leaveRide,
       onHazardReported: _reportHazardFromMap,
@@ -1804,6 +2451,8 @@ class _ActiveRideShellState extends State<ActiveRideShell>
         final awareness = _awarenessController;
         if (awareness != null) unawaited(awareness.refreshStaleness());
         _recordTransportSummaryIfDue();
+        // A parked bike sends no fixes, and the sun sets all the same.
+        _refreshAutoDark();
       });
       _externalHazardTimer = Timer.periodic(const Duration(minutes: 5), (_) {
         final awareness = _awarenessController;
@@ -1811,9 +2460,14 @@ class _ActiveRideShellState extends State<ActiveRideShell>
           unawaited(awareness.refreshExternalHazards());
         }
       });
+      // GPS can be ready before push registration and the presence transport.
+      RiderLocation? pendingFix;
       final locationController = ForegroundLocationController(
         DeviceLocationSource(),
         (sample) async {
+          _crashMonitor?.observeFix(
+            speedMetersPerSecond: sample.speedMetersPerSecond,
+          );
           _latestObserverLocationSample = sample;
           _publishObserverSnapshot();
           // Every fix is shown to the sharing guard, paused or not, because that
@@ -1828,23 +2482,27 @@ class _ActiveRideShellState extends State<ActiveRideShell>
           // so this rider stays continuously visible to the group. The durable
           // journal still only receives post-start fixes.
           final currentSession = widget.rideController.session;
-          if (currentSession != null) {
-            _preStartPresenceController?.updateLocalPosition(
-              RiderLocation(
-                riderId: currentSession.localRiderId,
-                displayName: currentSession.displayName,
-                role: currentSession.role,
-                sample: sample,
-                receivedAt: DateTime.now(),
-                motorcycleStyle: currentSession.motorcycleStyle,
-                riderSymbol: currentSession.riderSymbol,
-                riderColor: currentSession.riderColor,
-              ),
-              // A withheld fix is still held as the newest position and still
-              // goes out on the next presence tick; it just does not bring that
-              // tick forward. Presence itself never waits for movement.
-              publishImmediately: reported != null,
+          if (currentSession != null && groupRide) {
+            final fix = RiderLocation(
+              riderId: currentSession.localRiderId,
+              displayName: currentSession.displayName,
+              role: currentSession.role,
+              sample: sample,
+              receivedAt: DateTime.now(),
+              motorcycleStyle: currentSession.motorcycleStyle,
+              riderSymbol: currentSession.riderSymbol,
+              riderColor: currentSession.riderColor,
             );
+            final presence = _preStartPresenceController;
+            if (presence == null) {
+              pendingFix = fix;
+            } else {
+              // A withheld fix still goes out on the next keep-alive.
+              presence.updateLocalPosition(
+                fix,
+                publishImmediately: reported != null,
+              );
+            }
           }
           final startedAt = widget.rideController.rideStartedAt;
           if (startedAt == null || sample.recordedAt.isBefore(startedAt)) {
@@ -1960,21 +2618,17 @@ class _ActiveRideShellState extends State<ActiveRideShell>
               .listen(_onPushNotificationOpened);
           await pushNotificationController.start(session);
           _lastPushRole = session.role;
-          final preStartPresenceController = PreStartPresenceController(
-            HttpPreStartPresenceClient(
-              configuration: InternetRelayConfiguration.fromEnvironment(),
-              client: http.Client(),
-            ),
+          await _startGroupPresence(
+            session,
+            widget.preStartPresenceApi ??
+                HttpPreStartPresenceClient(
+                  configuration: InternetRelayConfiguration.fromEnvironment(),
+                  client: http.Client(),
+                ),
             evidence: evidence,
+            initialPosition: (_sharing?.isPaused ?? false) ? null : pendingFix,
           );
-          _preStartPresenceController = preStartPresenceController;
-          preStartPresenceController.addListener(_onPreStartPresenceChanged);
-          // Presence runs for the whole ride, not only before the start. It is
-          // what keeps a rider visible across `rideStarted` and what makes a
-          // rider who joins an already-started ride appear immediately.
-          if (!widget.rideController.rideEnded) {
-            await preStartPresenceController.start(session);
-          }
+          pendingFix = null;
         }
       }
       if (groupRide && session != null && session.inviteSecret.length >= 16) {
@@ -1999,6 +2653,16 @@ class _ActiveRideShellState extends State<ActiveRideShell>
           _warnings.add('Nearby relay could not start: $error');
         }
       }
+    } else if (!_isSimulation &&
+        widget.preStartPresenceApi != null &&
+        widget.rideController.coordinationMode.isGroup &&
+        widget.rideController.session != null) {
+      final session = widget.rideController.session!;
+      await _startGroupPresence(
+        session,
+        widget.preStartPresenceApi!,
+        initialPosition: _awarenessController?.localLocation,
+      );
     }
 
     if (!mounted) return;
@@ -2051,21 +2715,19 @@ class _ActiveRideShellState extends State<ActiveRideShell>
     if (!_roadJurisdictionsReady) return false;
     final position = _mapPosition.value;
     if (position != null) {
-      return _roadJurisdictions
-              .resolve(
-                latitude: position.latitude,
-                longitude: position.longitude,
-              )
-              ?.countryCode !=
-          'FR';
+      final code = _roadJurisdictions
+          .resolve(latitude: position.latitude, longitude: position.longitude)
+          ?.countryCode;
+      return enforcementPolicyForCountry(code) ==
+          EnforcementAlertPolicy.allowed;
     }
-    return !(_activeRoute?.allPoints.any(
-          (point) =>
-              _roadJurisdictions
-                  .resolve(latitude: point.latitude, longitude: point.longitude)
-                  ?.countryCode ==
-              'FR',
-        ) ??
+    return !(_activeRoute?.allPoints.any((point) {
+          final code = _roadJurisdictions
+              .resolve(latitude: point.latitude, longitude: point.longitude)
+              ?.countryCode;
+          return enforcementPolicyForCountry(code) !=
+              EnforcementAlertPolicy.allowed;
+        }) ??
         false);
   }
 
@@ -2151,9 +2813,7 @@ class _ActiveRideShellState extends State<ActiveRideShell>
         distanceUnit: widget.distanceUnits.value,
         basemapConfiguration: BasemapConfiguration.fromEnvironment()
             .forBrightness(
-              dark: widget.mapStyleMode.resolveDark(
-                MediaQuery.platformBrightnessOf(context),
-              ),
+              dark: _resolveDarkMap(),
               restrainedLightStyle:
                   widget.mapStyleMode.dayStyle == DayMapStyle.restrained,
             ),
@@ -2374,6 +3034,11 @@ class _ActiveRideShellState extends State<ActiveRideShell>
     // with the last-matched progress behind it.
     _rejoinTrace = null;
     _rejoinGuidance = null;
+    _lastRejoinPlan = null;
+    if (_catchupLeg != null) {
+      _catchupLeg = null;
+      _rejoinNavigationRoute.value = null;
+    }
     _rejoinPlanner.reset();
     // Issue #128: the relayed copy is discarded on the same trigger. A share
     // already on the leader's map is retired by its own route revision no longer
@@ -3014,6 +3679,10 @@ class _ActiveRideShellState extends State<ActiveRideShell>
     }
   }
 
+  void _publishCockpit() {
+    if (mounted) _updateMapOverlays(updateDerivedState: false);
+  }
+
   void _publishCarPlaySnapshot({
     required SituationalAwarenessController awareness,
     required List<RiderLocation> visibleRiderLocations,
@@ -3042,22 +3711,22 @@ class _ActiveRideShellState extends State<ActiveRideShell>
             distanceUnit: widget.distanceUnits.value,
             now: DateTime.now(),
           );
-    final navigationRoute = _rejoinNavigationRoute.value ?? _activeRoute;
+    final personalRoute = _cockpit.route ?? _activeRoute;
+    final connector = _rejoinNavigationRoute.value ?? _routeStartConnector;
+    final navigationRoute = connector ?? personalRoute;
     final routeProgress = _carPlayRouteProgressTracker.update(
-      _activeRoute,
+      personalRoute,
       _mapPosition.value,
       recordedAt: _mapNavigationPosition.value?.recordedAt,
       accuracyMeters: _mapNavigationPosition.value?.accuracyMeters,
     );
     final rejoinProgress = _carPlayRejoinProgressTracker.update(
-      _rejoinNavigationRoute.value,
+      connector,
       _mapPosition.value,
     );
     final selectedBasemap = BasemapConfiguration.fromEnvironment()
         .forBrightness(
-          dark: widget.mapStyleMode.resolveDark(
-            MediaQuery.platformBrightnessOf(context),
-          ),
+          dark: _resolveDarkMap(),
           restrainedLightStyle:
               widget.mapStyleMode.dayStyle == DayMapStyle.restrained,
         );
@@ -3070,12 +3739,12 @@ class _ActiveRideShellState extends State<ActiveRideShell>
     final journeyProgress = widget.routeProgressDisplay?.enabled == false
         ? null
         : _carPlayJourneyProgressTracker.update(
-            route: _activeRoute,
-            rejoinRoute: _rejoinNavigationRoute.value,
+            route: personalRoute,
+            rejoinRoute: connector,
             rejoinGeometry: rejoinProgress,
-            durationFactor: _activeRoute == null
+            durationFactor: personalRoute == null
                 ? 1
-                : EtaCalibrationScope.read(context)?.factorFor(_activeRoute!) ??
+                : EtaCalibrationScope.read(context)?.factorFor(personalRoute) ??
                       1,
             geometry: routeProgress,
             speedMetersPerSecond: localSpeedIsAgeing
@@ -3103,6 +3772,10 @@ class _ActiveRideShellState extends State<ActiveRideShell>
           );
     unawaited(
       bridge.publish(
+        canSkipNextStop: _cockpit.value.canSkipNextStop,
+        nextStopName: _cockpit.value.nextStopName,
+        offRoute: _cockpit.value.offRoute,
+        canRejoinRoute: _cockpit.value.canRejoinRoute,
         session: session,
         riderLocations: visibleRiderLocations,
         routeAlerts: awareness.routeAlerts
@@ -3353,6 +4026,8 @@ class _ActiveRideShellState extends State<ActiveRideShell>
       case AndroidAutoNavigationHostEventType.rerouteRequested:
       case AndroidAutoNavigationHostEventType.arrived:
       case AndroidAutoNavigationHostEventType.restorationAcknowledged:
+      case AndroidAutoNavigationHostEventType.skipNextStopRequested:
+      case AndroidAutoNavigationHostEventType.rejoinRouteRequested:
         // These acknowledgements are consumed by the later intent/test-drive and reroute
         // tickets. They must not mutate ride recording or group membership here.
         return;
@@ -3532,6 +4207,11 @@ class _ActiveRideShellState extends State<ActiveRideShell>
     _autoEndingRide = true;
     try {
       if (!mounted) return;
+      // Nobody else is in a simulation to end it for.
+      if (_isSimulation) {
+        await _confirmLeaveRideFromMap();
+        return;
+      }
       final decision = await showRideCompletionDialog(
         context,
         assessment: _rideCompletionSuggestion.value ?? _emptyAssessment,
@@ -3749,6 +4429,45 @@ class _ActiveRideShellState extends State<ActiveRideShell>
       tecPosition: tecPosition,
       now: DateTime.now(),
     );
+    _speakStretchedGroup(status);
+  }
+
+  /// Tells a leader who is riding away from the back marker, in one sentence.
+  ///
+  /// A safety prompt like the camera's (#430): alerts-only keeps it and silent
+  /// does not. How far and how often is [LeaderTecAudioAlertPolicy]'s.
+  void _speakStretchedGroup(LeaderRideStatus status) {
+    final speaker = _spokenGuidance;
+    if (speaker == null) return;
+    final controller = widget.rideController;
+    final active =
+        controller.rideStarted &&
+        !controller.rideEnded &&
+        !controller.ridePaused;
+    final allowed = spokenAudioAllows(
+      _spokenAudioMode,
+      SpokenAudioClass.safety,
+    );
+    final now = DateTime.now();
+    final phrase = _leaderTecAudio.maybePrompt(
+      isLeader: controller.isLocalRideLeader,
+      tecGapTrend: _tecGapTrend.value,
+      moving: _mapNavigationPosition.value?.isMoving ?? false,
+      muted: !allowed || !active,
+      gapMeters: status.distanceToTecMeters,
+      gapSeconds: status.estimatedTimeToTec?.inSeconds.toDouble(),
+      now: now,
+    );
+    if (phrase == null) return;
+    unawaited(
+      speaker.speakAlert(
+        // The speaker says a key once a ride, and this can be true again later.
+        key: 'tec-gap:${now.millisecondsSinceEpoch}',
+        phrase: phrase,
+        enabled: allowed,
+        rideActive: active,
+      ),
+    );
   }
 
   /// Issue #128 part 2: relays the local rider's rejoin plan to the leader, and
@@ -3803,8 +4522,17 @@ class _ActiveRideShellState extends State<ActiveRideShell>
 
   void _setRejoinPlan(RouteRejoinPlan? plan) {
     if (plan == null) _rejoinRecalculationAnnounced = false;
+    _lastRejoinPlan = plan;
+    final leg = _catchupLeg;
     final guidance = plan?.guidance;
-    final trace = plan?.hasBreadcrumb ?? false
+    final trace = leg != null
+        ? MapOverlayTrace(
+            id: 'catchup',
+            points: leg.paths.single.points,
+            label: 'Catch-up directions',
+            kind: RiderTrailKind.rejoin,
+          )
+        : plan?.hasBreadcrumb ?? false
         ? MapOverlayTrace(
             id: 'rejoin-${plan!.riderId}',
             points: _routePoints(plan.breadcrumb),
@@ -3816,7 +4544,7 @@ class _ActiveRideShellState extends State<ActiveRideShell>
       _rejoinTrace = trace;
       _pushRiderTrails();
     }
-    final navigationRoute = rejoinNavigationRoute(plan);
+    final navigationRoute = leg ?? rejoinNavigationRoute(plan);
     if (_rejoinNavigationRoute.value?.id != navigationRoute?.id) {
       _rejoinNavigationRoute.value = navigationRoute;
       // Only on a change, so a rider circling off route does not fill the log
@@ -4079,6 +4807,7 @@ class _ActiveRideShellState extends State<ActiveRideShell>
         widget.rideController.rideStarted && !widget.rideController.rideEnded;
     final rideJustStarted = rideStarted && !_observedRideStarted;
     _observedRideStarted = rideStarted;
+    _crashMonitor?.update();
     // The journal only accepts fixes from the start onwards, so the first fix
     // after the start has nothing to be measured against and must report
     // whatever the rider has or has not moved since.
@@ -4351,6 +5080,12 @@ class _ActiveRideShellState extends State<ActiveRideShell>
   Future<void> _handleRideEnded() async {
     if (_rideEndHandled) return;
     _rideEndHandled = true;
+    _rainLock.handleRideEnded();
+    _catchupLeg = null;
+    _localReadyToRoll = false;
+    _latestLivePresence = const [];
+    _readinessTrackedRiderIds.clear();
+    _readiness.reset();
     _diagnostics?.recordNote('ride completed');
     _recordTransportVerdict();
     await _diagnosticsWriter?.flush();
@@ -4365,10 +5100,77 @@ class _ActiveRideShellState extends State<ActiveRideShell>
     await _locationController?.stop();
   }
 
+  Future<void> _startGroupPresence(
+    RideSession session,
+    PreStartPresenceApi api, {
+    TransportEvidenceLedger? evidence,
+    RiderLocation? initialPosition,
+  }) async {
+    final controller = PreStartPresenceController(
+      api,
+      evidence: evidence,
+      localFuelRangeKm: () => _fuelRange?.typicalRangeKm,
+      localReadyToRoll: () => _localReadyToRoll,
+    );
+    _preStartPresenceController = controller;
+    controller.addListener(_onPreStartPresenceChanged);
+    if (!widget.rideController.rideEnded) {
+      await controller.start(session, initialPosition: initialPosition);
+    }
+  }
+
+  bool get _livePresenceConnected =>
+      _preStartPresenceController?.telemetryPublished ?? false;
+
+  void _syncGroupReadinessFromPresence(List<LiveRiderPresence> presence) {
+    final session = widget.rideController.session;
+    if (session == null) return;
+    final now = DateTime.now();
+    final seenIds = <String>{session.localRiderId};
+    final localMoving = _mapNavigationPosition.value?.isMoving ?? false;
+    if (localMoving) _localReadyToRoll = false;
+    _readiness.updateRider(
+      riderId: session.localRiderId,
+      riderName: session.displayName,
+      isStationary: !localMoving,
+      now: now,
+      markedReady: !localMoving && _localReadyToRoll,
+    );
+    if (!localMoving && !_localReadyToRoll) {
+      _readiness.clearReady(session.localRiderId, now: now);
+    }
+    for (final rider in presence) {
+      if (rider.riderId == session.localRiderId) continue;
+      seenIds.add(rider.riderId);
+      final speed = rider.location?.sample.speedMetersPerSecond;
+      final moving = speed != null && speed >= 1.5;
+      final stationary = !moving;
+      final ready = stationary && rider.readyToRoll == true;
+      _readiness.updateRider(
+        riderId: rider.riderId,
+        riderName: rider.displayName,
+        isStationary: stationary,
+        now: now,
+        markedReady: ready,
+      );
+      if (stationary && !ready) {
+        _readiness.clearReady(rider.riderId, now: now);
+      }
+    }
+    for (final staleId in _readinessTrackedRiderIds.difference(seenIds)) {
+      _readiness.removeRider(staleId);
+    }
+    _readinessTrackedRiderIds
+      ..clear()
+      ..addAll(seenIds);
+  }
+
   /// Hands the reconciled presence to the one model every surface reads, along
   /// with whether this device can receive positions at all — so a missing marker
   /// is attributed to the transport rather than silently to the rider.
   void _publishLivePresence(List<LiveRiderPresence> presence) {
+    _latestLivePresence = presence;
+    _syncGroupReadinessFromPresence(presence);
     widget.rideController.observeLivePresence(
       presence,
       // The roster still names the riders who have left, which is how their
@@ -4387,13 +5189,12 @@ class _ActiveRideShellState extends State<ActiveRideShell>
     _publishLivePresence(_reconciledLivePresence());
     // A capability refusal, a rejected credential or an older peer used to turn
     // live positions off with no visible reason at all.
-    var changed = false;
     for (final limitation
         in _preStartPresenceController?.limitations ?? const []) {
-      if (_warnings.add(limitation.message)) changed = true;
+      _warnings.add(limitation.message);
     }
     _updateMapOverlays();
-    if (changed && mounted) setState(() {});
+    if (mounted) setState(() {});
   }
 
   /// One reconciled live-position model: the durable journal, the internet
@@ -4408,6 +5209,7 @@ class _ActiveRideShellState extends State<ActiveRideShell>
       localRiderId: session.localRiderId,
       journal: _awarenessController?.riderLocations ?? const [],
       internetPresence: presence?.internetLocations ?? const [],
+      internetPresencePositions: presence?.livePositions ?? const [],
       nearbyPresence: presence?.nearbyLocations ?? const [],
       roster: presence?.roster ?? const [],
       // A peer's position is aged on the relay's clock, not this phone's.
@@ -4539,6 +5341,18 @@ class _ActiveRideShellState extends State<ActiveRideShell>
         diagnostics: _endedRideDiagnostics,
       );
     }
+    // Leaving the map tab takes its map with it, and the next one starts blank.
+    if (_selectedIndex != 0) {
+      _mapShowsRideMenu = false;
+    }
+    // Every tab but Settings acts on what Settings changed, so each arrival
+    // reads it again: the Ride tab says how far the tank goes.
+    if (_selectedIndex != _riderPreferencesReadFor) {
+      _riderPreferencesReadFor = _selectedIndex;
+      if (_selectedIndex != _rideDestinations.length - 1) {
+        unawaited(_loadRiderPreferences());
+      }
+    }
     final selectedBody = _isSimulation
         ? switch (_selectedIndex) {
             0 => _buildMap(),
@@ -4552,10 +5366,22 @@ class _ActiveRideShellState extends State<ActiveRideShell>
             _ => _buildSettings(),
           };
     final session = widget.rideController.session!;
-    final body = widget.rideController.rideStarted
+    // Leave and Start belong with the map and the riders. Settings is about the
+    // app, and gets the whole height.
+    final onSettings = _selectedIndex == _rideDestinations.length - 1;
+    final body = widget.rideController.rideStarted || onSettings
         ? selectedBody
         : Column(
             children: [
+              // The panel below owns the bottom inset, so what is above it must
+              // not add it again.
+              Expanded(
+                child: MediaQuery.removePadding(
+                  context: context,
+                  removeBottom: true,
+                  child: selectedBody,
+                ),
+              ),
               _PreStartRidePanel(
                 rideCode: session.rideCode,
                 // Who is here, not who has been here: the waiting-to-start
@@ -4575,15 +5401,9 @@ class _ActiveRideShellState extends State<ActiveRideShell>
                 onJoinGroup: widget.onJoinGroupRequested == null
                     ? null
                     : _joinGroupBeforeStart,
-                // A demo needs one button and the map, not a lobby (#933).
-                compact: _isSimulation,
-              ),
-              Expanded(
-                child: MediaQuery.removePadding(
-                  context: context,
-                  removeTop: true,
-                  child: selectedBody,
-                ),
+                onOpenRoster: _openRoster,
+                onLeave: _confirmLeaveRideFromMap,
+                isSimulation: _isSimulation,
               ),
             ],
           );
@@ -4596,10 +5416,11 @@ class _ActiveRideShellState extends State<ActiveRideShell>
         // The native map flashes when a bottom bar is repeatedly inserted as
         // GPS speed dips at lights. Once there is a navigation fix, preserve
         // the map viewport until the rider deliberately leaves the map tab.
+        // Not route-gated, like the map's own chrome (#124): a group riding
+        // with no route needs the space just as much.
         final hideWhileMoving =
             widget.rideController.rideStarted &&
             _selectedIndex == 0 &&
-            _activeRoute != null &&
             (navigationPosition != null ||
                 _junctionMarkerOverlay.value != null ||
                 _holdingNavigationChromeForMarkerExit);
@@ -4631,31 +5452,26 @@ class _ActiveRideShellState extends State<ActiveRideShell>
             ? Stack(
                 children: [
                   Positioned.fill(child: body),
-                  // Persistent in the upper-leading corner in both
-                  // orientations. This is the escape from a full-screen moving
-                  // map to Ride and Settings, so it cannot sit below the ETA
-                  // card where it reads as part of the trip summary.
-                  Positioned(
-                    left: 12,
-                    top:
-                        MediaQuery.paddingOf(context).top +
-                        (landscape ? 12 : portraitRideMenuTopOffset),
-                    // The dot on it is the persistent sign that this phone is
-                    // sharing the rider's position (#859): small enough to cost
-                    // the road ahead nothing, and always within reach.
-                    child: _withSharingStatusDot(
-                      sharingPhase,
-                      FloatingActionButton.small(
-                        key: const Key('ride-menu-button'),
-                        heroTag: 'ride-relay-shell-menu',
-                        tooltip: 'Ride actions',
-                        onPressed: _openRideMenu,
-                        backgroundColor: const Color(0xE6252E39),
-                        foregroundColor: Colors.white,
-                        child: const Icon(Icons.menu),
+                  // The map's dock carries the menu. This is what stands in for
+                  // it until the map says the dock is up: a map still loading,
+                  // or one that failed to, cannot be what a rider depends on to
+                  // leave it (#404).
+                  if (!_mapShowsRideMenu)
+                    Positioned(
+                      left: 12,
+                      top: MediaQuery.paddingOf(context).top + 12,
+                      child: _withSharingStatusDot(
+                        sharingPhase,
+                        FloatingActionButton.extended(
+                          key: const Key('ride-menu-button'),
+                          heroTag: 'ride-relay-shell-menu',
+                          tooltip: 'Ride actions',
+                          onPressed: _openRideMenu,
+                          icon: const Icon(Icons.menu_rounded),
+                          label: const Text('Menu'),
+                        ),
                       ),
                     ),
-                  ),
                 ],
               )
             : body;
@@ -4717,25 +5533,40 @@ class _ActiveRideShellState extends State<ActiveRideShell>
           body: withSharingBar(ridingBody),
           bottomNavigationBar: hideWhileMoving
               ? null
-              : NavigationBar(
-                  height: landscape ? 60 : 68,
-                  // Named, not four bare icons.
-                  //
-                  // #306: "no feature reachable only through an unlabelled
-                  // icon", after a shipped feature was concluded missing
-                  // because its only affordance was one. This bar is the app's
-                  // primary navigation and it was hiding what its four
-                  // destinations are.
-                  //
-                  // It costs nothing where it matters: the whole bar is already
-                  // hidden while the rider is moving (`hideWhileMoving`), so
-                  // labels only ever appear at a standstill, which is exactly
-                  // the surface that can afford words.
-                  labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
-                  selectedIndex: _selectedIndex,
-                  onDestinationSelected: (index) =>
-                      setState(() => _selectedIndex = index),
-                  destinations: destinations,
+              : Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    // In the lobby the panel above is the bar's own colour, and
+                    // the two ran together.
+                    if (!widget.rideController.rideStarted)
+                      const Divider(
+                        key: Key('lobby-navigation-divider'),
+                        height: 1,
+                        thickness: 1,
+                        color: TecColors.hairline,
+                      ),
+                    NavigationBar(
+                      height: landscape ? 60 : 68,
+                      // Named, not four bare icons.
+                      //
+                      // #306: "no feature reachable only through an unlabelled
+                      // icon", after a shipped feature was concluded missing
+                      // because its only affordance was one. This bar is the app's
+                      // primary navigation and it was hiding what its four
+                      // destinations are.
+                      //
+                      // It costs nothing where it matters: the whole bar is already
+                      // hidden while the rider is moving (`hideWhileMoving`), so
+                      // labels only ever appear at a standstill, which is exactly
+                      // the surface that can afford words.
+                      labelBehavior:
+                          NavigationDestinationLabelBehavior.alwaysShow,
+                      selectedIndex: _selectedIndex,
+                      onDestinationSelected: (index) =>
+                          setState(() => _selectedIndex = index),
+                      destinations: destinations,
+                    ),
+                  ],
                 ),
         );
       },
@@ -4751,6 +5582,11 @@ class _ActiveRideShellState extends State<ActiveRideShell>
   ) => phase == null || destination.label != 'Ride'
       ? icon
       : LocationSharingBadge(phase: phase, child: icon);
+
+  /// Whether the map is drawing the way to the ride menu right now, and which
+  /// map said so.
+  bool _mapShowsRideMenu = false;
+  String? _rideMenuMapKey;
 
   Widget _withSharingStatusDot(SharingGuardPhase? phase, Widget child) =>
       phase == null ? child : LocationSharingBadge(phase: phase, child: child);
@@ -4771,11 +5607,17 @@ class _ActiveRideShellState extends State<ActiveRideShell>
     if (routeStore == null) {
       return const Scaffold(body: Center(child: CircularProgressIndicator()));
     }
-    return RideMapFeature.fromEnvironment(
-      key: ValueKey(
+    final mapKey =
         'ride-map:${_appliedAuthoritativeRouteRevision ?? 'local'}:'
-        '${_activeRoute?.id ?? 'none'}',
-      ),
+        '${_activeRoute?.id ?? 'none'}';
+    // A new map has not drawn anything yet, whatever the last one said.
+    if (mapKey != _rideMenuMapKey) {
+      _rideMenuMapKey = mapKey;
+      _mapShowsRideMenu = false;
+    }
+    return RideMapFeature.fromEnvironment(
+      cockpitBridge: _cockpit,
+      key: ValueKey(mapKey),
       demoRouteChoice: widget.demoRouteChoice,
       currentPosition: _mapPosition,
       completedRideStore: widget.completedRideStore,
@@ -4788,8 +5630,21 @@ class _ActiveRideShellState extends State<ActiveRideShell>
       tecGapTrend: _tecGapTrend,
       groupRiderCount: widget.rideController.liveParticipants.length,
       onOpenRoster: _openRoster,
-      // Deliberately not `onOpenRideMenu`. The control that reaches the other
-      // tabs is rendered by this shell instead — see _openRideMenu and #404.
+      // The dock carries the way to the other tabs, and this shell keeps its own
+      // until the map says the dock is up - see _openRideMenu and #404.
+      onOpenRideMenu: _openRideMenu,
+      onRideMenuShown: (shown) {
+        if (!mounted || shown == _mapShowsRideMenu) return;
+        setState(() => _mapShowsRideMenu = shown);
+      },
+      // The dot is the persistent sign that this phone is sharing the rider's
+      // position (#859): small enough to cost the road ahead nothing.
+      rideMenuDecorator: (child) =>
+          _withSharingStatusDot(_sharing?.phase, child),
+      rainLockController: _rainLock,
+      handlebarPreferences:
+          widget.handlebarPreferences ?? _savedHandlebarPreferences,
+      onToggleMute: widget.spokenGuidance == null ? null : _toggleMute,
       junctionMarkerOverlay: _junctionMarkerOverlay,
       enforcementAlert: _enforcementAlert,
       rideCompletionSuggestion: _rideCompletionSuggestion,
@@ -4827,9 +5682,13 @@ class _ActiveRideShellState extends State<ActiveRideShell>
       ridePaused: widget.rideController.ridePaused,
       rideHasNoLeader: widget.rideController.rideHasNoLeader,
       rideStarted: widget.rideController.rideStarted,
+      suppressEmptyRoutePrompt: true,
       markerFeaturesEnabled:
           widget.rideController.coordinationMode.usesSecondBikeDropOff,
-      onLeaveRide: _confirmLeaveRideFromMap,
+      // Before the start the panel under the map has it.
+      onLeaveRide: widget.rideController.rideStarted
+          ? _confirmLeaveRideFromMap
+          : null,
       onRouteCommitted: _onRouteChanged,
       onNavigationGuidanceChanged: _onNavigationGuidanceChanged,
       onNavigationViewportChanged: (viewport) {
@@ -4842,9 +5701,7 @@ class _ActiveRideShellState extends State<ActiveRideShell>
         final bridge = _carPlayBridge;
         if (bridge == null) return;
         final basemap = BasemapConfiguration.fromEnvironment().forBrightness(
-          dark: widget.mapStyleMode.resolveDark(
-            MediaQuery.platformBrightnessOf(context),
-          ),
+          dark: _resolveDarkMap(),
           restrainedLightStyle:
               widget.mapStyleMode.dayStyle == DayMapStyle.restrained,
         );
@@ -4881,10 +5738,9 @@ class _ActiveRideShellState extends State<ActiveRideShell>
       speedAdaptiveZoom: widget.speedAdaptiveZoom,
       showRouteProgress: widget.routeProgressDisplay?.enabled ?? true,
       showGroupMiniMap: widget.miniMapDisplay?.visibleFor(_miniMapRole) ?? true,
+      groupMiniMapPinned: widget.miniMapDisplay?.explicitChoice ?? false,
       ridingDisplaySize: widget.mapStyleMode.ridingDisplaySize,
-      darkMapStyle: widget.mapStyleMode.resolveDark(
-        MediaQuery.platformBrightnessOf(context),
-      ),
+      darkMapStyle: _resolveDarkMap(),
       restrainedLightMapStyle:
           widget.mapStyleMode.dayStyle == DayMapStyle.restrained,
       localMotorcycleStyle:
@@ -4896,6 +5752,495 @@ class _ActiveRideShellState extends State<ActiveRideShell>
       localBadgeColor: _localBadgeColor,
       localMarkerOutline: _localMarkerOutline,
     );
+  }
+
+  /// Whether the map is drawn dark.
+  ///
+  /// The sun-based style follows the rider rather than the last place the phone
+  /// remembered, and does not flicker at the moment of sunset. Every other style
+  /// is the rider's word and is left alone.
+  bool _resolveDarkMap() {
+    final auto = _autoDark;
+    return widget.mapStyleMode.value == MapStyleMode.sunriseSunset &&
+            auto != null
+        ? auto
+        : widget.mapStyleMode.resolveDark(
+            MediaQuery.platformBrightnessOf(context),
+          );
+  }
+
+  void _refreshAutoDark() {
+    final position = _mapPosition.value ?? _mapNavigationPosition.value?.point;
+    if (!mounted || position == null) return;
+    final dark =
+        _autoDayNight.evaluate(
+          position: _awarenessPoint(position),
+          utc: DateTime.now().toUtc(),
+          ambientLux: widget.ambientLux?.value,
+        ) ==
+        MapBrightnessPreference.night;
+    if (dark == _autoDark) return;
+    _autoDark = dark;
+    if (widget.mapStyleMode.value == MapStyleMode.sunriseSunset) {
+      setState(() {});
+    }
+  }
+
+  /// What follows from this phone having moved, whichever tab is up.
+  void _onRiderMoved() {
+    if (!mounted) return;
+    _refreshAutoDark();
+    final position = _mapNavigationPosition.value;
+    final riderId = widget.rideController.session?.localRiderId;
+    if (position == null || riderId == null) return;
+    if (position.isMoving && _isReadyToRoll) {
+      // Setting off is what ready was for.
+      _localReadyToRoll = false;
+      _readiness.removeRider(riderId);
+      _preStartPresenceController?.wake();
+      setState(() {});
+    }
+    final end = _catchupLeg?.paths.single.points.last;
+    if (end != null &&
+        GeoCalculations.distanceMeters(
+              _awarenessPoint(position.point),
+              _awarenessPoint(end),
+            ) <=
+            80) {
+      _stopCatchup();
+      _showRideSnackBar('Catch-up directions finished.');
+    }
+  }
+
+  /// The choices made in Settings that the ride screen acts on. Read again after
+  /// Settings has been open, because it keeps copies of its own.
+  Future<void> _loadRiderPreferences() async {
+    try {
+      final handlebar = widget.handlebarPreferences == null
+          ? await HandlebarControllerPreferences.load()
+          : null;
+      final crash = _crashMonitor != null && widget.crashDetection == null
+          ? await CrashDetectionPreferences.load()
+          : null;
+      final fuel = await BikeFuelRangeProfile.load();
+      if (!mounted) {
+        handlebar?.dispose();
+        crash?.dispose();
+        return;
+      }
+      final fuelChanged = fuel != _fuelRange;
+      final changed =
+          fuelChanged ||
+          handlebar?.preset != _savedHandlebarPreferences?.preset;
+      _fuelRange = fuel;
+      _savedHandlebarPreferences?.dispose();
+      _savedHandlebarPreferences = handlebar;
+      _savedCrashDetection?.dispose();
+      _savedCrashDetection = crash;
+      _crashMonitor?.update();
+      if (fuelChanged) _preStartPresenceController?.wake();
+      if (changed) setState(() {});
+    } on Object catch (error) {
+      // The standard layout, no tank and no crash detection: what a rider who
+      // never opened Settings has.
+      if (kDebugMode) debugPrint('Could not read rider preferences: $error');
+    }
+  }
+
+  void _toggleMute() {
+    final guidance = widget.spokenGuidance;
+    if (guidance == null) return;
+    final SpokenAudioMode next;
+    if (guidance.mode == SpokenAudioMode.silent) {
+      next = _modeBeforeMute ?? SpokenAudioMode.everything;
+    } else {
+      _modeBeforeMute = guidance.mode;
+      next = SpokenAudioMode.silent;
+    }
+    unawaited(guidance.setMode(next));
+    _showRideSnackBar(spokenAudioModeLabel(next));
+  }
+
+  bool get _isReadyToRoll {
+    final riderId = widget.rideController.session?.localRiderId;
+    return _localReadyToRoll ||
+        (riderId != null &&
+            _readiness.readinessOf(riderId, now: DateTime.now()) ==
+                RiderReadiness.ready);
+  }
+
+  void _toggleReadyToRoll() {
+    final session = widget.rideController.session;
+    if (session == null) return;
+    final now = DateTime.now();
+    final nextReady = !_isReadyToRoll;
+    setState(() {
+      _localReadyToRoll = nextReady;
+      _readiness.updateRider(
+        riderId: session.localRiderId,
+        riderName: session.displayName,
+        isStationary: true,
+        now: now,
+        markedReady: nextReady,
+      );
+      if (!nextReady) _readiness.clearReady(session.localRiderId, now: now);
+    });
+    _preStartPresenceController?.wake();
+  }
+
+  String _readyToRollSubtitle({required bool moving, required bool ready}) {
+    if (moving) return 'For when you are parked';
+    if (!_livePresenceConnected) {
+      return ready
+          ? 'Ticked on this phone until you set off. The group does not see it.'
+          : 'Tick when you are fuelled and ready to leave. Kept on this phone: '
+                'the group does not see it.';
+    }
+    final session = widget.rideController.session;
+    final summary = _readiness.summary(now: DateTime.now());
+    final remotePeers = _latestLivePresence
+        .where((rider) => rider.riderId != session?.localRiderId)
+        .toList(growable: false);
+    final missingCheckIns = remotePeers
+        .where((rider) => rider.readyToRoll == null)
+        .toList(growable: false);
+    if (summary.totalCount > 1) {
+      final base = summary.allReady
+          ? '${summary.readyCount}/${summary.totalCount} ready to roll · '
+                'Everyone ready'
+          : '${summary.readyCount}/${summary.totalCount} ready to roll · '
+                'Waiting on ${summary.waitingOnNames.join(', ')}';
+      if (missingCheckIns.isEmpty) return base;
+      final peerNote = missingCheckIns.length == 1
+          ? '${missingCheckIns.first.displayName} has no live check-in.'
+          : '${missingCheckIns.length} riders have no live check-in.';
+      return '$base\n$peerNote';
+    }
+    return ready
+        ? 'Ready to roll · Synced live with the group until you set off.'
+        : 'Tick when you are fuelled and ready to leave · Synced live with the group.';
+  }
+
+  List<Widget> _buildGroupActions() {
+    if (!widget.rideController.coordinationMode.isGroup) return const [];
+    final ready = _isReadyToRoll;
+    final moving = _mapNavigationPosition.value?.isMoving ?? false;
+    final leading = widget.rideController.isLocalRideLeader;
+    final started = widget.rideController.rideStarted;
+    final tankLine = _tankLine;
+    return [
+      ListTile(
+        key: const Key('ride-ready-checkin-button'),
+        leading: Icon(
+          ready ? Icons.check_circle_rounded : Icons.check_circle_outline,
+          color: ready ? TecColors.ok : null,
+        ),
+        title: const Text('Ready to roll'),
+        subtitle: Text(_readyToRollSubtitle(moving: moving, ready: ready)),
+        enabled: !moving,
+        selected: ready,
+        selectedColor: TecColors.text,
+        onTap: _toggleReadyToRoll,
+      ),
+      ListTile(
+        key: const Key('ride-catchup-button'),
+        leading: const Icon(Icons.group_add_outlined),
+        title: const Text('Catch up to group'),
+        subtitle: Text(
+          leading
+              ? 'You are leading this ride'
+              : !started
+              ? 'Once the ride has started'
+              : _catchupRouting
+              ? 'Finding a way…'
+              : _catchupLeg != null
+              ? 'Directions are on the map'
+              : 'To the leader, the next stop or the route',
+        ),
+        trailing: const Icon(Icons.chevron_right),
+        enabled: !leading && started && !_catchupRouting,
+        onTap: () => unawaited(_openCatchup()),
+      ),
+      ListTile(
+        key: const Key('ride-low-fuel-button'),
+        leading: const Icon(Icons.local_gas_station_outlined),
+        title: const Text('Low on fuel'),
+        subtitle: tankLine == null
+            ? const Text('Sends an alert to the group')
+            : Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Text('Sends an alert to the group'),
+                  Text(tankLine, key: const Key('ride-group-tank-range')),
+                ],
+              ),
+        enabled: started,
+        onTap: () => unawaited(_reportLowFuel()),
+      ),
+    ];
+  }
+
+  /// Live group tank-range summary across all riders sharing their tank range,
+  /// with an honest local-only fallback when offline or riding alone.
+  String? get _tankLine {
+    final session = widget.rideController.session;
+    final localRange = _fuelRange;
+    final ranges = <RiderFuelRange>[];
+    var remoteSharingCount = 0;
+    if (localRange != null) {
+      ranges.add(
+        RiderFuelRange(
+          riderName: 'you',
+          typicalRangeKm: localRange.typicalRangeKm,
+        ),
+      );
+    }
+    for (final rider in _latestLivePresence) {
+      if (rider.riderId == session?.localRiderId) continue;
+      final km = rider.fuelRangeKm;
+      if (km != null && km.isFinite && km > 0) {
+        remoteSharingCount += 1;
+        ranges.add(
+          RiderFuelRange(riderName: rider.displayName, typicalRangeKm: km),
+        );
+      }
+    }
+    if (ranges.isEmpty) return null;
+    final line = _primaryRouteLine(_activeRoute);
+    var meters = 0.0;
+    for (var index = 1; index < line.length; index += 1) {
+      meters += GeoCalculations.distanceMeters(line[index - 1], line[index]);
+    }
+    final unit = widget.distanceUnits.value;
+    final summary = GroupTankRangeSummary.compute(
+      ranges,
+      routeDistanceKm: meters / 1000,
+    );
+    // The planner never asks for stops closer than 80 km. Further than a small
+    // tank goes is not advice to pass on.
+    if (summary == null ||
+        summary.safeStopSpacingKm >= summary.limitingRangeKm) {
+      return null;
+    }
+    if (remoteSharingCount > 0) {
+      final limiting = unit == DistanceUnit.miles
+          ? '${(summary.limitingRangeKm / 1.609344).round()} mi'
+          : '${summary.limitingRangeKm.round()} km';
+      final spacing = unit == DistanceUnit.miles
+          ? '${(summary.safeStopSpacingKm / 1.609344).round()} mi'
+          : '${summary.safeStopSpacingKm.round()} km';
+      final bikeWord = summary.sharingRiderCount == 1 ? 'bike' : 'bikes';
+      return 'Group limited by ${summary.limitingRiderName} — $limiting · '
+          'Plan fuel every ~$spacing (${summary.sharingRiderCount} $bikeWord live)';
+    }
+    if (_livePresenceConnected) {
+      return '${summary.formatCopy(unit)} · Synced live with the group';
+    }
+    return '${summary.formatCopy(unit)}. Only your tank is known here, and the '
+        'group does not see it.';
+  }
+
+  Future<void> _openCatchup() async {
+    final awareness = _awarenessController;
+    final mapPosition = _mapPosition.value;
+    final position =
+        _localQuickMessagePosition ??
+        (mapPosition == null ? null : _awarenessPoint(mapPosition));
+    if (awareness == null || position == null) {
+      _showRideSnackBar('Your position is not known yet.');
+      return;
+    }
+    final leader = _newestLocationFor(awareness, RideRole.lead);
+    final plan = groupCatchupPlan(
+      riderPosition: position,
+      riderProgressMeters: _carPlayRouteProgressTracker
+          .update(_activeRoute, _mapPosition.value)
+          .progressMeters,
+      route: _activeRoute,
+      leaderPosition: leader?.sample.position,
+      leaderFixAge: leader == null
+          ? null
+          : DateTime.now().difference(leader.sample.recordedAt),
+      distanceUnit: widget.distanceUnits.value,
+    );
+    final choice = await showModalBottomSheet<GroupCatchupChoice>(
+      context: context,
+      showDragHandle: true,
+      isScrollControlled: true,
+      useSafeArea: true,
+      builder: (_) => _GroupCatchupSheet(
+        plan: plan,
+        tankLine: _tankLine,
+        directionsRunning: _catchupLeg != null,
+        onStopDirections: _stopCatchup,
+        onLowFuel: () => unawaited(_reportLowFuel()),
+      ),
+    );
+    final target = choice?.target;
+    if (!mounted || target == null) return;
+    await _startCatchup(position, target);
+  }
+
+  Future<void> _startCatchup(
+    awareness_geo.GeoPoint from,
+    awareness_geo.GeoPoint target,
+  ) async {
+    // Ride Lab's riders are not on any road, and its map must reach nobody.
+    final routing = _isSimulation
+        ? null
+        : widget.catchupRoutingService ??
+              (widget.enableNativeServices
+                  ? _rejoinPlanner.routingService
+                  : null);
+    if (routing == null) {
+      _showRideSnackBar('Catch-up directions are not available here.');
+      return;
+    }
+    setState(() => _catchupRouting = true);
+    route_domain.ImportedRoute? leg;
+    try {
+      final result = await routing.routeThrough([
+        for (final point in [from, target])
+          route_domain.GeoPoint(
+            latitude: point.latitude,
+            longitude: point.longitude,
+          ),
+      ]);
+      if (result.points.length >= 2) {
+        final now = DateTime.now();
+        leg = route_domain.ImportedRoute(
+          id: 'catchup-${now.microsecondsSinceEpoch}',
+          name: 'Catch-up directions',
+          importedAt: now.toUtc(),
+          sourceFileName: 'catchup',
+          paths: [
+            route_domain.RoutePath(
+              kind: route_domain.RoutePathKind.route,
+              points: result.points,
+            ),
+          ],
+          waypoints: const [],
+          maneuvers: result.maneuvers,
+          plannedDuration: result.duration,
+        );
+      }
+    } on Object catch (error) {
+      if (kDebugMode) debugPrint('Could not route a catch-up: $error');
+    }
+    if (!mounted) return;
+    setState(() => _catchupRouting = false);
+    if (widget.rideController.rideEnded) return;
+    if (leg == null) {
+      _showRideSnackBar(
+        'Could not get directions. They need signal, so try again when you '
+        'have some.',
+      );
+      return;
+    }
+    _catchupLeg = leg;
+    _setRejoinPlan(_lastRejoinPlan);
+    setState(() => _selectedIndex = 0);
+  }
+
+  void _stopCatchup() {
+    if (_catchupLeg == null) return;
+    _catchupLeg = null;
+    _setRejoinPlan(_lastRejoinPlan);
+    if (mounted) setState(() {});
+  }
+
+  Future<void> _reportLowFuel() async {
+    final sent = await _recordsQuickMessage(
+      QuickMessage.fuel,
+      () => _sendLocalQuickMessage(QuickMessage.fuel),
+    );
+    if (!mounted) return;
+    _showRideSnackBar(
+      sent
+          ? 'The group has been told you need fuel.'
+          : 'Not sent. Try again in a moment.',
+    );
+  }
+
+  /// Whether [send] left [message] in this ride's journal.
+  ///
+  /// The controller drops a message while it is busy with something else and
+  /// keeps a failure to itself, so having been called is not having been sent.
+  Future<bool> _recordsQuickMessage(
+    QuickMessage message,
+    Future<void> Function() send,
+  ) async {
+    final controller = widget.rideController;
+    final riderId = controller.session?.localRiderId;
+    final before = {for (final event in controller.events) event.id};
+    await send();
+    return controller.events.any(
+      (event) =>
+          !before.contains(event.id) &&
+          event.type == RideEventType.statusMessage &&
+          event.payload['message'] == message.name &&
+          event.deviceId == riderId,
+    );
+  }
+
+  /// True only when [_autoShareIceWithLeaderIfEnabled] will send something.
+  bool get _sosSharesIce {
+    final leaderId = _currentLeaderRiderId;
+    return widget.riderProfile.shareIceWithLeaderByDefault &&
+        widget.riderProfile.hasEmergencyInfo &&
+        leaderId != null &&
+        leaderId != widget.rideController.session?.localRiderId;
+  }
+
+  Future<void> _askAfterCrash() async {
+    final engine = _crashMonitor?.engine;
+    if (!mounted || engine == null) return;
+    final state = engine.state;
+    final sharesIce = _sosSharesIce;
+    final localRiderId = widget.rideController.session?.localRiderId;
+    await CrashCountdownDialog.show(
+      context,
+      countdownSeconds: state is CrashCountdownActive
+          ? state.remainingSeconds
+          : engine.config.countdown.inSeconds,
+      sharesIceDetails: sharesIce,
+      recipients: [
+        for (final contact in _emergencyContacts)
+          if (contact.riderId != localRiderId)
+            // The emergency details go to the leader and to nobody else.
+            sharesIce && contact.role != RideRole.lead
+                ? '${contact.roleQualifiedName} (location only)'
+                : contact.roleQualifiedName,
+      ],
+      onCancel: engine.cancel,
+      onEscalate: engine.escalate,
+    );
+  }
+
+  /// The same SOS the dock sends, for a rider who may not be able to press it.
+  Future<void> _sendCrashSos() async {
+    for (var attempt = 0; attempt < 5; attempt += 1) {
+      if (attempt > 0) await Future<void>.delayed(const Duration(seconds: 2));
+      for (var wait = 0; wait < 20 && widget.rideController.busy; wait += 1) {
+        await Future<void>.delayed(const Duration(milliseconds: 100));
+      }
+      if (!mounted) return;
+      try {
+        if (await _recordsQuickMessage(
+          QuickMessage.emergencyStop,
+          _sendEmergencyMapAlert,
+        )) {
+          if (mounted) _showRideSnackBar('SOS sent.');
+          return;
+        }
+      } on Object catch (error) {
+        if (kDebugMode) debugPrint('Crash SOS attempt failed: $error');
+      }
+    }
+    if (mounted) {
+      _showRideSnackBar('SOS was not sent. Press SOS, or call for help.');
+    }
   }
 
   void _onNavigationGuidanceChanged(NavigationGuidance? guidance) {
@@ -5490,9 +6835,7 @@ class _ActiveRideShellState extends State<ActiveRideShell>
       recipientRiderIds: const [],
     );
     if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('Emergency contact shared with the group.')),
-    );
+    _showRideSnackBar('Emergency contact shared with the group.');
   }
 
   Future<void> _openIceShareInbox() =>
@@ -5566,10 +6909,23 @@ class _ActiveRideShellState extends State<ActiveRideShell>
     );
   }
 
+  /// Says something in passing, clear of the riding targets when they are up.
   void _showRideSnackBar(String message) {
+    final onDock = _selectedIndex == 0 && _mapShowsRideMenu;
     ScaffoldMessenger.of(context)
       ..hideCurrentSnackBar()
-      ..showSnackBar(SnackBar(content: Text(message)));
+      ..showSnackBar(
+        hudMessage(
+          message,
+          margin: hudMessageMargin(
+            landscape:
+                onDock &&
+                MediaQuery.orientationOf(context) == Orientation.landscape,
+            below: onDock ? rideDockRidingHeight : 0,
+            leaveShown: true,
+          ),
+        ),
+      );
   }
 
   void _onPushNotificationStatusChanged() {
@@ -5588,11 +6944,7 @@ class _ActiveRideShellState extends State<ActiveRideShell>
         request: request,
       ),
     );
-    ScaffoldMessenger.of(context)
-      ..hideCurrentSnackBar()
-      ..showSnackBar(
-        const SnackBar(content: Text('Opened the authenticated ride alert.')),
-      );
+    _showRideSnackBar('Opened the authenticated ride alert.');
   }
 
   Future<void> _openNotificationPreferences() async {
@@ -5792,6 +7144,7 @@ class _ActiveRideShellState extends State<ActiveRideShell>
       context,
       isLeader: isLeader,
       isSolo: !widget.rideController.coordinationMode.isGroup,
+      isSimulation: _isSimulation,
     );
     switch (decision) {
       case RideExitDecision.leave:
@@ -5818,9 +7171,11 @@ class _ActiveRideShellState extends State<ActiveRideShell>
   }
 
   Widget _buildRideActions() => _RideActionsPanel(
+    isSimulation: _isSimulation,
     coordinationMode: widget.rideController.coordinationMode,
     rideName: widget.rideController.session?.rideName,
     onRenameRide: () => unawaited(_renameRide()),
+    groupActions: _buildGroupActions(),
     canChangeRoute: _isSimulation || widget.rideController.isLocalRideLeader,
     canEditRoute:
         (_isSimulation || widget.rideController.isLocalRideLeader) && _hasRoute,
@@ -6091,8 +7446,8 @@ class _ActiveRideShellState extends State<ActiveRideShell>
 
   /// The way off the map while the navigation bar is hidden.
   ///
-  /// #404: once a ride is under way on the map tab, with a route and a
-  /// navigation fix, `hideWhileMoving` removes the whole bar — and the
+  /// #404: once a ride is under way on the map tab, with a navigation fix,
+  /// `hideWhileMoving` removes the whole bar — and the
   /// condition includes `_selectedIndex == 0`, so hiding the only control that
   /// can change the index kept it hidden for the rest of the ride. Ride and
   /// Settings became unreachable, and the map's own corner menu could not
@@ -6105,87 +7460,109 @@ class _ActiveRideShellState extends State<ActiveRideShell>
   /// for it.
   Future<void> _openRideMenu() async {
     final destinations = _rideDestinations;
-    final selected = await showModalBottomSheet<int>(
-      context: context,
-      showDragHandle: true,
-      builder: (context) => SafeArea(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            // #415's control, and the reason it lives here rather than in the
-            // action cluster: SOS, LEAVE and REPORT are a measured arrangement
-            // (#133, #142) sized to a 280 px landscape rail, and a fourth target
-            // in it would reflow the row a rider learns by feel. This is one
-            // press of a fixed-corner control away, and it says in words what it
-            // will do — which is what "I didn't spot the controls to mute" asked
-            // for.
+    final listenables = <Listenable>[
+      ?widget.spokenGuidance,
+      ?_sharing,
+      _rainLock,
+    ];
+    final isSimulation = widget.rideController.session?.isSimulation ?? false;
+    await showMapMenuSheet(
+      context,
+      listenable: Listenable.merge(listenables),
+      sectionsBuilder: () => [
+        (
+          'Live controls',
+          [
+            // #415's control: one tap inside Menu cycles spoken audio in place
+            // without reflowing the fixed-size riding dock targets (#133, #142).
             if (widget.spokenGuidance case final guidance?)
-              AnimatedBuilder(
-                animation: guidance,
-                builder: (context, _) => ListTile(
-                  key: const Key('ride-menu-voice'),
-                  leading: Icon(switch (guidance.mode) {
-                    SpokenAudioMode.everything => Icons.volume_up,
-                    SpokenAudioMode.alertsOnly => Icons.notifications_active,
-                    SpokenAudioMode.silent => Icons.volume_off,
-                  }),
-                  title: Text(spokenAudioModeLabel(guidance.mode)),
-                  subtitle: Text(
+              MapMenuEntry(
+                key: const Key('ride-menu-voice'),
+                icon: switch (guidance.mode) {
+                  SpokenAudioMode.everything => Icons.volume_up_rounded,
+                  SpokenAudioMode.alertsOnly =>
+                    Icons.notifications_active_rounded,
+                  SpokenAudioMode.silent => Icons.volume_off_rounded,
+                },
+                label: spokenAudioModeLabel(guidance.mode),
+                subtitle:
                     'Tap for ${spokenAudioModeLabel(guidance.nextMode).toLowerCase()}',
-                  ),
-                  onTap: () => unawaited(guidance.cycleMode()),
-                ),
+                keepOpen: true,
+                onSelected: () => unawaited(guidance.cycleMode()),
               ),
             // Whether the group can see this phone, in words, and the way to
-            // change it (#859). The dot on the menu button says it; this says
-            // what the dot means.
+            // change it (#859).
             if (_sharing case final sharing?)
-              AnimatedBuilder(
-                animation: sharing,
-                builder: (context, _) => ListTile(
-                  key: const Key('ride-menu-sharing'),
-                  leading: Icon(
-                    sharing.isPaused
-                        ? Icons.location_off_outlined
-                        : Icons.my_location,
-                    color: sharingStatusColor(sharing.phase),
-                  ),
-                  title: Text(sharing.copy.menuTitle(paused: sharing.isPaused)),
-                  subtitle: Text(
-                    sharing.copy.menuSubtitle(paused: sharing.isPaused),
-                  ),
-                  onTap: () {
-                    Navigator.of(context).pop();
-                    unawaited(
-                      sharing.isPaused
-                          ? sharing.resumeByRider()
-                          : sharing.stopByRider(),
-                    );
-                  },
+              MapMenuEntry(
+                key: const Key('ride-menu-sharing'),
+                icon: sharing.isPaused
+                    ? Icons.location_off_outlined
+                    : Icons.my_location_rounded,
+                iconColor: sharingStatusColor(sharing.phase),
+                label: sharing.copy.menuTitle(paused: sharing.isPaused),
+                subtitle: sharing.copy.menuSubtitle(paused: sharing.isPaused),
+                onSelected: () => unawaited(
+                  sharing.isPaused
+                      ? sharing.resumeByRider()
+                      : sharing.stopByRider(),
                 ),
               ),
-            const Divider(height: 1),
+            // Closes the menu: the lock and the way out of it are on the map.
+            MapMenuEntry(
+              key: const Key('ride-menu-rain-lock'),
+              icon: Icons.water_drop_outlined,
+              label: 'Rain lock',
+              subtitle: 'Ignores taps from rain. SOS still works.',
+              checked: _rainLock.locked,
+              onSelected: _rainLock.toggle,
+            ),
+            MapMenuEntry(
+              key: const Key('ride-menu-layers'),
+              icon: Icons.layers_outlined,
+              label: 'Map layers',
+              onSelected: () {
+                if (!mounted) return;
+                unawaited(DiscoveryLayersScreen.show(context));
+              },
+            ),
+          ],
+        ),
+        (
+          'Go to',
+          [
             for (final destination in destinations)
-              ListTile(
+              MapMenuEntry(
                 key: Key('ride-menu-destination-${destination.index}'),
-                leading: Icon(
-                  destination.index == _selectedIndex
-                      ? destination.selectedIcon
-                      : destination.icon,
-                ),
-                // Words, not a bare icon (#306), and the same words the bar
-                // uses so a rider is not learning a second vocabulary.
-                title: Text(destination.label),
+                icon: destination.index == _selectedIndex
+                    ? destination.selectedIcon
+                    : destination.icon,
+                label: destination.label,
                 selected: destination.index == _selectedIndex,
-                onTap: () => Navigator.of(context).pop(destination.index),
+                onSelected: () {
+                  if (!mounted) return;
+                  setState(() => _selectedIndex = destination.index);
+                },
               ),
           ],
         ),
-      ),
+        (
+          null,
+          [
+            MapMenuEntry(
+              key: const Key('ride-menu-leave'),
+              icon: Icons.logout_rounded,
+              iconColor: TecColors.dangerText,
+              labelColor: TecColors.dangerText,
+              label: isSimulation ? 'Leave simulation' : 'Leave ride',
+              onSelected: () {
+                if (!mounted) return;
+                unawaited(_confirmLeaveRideFromMap());
+              },
+            ),
+          ],
+        ),
+      ],
     );
-    if (selected != null && mounted) {
-      setState(() => _selectedIndex = selected);
-    }
   }
 
   void _openRoster() {
@@ -6562,7 +7939,6 @@ class _ActiveRideShellState extends State<ActiveRideShell>
     controller: widget.rideController,
     distanceUnits: widget.distanceUnits,
     rideActions: _buildRideActions(),
-    onOpenRoster: _openRoster,
     relayController: _relayController,
     transportEvidence: _transportEvidence,
     markerAssistanceController: _markerAssistanceController,
@@ -6834,6 +8210,15 @@ class _ActiveRideShellState extends State<ActiveRideShell>
     widget.rideDiagnostics?.removeListener(_onRideDiagnosticsChanged);
     widget.spokenGuidance?.removeListener(_onSpokenGuidanceChanged);
     widget.rideController.removeListener(_onRideControllerChanged);
+    _mapNavigationPosition.removeListener(_onRiderMoved);
+    widget.ambientLux?.removeListener(_refreshAutoDark);
+    if (_crashMonitor case final monitor?) {
+      widget.crashDetection?.removeListener(monitor.update);
+      monitor.dispose();
+    }
+    _savedCrashDetection?.dispose();
+    _savedHandlebarPreferences?.dispose();
+    _rainLock.dispose();
     widget.sharedRoutes.removeListener(_onSharedRoutesChanged);
     _simulationController?.removeListener(_onSimulationVisualChanged);
     _simulationController?.dispose();
@@ -6876,6 +8261,7 @@ class _ActiveRideShellState extends State<ActiveRideShell>
     _junctionMarkerOverlay.dispose();
     _enforcementAlert.dispose();
     _rideCompletionSuggestion.dispose();
+    _cockpit.dispose();
     unawaited(_carPlayBridge?.dispose());
     _carPlayRoutingClient.close();
     super.dispose();

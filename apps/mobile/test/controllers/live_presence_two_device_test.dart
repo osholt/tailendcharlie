@@ -592,6 +592,8 @@ class _FakeRelayApi implements PreStartPresenceApi {
     required RideSession session,
     required RiderLocation? position,
     required bool clear,
+    double? fuelRangeKm,
+    bool? readyToRoll,
   }) async =>
       _relay.handle(riderId: _riderId, position: position, clear: clear);
 

@@ -8,6 +8,8 @@ import 'package:ride_relay/domain/imported_route.dart'
 import 'package:ride_relay/domain/recorded_route_store.dart';
 import 'package:ride_relay/features/home/home_destination_search.dart';
 import 'package:ride_relay/features/home/home_screen.dart';
+import 'package:ride_relay/services/biker_place_catalogue.dart';
+import 'package:ride_relay/services/motorcycle_discovery.dart';
 import 'package:ride_relay/services/road_routing.dart';
 import 'package:ride_relay/services/gpx_import_source.dart';
 
@@ -166,7 +168,107 @@ void main() {
           .data!;
       expect(message, isNot(contains('FormatException')));
       expect(message, contains('connection'));
+      expect(message, contains('saved place'));
+      expect(message, contains('biker café'));
+      expect(message, contains('stored route'));
     });
+
+    testWidgets(
+      'typing surfaces local biker cafés and reviewed passes with zero network calls',
+      (tester) async {
+        final search = _FakeSearch(const {});
+        HomeSearchOutcome? outcome;
+        const cafes = BikerPlaceCatalogue(
+          places: [
+            BikerPlace(
+              id: 'ponderosa',
+              name: 'Ponderosa Café',
+              address: 'Horseshoe Pass, Llangollen LL20 8DR',
+              point: GeoPoint(latitude: 53.0252, longitude: -3.1951),
+              source: 'UK Biker Cafés',
+            ),
+          ],
+        );
+        const discoveries = MotorcycleDiscoveryCatalogue([
+          MotorcycleDiscoveryFeature(
+            id: 'pending-pass',
+            category: MotorcycleDiscoveryCategory.mountainPass,
+            name: 'Horseshoe Unreviewed Track',
+            points: [GeoPoint(latitude: 53.03, longitude: -3.18)],
+            sourceName: 'OSM',
+            sourceUrl: 'https://example.test',
+            confidence: 'medium',
+            lastVerified: '2026-07-24',
+            warning: 'Check conditions',
+            researchStatus: DiscoveryResearchStatus.pending,
+          ),
+          MotorcycleDiscoveryFeature(
+            id: 'reviewed-pass',
+            category: MotorcycleDiscoveryCategory.mountainPass,
+            name: 'Horseshoe Pass (A542)',
+            points: [GeoPoint(latitude: 53.025, longitude: -3.195)],
+            sourceName: 'OSM',
+            sourceUrl: 'https://example.test',
+            confidence: 'high',
+            lastVerified: '2026-07-24',
+            warning: 'Check conditions',
+            researchStatus: DiscoveryResearchStatus.researched,
+          ),
+        ]);
+
+        await _pumpSheet(
+          tester,
+          search,
+          (value) => outcome = value,
+          bikerPlaces: cafes,
+          discoveries: discoveries,
+        );
+
+        await tester.enterText(
+          find.byKey(const Key('home-search-field')),
+          'Horseshoe',
+        );
+        await tester.pump();
+
+        expect(search.calls, isEmpty);
+        expect(find.text('Biker cafés'), findsOneWidget);
+        expect(find.text('Passes and biking roads'), findsOneWidget);
+        expect(find.text('Ponderosa Café'), findsOneWidget);
+        // Reviewed discovery items appear above unreviewed matches.
+        final reviewedTop = tester
+            .getTopLeft(
+              find.byKey(
+                const Key('home-search-local-discovery-reviewed-pass'),
+              ),
+            )
+            .dy;
+        final pendingTop = tester
+            .getTopLeft(
+              find.byKey(const Key('home-search-local-discovery-pending-pass')),
+            )
+            .dy;
+        expect(reviewedTop, lessThan(pendingTop));
+
+        // Typing "Ponderosa" immediately surfaces the UK Ponderosa Café.
+        await tester.enterText(
+          find.byKey(const Key('home-search-field')),
+          'Ponderosa',
+        );
+        await tester.pump();
+        expect(search.calls, isEmpty);
+        expect(find.text('Ponderosa Café'), findsOneWidget);
+
+        await tester.tap(
+          find.byKey(const Key('home-search-local-cafe-ponderosa')),
+        );
+        await tester.pumpAndSettle();
+
+        final picked = outcome as HomeSearchDestination;
+        expect(picked.choice.label, 'Ponderosa Café');
+        expect(picked.choice.point.latitude, closeTo(53.0252, 1e-4));
+        expect(search.calls, isEmpty);
+      },
+    );
   });
 
   group('a missing fix never blocks a destination (#847)', () {
@@ -251,7 +353,7 @@ void main() {
         ),
       );
 
-      expect(find.byIcon(Icons.search), findsOneWidget);
+      expect(find.byIcon(Icons.search_rounded), findsOneWidget);
       expect(find.text('Where to?'), findsOneWidget);
     });
   });
@@ -262,6 +364,8 @@ Future<void> _pumpSheet(
   DestinationSearchService search,
   void Function(HomeSearchOutcome?) onResult, {
   bool hasPosition = true,
+  BikerPlaceCatalogue? bikerPlaces,
+  MotorcycleDiscoveryCatalogue? discoveries,
 }) async {
   await tester.pumpWidget(
     MaterialApp(
@@ -274,6 +378,9 @@ Future<void> _pumpSheet(
                 context,
                 searchService: search,
                 hasPosition: hasPosition,
+                bikerPlaces: bikerPlaces ?? BikerPlaceCatalogue.empty,
+                discoveries:
+                    discoveries ?? const MotorcycleDiscoveryCatalogue([]),
               ),
             ),
             child: const Text('open'),

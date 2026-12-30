@@ -3,12 +3,14 @@ import 'package:flutter_map/flutter_map.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:vector_map_tiles/vector_map_tiles.dart' as vmt;
 
+import '../../data/touring_trip_store.dart';
 import '../../domain/distance_unit.dart';
 import '../../domain/ride_library_organisation.dart';
-import '../../domain/imported_route.dart' show GeoPoint;
+import '../../domain/imported_route.dart' show GeoPoint, ImportedRoute;
 import '../../services/basemap_configuration.dart';
 import '../../services/flutter_vector_style.dart';
 import '../../services/measurement_formatter.dart';
+import '../touring/touring_trips_sheet.dart';
 import 'ride_vector_tile_layer.dart';
 
 class RideLibraryEntry {
@@ -118,12 +120,20 @@ class RideLibraryBrowser extends StatefulWidget {
     required this.basemap,
     required this.listBuilder,
     this.allowRating = false,
+    this.touringTripStore,
+    this.tripLibraryEntries,
+    this.routesById = const {},
+    this.onLoadTripDay,
   });
   final List<RideLibraryEntry> entries;
   final DistanceUnit distanceUnit;
   final BasemapConfiguration basemap;
   final bool allowRating;
   final Widget Function(Set<String> ids, bool filtered) listBuilder;
+  final TouringTripStore? touringTripStore;
+  final List<RideLibraryEntry>? tripLibraryEntries;
+  final Map<String, ImportedRoute> routesById;
+  final TouringTripDayLoader? onLoadTripDay;
   @override
   State<RideLibraryBrowser> createState() => _RideLibraryBrowserState();
 }
@@ -227,6 +237,7 @@ class _RideLibraryBrowserState extends State<RideLibraryBrowser> {
             children: [
               Expanded(
                 child: TextField(
+                  textAlignVertical: TextAlignVertical.center,
                   key: const Key('library-search'),
                   controller: _searchController,
                   decoration: const InputDecoration(
@@ -256,6 +267,24 @@ class _RideLibraryBrowserState extends State<RideLibraryBrowser> {
             padding: const EdgeInsets.symmetric(horizontal: 12),
             child: Row(
               children: [
+                ActionChip(
+                  key: const Key('ride-library-trips-button'),
+                  avatar: const Icon(Icons.luggage_outlined, size: 18),
+                  label: const Text('Multi-day trips'),
+                  onPressed: () {
+                    FocusScope.of(context).unfocus();
+                    TouringTripsSheet.show(
+                      context,
+                      store: widget.touringTripStore,
+                      distanceUnit: widget.distanceUnit,
+                      libraryEntries:
+                          widget.tripLibraryEntries ?? widget.entries,
+                      routesById: widget.routesById,
+                      onLoadDay: widget.onLoadTripDay,
+                    );
+                  },
+                ),
+                const SizedBox(width: 8),
                 if (_folders.isNotEmpty) ...[
                   PopupMenuButton<String>(
                     key: const Key('library-folder-filter'),
@@ -408,9 +437,7 @@ class _RideLibraryBrowserState extends State<RideLibraryBrowser> {
         .map((point) => LatLng(point.latitude, point.longitude))
         .toList(growable: false);
     if (allPoints.isEmpty) {
-      return const Center(
-        child: Text('No saved route geometry to show on the map.'),
-      );
+      return const Center(child: Text('No saved routes to show on the map.'));
     }
     final selected = entries
         .where((entry) => entry.id == _selected)
@@ -579,6 +606,7 @@ class _RideLibraryBrowserState extends State<RideLibraryBrowser> {
     }
     final id = await showModalBottomSheet<String>(
       context: context,
+      useSafeArea: true,
       showDragHandle: true,
       builder: (context) => SafeArea(
         child: ListView(

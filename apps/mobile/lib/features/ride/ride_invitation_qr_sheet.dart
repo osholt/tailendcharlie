@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 
+import '../../app/tec_theme.dart';
 import '../../domain/ride_join_payload.dart';
 import '../../domain/ride_session.dart';
 
@@ -55,7 +56,7 @@ class RideInvitationQrSheet extends StatelessWidget {
           const Text(
             'This works with no signal. Everything needed to join is in the '
             'code itself, so nobody has to be online to scan it.',
-            style: TextStyle(color: Color(0xFFABB5C1), height: 1.45),
+            style: TextStyle(color: TecColors.textMuted, height: 1.45),
           ),
           const SizedBox(height: 20),
           Center(

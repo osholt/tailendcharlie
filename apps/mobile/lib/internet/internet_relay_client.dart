@@ -10,6 +10,7 @@ import '../domain/ride_event.dart';
 import '../domain/rider_location.dart';
 import '../domain/ride_session.dart';
 import '../relay/relay_event_compatibility.dart';
+import '../relay/relay_presence.dart';
 import '../services/routing_service_endpoints.dart';
 
 class InternetRelayConfiguration {
@@ -342,6 +343,8 @@ abstract interface class PreStartPresenceApi {
     required RideSession session,
     required RiderLocation? position,
     required bool clear,
+    double? fuelRangeKm,
+    bool? readyToRoll,
   });
 
   void close();
@@ -381,6 +384,8 @@ class PreStartPresenceResult {
   const PreStartPresenceResult({
     required this.locations,
     required this.ttl,
+    this.positions = const [],
+    this.telemetryPublished = false,
     this.phase = RidePresencePhase.unknown,
     this.roster = const [],
     this.legacyPeerRiderIds = const {},
@@ -390,6 +395,14 @@ class PreStartPresenceResult {
   });
 
   final List<RiderLocation> locations;
+
+  /// Presence positions enriched with optional live group telemetry
+  /// (`fuelRangeKm` and `readyToRoll`).
+  final List<RelayPresencePosition> positions;
+
+  /// False when the rider hasn't shared a fix or an older server required
+  /// a retry without range and check-in data.
+  final bool telemetryPublished;
   final Duration ttl;
 
   /// The relay's own clock at the moment it built this reply, when it reports
@@ -1098,11 +1111,18 @@ class HttpPreStartPresenceClient implements PreStartPresenceApi {
   final DateTime Function() _clock;
   RelayCompatibilityResult? _cachedCompatibility;
 
+  /// Latched when an older relay rejects optional presence telemetry fields
+  /// (`fuelRangeKm` / `readyToRoll`) so subsequent polls stay compatible without
+  /// a wasted retry round-trip.
+  bool _serverRejectsPresenceExtensions = false;
+
   @override
   Future<PreStartPresenceResult> synchronizePreStartPresence({
     required RideSession session,
     required RiderLocation? position,
     required bool clear,
+    double? fuelRangeKm,
+    bool? readyToRoll,
   }) async {
     final compatibility = await _fetchCompatibility(
       configuration: configuration,
@@ -1141,6 +1161,159 @@ class HttpPreStartPresenceClient implements PreStartPresenceApi {
         'A rider can only publish their own pre-start position.',
       );
     }
+    final rawFuel = fuelRangeKm;
+    final effectiveFuelRangeKm =
+        rawFuel != null && rawFuel.isFinite && rawFuel > 0 && rawFuel <= 2000
+        ? rawFuel
+        : null;
+    final sendExtensions =
+        !_serverRejectsPresenceExtensions &&
+        position != null &&
+        (effectiveFuelRangeKm != null || readyToRoll != null);
+
+    var outcome = await _postPresence(
+      session: session,
+      position: position,
+      clear: clear,
+      fuelRangeKm: sendExtensions ? effectiveFuelRangeKm : null,
+      readyToRoll: sendExtensions ? readyToRoll : null,
+    );
+    // An older deployed relay with `extra="forbid"` rejects unknown fields with
+    // HTTP 400 or HTTP 422. Retry once without the optional telemetry fields;
+    // only latch the fallback when the stripped retry succeeds.
+    if (sendExtensions &&
+        (outcome.statusCode == 400 || outcome.statusCode == 422)) {
+      final fallback = await _postPresence(
+        session: session,
+        position: position,
+        clear: clear,
+      );
+      if (fallback.statusCode >= 200 && fallback.statusCode < 300) {
+        _serverRejectsPresenceExtensions = true;
+      }
+      outcome = fallback;
+    }
+
+    final responseBytes = outcome.body;
+    if (outcome.statusCode < 200 || outcome.statusCode >= 300) {
+      String? message;
+      try {
+        final value = jsonDecode(utf8.decode(responseBytes));
+        if (value is Map) {
+          message = (value['error'] ?? value['message']) as String?;
+        }
+      } on Object {
+        // Use the bounded fallback below.
+      }
+      throw InternetRelayException(
+        message ?? 'Pre-start position service rejected the request.',
+        retryable:
+            outcome.statusCode == 404 ||
+            outcome.statusCode == 429 ||
+            outcome.statusCode >= 500,
+        unauthorized: outcome.statusCode == 401 || outcome.statusCode == 403,
+        statusCode: outcome.statusCode,
+      );
+    }
+    try {
+      final decoded = jsonDecode(utf8.decode(responseBytes));
+      if (decoded is! Map ||
+          decoded['protocolVersion'] != 1 ||
+          decoded['ttlSeconds'] is! int ||
+          decoded['positions'] is! List) {
+        throw const FormatException('Invalid presence response envelope.');
+      }
+      final ttlSeconds = (decoded['ttlSeconds'] as int).clamp(15, 300);
+      final values = decoded['positions'] as List;
+      if (values.length > 1000) {
+        throw const FormatException('Too many live positions.');
+      }
+      final serverTime = DateTime.tryParse(
+        decoded['serverTime'] as String? ?? '',
+      )?.toLocal();
+      final locations = <RiderLocation>[];
+      final positions = <RelayPresencePosition>[];
+      final legacyPeers = <String>{};
+      var unreadable = 0;
+      for (final value in values) {
+        // One unusable position is skipped, never fatal. Discarding the whole
+        // reply took every other rider's position and the roster with it, and a
+        // device whose clock ran ahead of the relay hit that on every single
+        // poll: the relay had already deleted every expired row on its own
+        // clock, so the local re-check could only ever be measuring skew.
+        if (value is! Map) {
+          unreadable += 1;
+          continue;
+        }
+        final raw = Map<String, Object?>.from(value);
+        try {
+          final expiresAt = DateTime.parse(raw['expiresAt']! as String);
+          final receivedAt = DateTime.parse(raw['receivedAt']! as String);
+          // Judged on the relay's own clock when it reports one, and otherwise
+          // not judged at all: only the relay can say what it has expired.
+          if (!expiresAt.isAfter(serverTime ?? receivedAt)) {
+            unreadable += 1;
+            continue;
+          }
+          // Unknown response fields from a newer relay are ignored rather than
+          // rejected, so only the fields this build knows are decoded.
+          final location = RiderLocation.fromJson({
+            for (final field in _presenceLocationFields)
+              if (raw.containsKey(field)) field: raw[field],
+          });
+          final rawPeerFuel = raw['fuelRangeKm'];
+          final double? peerFuelRangeKm =
+              rawPeerFuel is num &&
+                  rawPeerFuel.isFinite &&
+                  rawPeerFuel > 0 &&
+                  rawPeerFuel <= 2000
+              ? rawPeerFuel.toDouble()
+              : null;
+          final rawPeerReady = raw['readyToRoll'];
+          final bool? peerReadyToRoll = rawPeerReady is bool
+              ? rawPeerReady
+              : null;
+          if (raw['livePresence'] == false) legacyPeers.add(location.riderId);
+          locations.add(location);
+          positions.add(
+            RelayPresencePosition(
+              location: location,
+              fuelRangeKm: peerFuelRangeKm,
+              readyToRoll: peerReadyToRoll,
+            ),
+          );
+        } on Object {
+          unreadable += 1;
+        }
+      }
+      return PreStartPresenceResult(
+        telemetryPublished: sendExtensions && !_serverRejectsPresenceExtensions,
+        locations: List.unmodifiable(locations),
+        positions: List.unmodifiable(positions),
+        ttl: Duration(seconds: ttlSeconds),
+        phase: _presencePhase(decoded['phase']),
+        roster: _presenceRoster(decoded['members']),
+        legacyPeerRiderIds: Set.unmodifiable(legacyPeers),
+        livePresenceServed: servesLivePresence,
+        serverTime: serverTime,
+        unreadablePositionCount: unreadable,
+      );
+    } on InternetRelayException {
+      rethrow;
+    } on Object {
+      throw const InternetRelayException(
+        'The live position service returned a response this app could not read.',
+      );
+    }
+  }
+
+  Future<({int statusCode, Uint8List body})> _postPresence({
+    required RideSession session,
+    required RiderLocation? position,
+    required bool clear,
+    double? fuelRangeKm,
+    bool? readyToRoll,
+  }) async {
     final bodyBytes = utf8.encode(
       jsonEncode({
         'protocolVersion': 1,
@@ -1155,6 +1328,8 @@ class HttpPreStartPresenceClient implements PreStartPresenceApi {
                 ),
                 'riderColor': position.riderColor.name,
                 'sample': position.sample.toJson(),
+                'fuelRangeKm': ?fuelRangeKm,
+                'readyToRoll': ?readyToRoll,
               },
         'clear': clear,
       }),
@@ -1202,95 +1377,7 @@ class HttpPreStartPresenceClient implements PreStartPresenceApi {
       }
       bytes.add(chunk);
     }
-    final responseBytes = bytes.takeBytes();
-    if (response.statusCode < 200 || response.statusCode >= 300) {
-      String? message;
-      try {
-        final value = jsonDecode(utf8.decode(responseBytes));
-        if (value is Map) {
-          message = (value['error'] ?? value['message']) as String?;
-        }
-      } on Object {
-        // Use the bounded fallback below.
-      }
-      throw InternetRelayException(
-        message ?? 'Pre-start position service rejected the request.',
-        retryable:
-            response.statusCode == 404 ||
-            response.statusCode == 429 ||
-            response.statusCode >= 500,
-        unauthorized: response.statusCode == 401 || response.statusCode == 403,
-        statusCode: response.statusCode,
-      );
-    }
-    try {
-      final decoded = jsonDecode(utf8.decode(responseBytes));
-      if (decoded is! Map ||
-          decoded['protocolVersion'] != 1 ||
-          decoded['ttlSeconds'] is! int ||
-          decoded['positions'] is! List) {
-        throw const FormatException('Invalid presence response envelope.');
-      }
-      final ttlSeconds = (decoded['ttlSeconds'] as int).clamp(15, 300);
-      final values = decoded['positions'] as List;
-      if (values.length > 1000) {
-        throw const FormatException('Too many live positions.');
-      }
-      final serverTime = DateTime.tryParse(
-        decoded['serverTime'] as String? ?? '',
-      )?.toLocal();
-      final locations = <RiderLocation>[];
-      final legacyPeers = <String>{};
-      var unreadable = 0;
-      for (final value in values) {
-        // One unusable position is skipped, never fatal. Discarding the whole
-        // reply took every other rider's position and the roster with it, and a
-        // device whose clock ran ahead of the relay hit that on every single
-        // poll: the relay had already deleted every expired row on its own
-        // clock, so the local re-check could only ever be measuring skew.
-        if (value is! Map) {
-          unreadable += 1;
-          continue;
-        }
-        final raw = Map<String, Object?>.from(value);
-        try {
-          final expiresAt = DateTime.parse(raw['expiresAt']! as String);
-          final receivedAt = DateTime.parse(raw['receivedAt']! as String);
-          // Judged on the relay's own clock when it reports one, and otherwise
-          // not judged at all: only the relay can say what it has expired.
-          if (!expiresAt.isAfter(serverTime ?? receivedAt)) {
-            unreadable += 1;
-            continue;
-          }
-          // Unknown response fields from a newer relay are ignored rather than
-          // rejected, so only the fields this build knows are decoded.
-          final location = RiderLocation.fromJson({
-            for (final field in _presenceLocationFields)
-              if (raw.containsKey(field)) field: raw[field],
-          });
-          if (raw['livePresence'] == false) legacyPeers.add(location.riderId);
-          locations.add(location);
-        } on Object {
-          unreadable += 1;
-        }
-      }
-      return PreStartPresenceResult(
-        locations: List.unmodifiable(locations),
-        ttl: Duration(seconds: ttlSeconds),
-        phase: _presencePhase(decoded['phase']),
-        roster: _presenceRoster(decoded['members']),
-        legacyPeerRiderIds: Set.unmodifiable(legacyPeers),
-        livePresenceServed: servesLivePresence,
-        serverTime: serverTime,
-        unreadablePositionCount: unreadable,
-      );
-    } on InternetRelayException {
-      rethrow;
-    } on Object {
-      throw const InternetRelayException(
-        'The live position service returned a response this app could not read.',
-      );
-    }
+    return (statusCode: response.statusCode, body: bytes.takeBytes());
   }
 
   static const _presenceLocationFields = {

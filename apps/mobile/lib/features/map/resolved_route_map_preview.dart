@@ -133,10 +133,15 @@ class ResolvedRouteMapPreview extends StatefulWidget {
     this.onStyleReady,
     this.reshapeEnabled = false,
     this.preserveCameraOnUpdate = false,
+    this.fitPadding = defaultFitPadding,
     this.onReshapeStart,
     this.onReshapeUpdate,
     this.onReshapeEnd,
   });
+
+  /// Default camera bounds padding: clears the floating `+`/`-` zoom controls
+  /// on the right edge so the destination pin is never covered by `-`.
+  static const defaultFitPadding = EdgeInsets.fromLTRB(34, 34, 72, 34);
 
   final List<List<GeoPoint>> paths;
   final List<List<GeoPoint>> referencePaths;
@@ -148,6 +153,7 @@ class ResolvedRouteMapPreview extends StatefulWidget {
   final ValueChanged<RoutePreviewPin>? onPinTap;
   final bool reshapeEnabled;
   final bool preserveCameraOnUpdate;
+  final EdgeInsets fitPadding;
   final ValueChanged<RoutePreviewReshapeStart>? onReshapeStart;
   final ValueChanged<GeoPoint>? onReshapeUpdate;
   final VoidCallback? onReshapeEnd;
@@ -271,20 +277,6 @@ class _ResolvedRouteMapPreviewState extends State<ResolvedRouteMapPreview> {
                 minMaxZoomPreference: ml.MinMaxZoomPreference(
                   3,
                   widget.basemapConfiguration.maximumNativeZoom.toDouble(),
-                ),
-              ),
-            ),
-            const Positioned(
-              right: 5,
-              bottom: 4,
-              child: DecoratedBox(
-                decoration: BoxDecoration(color: Color(0xB3000000)),
-                child: Padding(
-                  padding: EdgeInsets.symmetric(horizontal: 4, vertical: 2),
-                  child: Text(
-                    'OpenFreeMap · © OSM',
-                    style: TextStyle(color: Colors.white, fontSize: 7),
-                  ),
                 ),
               ),
             ),
@@ -582,10 +574,10 @@ class _ResolvedRouteMapPreviewState extends State<ResolvedRouteMapPreview> {
     await controller.animateCamera(
       ml.CameraUpdate.newLatLngBounds(
         bounds,
-        left: 34,
-        top: 34,
-        right: 34,
-        bottom: 34,
+        left: widget.fitPadding.left,
+        top: widget.fitPadding.top,
+        right: widget.fitPadding.right,
+        bottom: widget.fitPadding.bottom,
       ),
       duration: const Duration(milliseconds: 350),
     );

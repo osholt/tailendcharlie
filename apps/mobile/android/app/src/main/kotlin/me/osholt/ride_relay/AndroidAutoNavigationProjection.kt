@@ -70,6 +70,10 @@ internal data class AndroidAutoNavigationProjectionV2(
         val canStartPreparedRide: Boolean,
         val canCancelNavigation: Boolean,
         val canLeaveRide: Boolean,
+        val canSkipNextStop: Boolean = false,
+        val nextStopName: String? = null,
+        val offRoute: Boolean = false,
+        val canRejoinRoute: Boolean = false,
     )
 
     internal data class Alert(val message: String, val severity: String)
@@ -277,6 +281,12 @@ internal data class AndroidAutoNavigationProjectionV2(
             canStartPreparedRide = raw.boolean("canStartPreparedRide") ?: return null,
             canCancelNavigation = raw.boolean("canCancelNavigation") ?: return null,
             canLeaveRide = raw.boolean("canLeaveRide") ?: return null,
+            // Added after V2 shipped, so a phone that sends none of them, or
+            // sends one badly, offers nothing rather than losing its guidance.
+            canSkipNextStop = raw.boolean("canSkipNextStop") ?: false,
+            nextStopName = raw.boundedString("nextStopName", 160),
+            offRoute = raw.boolean("offRoute") ?: false,
+            canRejoinRoute = raw.boolean("canRejoinRoute") ?: false,
         )
 
         private fun alert(raw: Map<*, *>): Alert? = Alert(

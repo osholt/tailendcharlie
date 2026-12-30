@@ -61,6 +61,20 @@
         </div>
 
         <div class="field-group">
+          <label for="import-gpx">Import a GPX file</label>
+          <input
+            id="import-gpx"
+            name="import-gpx"
+            type="file"
+            accept=".gpx,application/gpx+xml,application/xml,text/xml"
+          />
+          <p class="field-help">
+            Waypoints become stops. Track or route points become the planned
+            line when the file already has one.
+          </p>
+        </div>
+
+        <div class="field-group">
           <label for="ride-name">Ride name</label>
           <input
             id="ride-name"
@@ -433,6 +447,11 @@
               App code
               <strong id="plan-code"></strong>
             </p>
+            <figure
+              id="plan-code-qr"
+              hidden
+              style="margin: 12px auto 0; width: max-content; background: #fff; padding: 8px; border-radius: 8px;"
+            ></figure>
             <p id="plan-expiry"></p>
             <div>
               <button type="button" id="copy-plan-code">Copy code</button>
@@ -555,6 +574,6 @@
       integrity="sha384-5+cfbwT0iiub6VsQAdn6yz16nr6sDiQoHx6tm4O8OVYXHYOxcffFmCJBL0dgdvGp"
       crossorigin="anonymous"
     ></script>
-    <script type="module" src="/planner.js?v=1e828663"></script>
+    <script type="module" src="/planner.js?v=2d7edfb3"></script>
   </body>
 </html>

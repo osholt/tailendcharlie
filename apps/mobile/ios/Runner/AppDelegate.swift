@@ -16,8 +16,9 @@ final class CarPlayCommandCompletion {
   }
 
   func resolve(success: Bool, error: String?) {
-    DispatchQueue.main.async { [weak self] in
-      guard let self, !resolved else { return }
+    // The timeout can be the last owner. Keep the command alive until delivery.
+    DispatchQueue.main.async { [self] in
+      guard !resolved else { return }
       resolved = true
       completion(success, error)
     }
@@ -454,6 +455,8 @@ final class CarPlayCommandCompletion {
   private func invokeCarPlayCommand(
     _ method: String,
     arguments: Any? = nil,
+    timeout: TimeInterval = 8,
+    timeoutMessage: String? = nil,
     unavailableMessage: String,
     completion: @escaping (Bool, String?) -> Void
   ) {
@@ -462,8 +465,8 @@ final class CarPlayCommandCompletion {
       return
     }
     let command = CarPlayCommandCompletion(completion)
-    DispatchQueue.main.asyncAfter(deadline: .now() + 8) {
-      command.resolve(success: false, error: unavailableMessage)
+    DispatchQueue.main.asyncAfter(deadline: .now() + timeout) {
+      command.resolve(success: false, error: timeoutMessage ?? unavailableMessage)
     }
     carPlayChannel.invokeMethod(method, arguments: arguments) { value in
       guard let response = value as? [String: Any] else {
@@ -475,6 +478,20 @@ final class CarPlayCommandCompletion {
         error: response["error"] as? String
       )
     }
+  }
+
+  func performCarPlayCockpitCommand(
+    _ command: CarPlayCockpitCommand,
+    completion: @escaping (Bool, String?) -> Void
+  ) {
+    // Rejoining can require an online route calculation.
+    invokeCarPlayCommand(
+      command.rawValue,
+      timeout: command == .rejoinRoute ? 20 : 8,
+      timeoutMessage: "That took too long. Try again.",
+      unavailableMessage: "Open Tail End Charlie on your phone when safely parked.",
+      completion: completion
+    )
   }
 
   /// Called by CarPlaySceneDelegate once the CarPlay navigation scene is

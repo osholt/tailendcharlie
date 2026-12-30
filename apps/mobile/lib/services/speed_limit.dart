@@ -4,8 +4,11 @@ import 'dart:math' as math;
 import 'package:http/http.dart' as http;
 
 import '../domain/imported_route.dart';
+import 'country_road_rules.dart' show SpeedSignStyle;
 import 'road_routing.dart' show ValhallaMotorcycleRoutingService;
 import 'routing_service_endpoints.dart';
+
+export 'country_road_rules.dart' show SpeedSignStyle;
 
 enum SpeedLimitLookupOutcome {
   known,
@@ -14,6 +17,256 @@ enum SpeedLimitLookupOutcome {
   poorMatch,
   unsupportedRegion,
   unavailable,
+}
+
+/// How one country posts its limits, and which values it can post.
+///
+/// A mapped value a country's signs cannot carry is withheld rather than
+/// shown: it is mistagged, foreign, or in the wrong unit (#145).
+class SpeedLimitJurisdictionRule {
+  const SpeedLimitJurisdictionRule._({
+    required this.countryCode,
+    this.usesMilesPerHour = false,
+    this.signStyle = SpeedSignStyle.viennaCircle,
+    this.allowsUnlimited = false,
+    this.acceptedLimits,
+  });
+
+  /// The rule for an ISO 3166-1 alpha-2 [countryCode], or null when the code is
+  /// not one: nothing can then be said about the unit, so nothing is shown.
+  static SpeedLimitJurisdictionRule? forCountry(String? countryCode) {
+    final code = _normalisedCountryCode(countryCode);
+    if (code == null || !_isoCountryCodes.contains(code)) return null;
+    final signStyle = _mutcdCountryCodes.contains(code)
+        ? SpeedSignStyle.mutcdRectangle
+        : code == 'JP'
+        ? SpeedSignStyle.japanCircle
+        : SpeedSignStyle.viennaCircle;
+    return SpeedLimitJurisdictionRule._(
+      countryCode: code,
+      usesMilesPerHour: _mphCountryCodes.contains(code),
+      signStyle: signStyle,
+      allowsUnlimited: _unlimitedCountryCodes.contains(code),
+      acceptedLimits: _ukSignCountryCodes.contains(code)
+          ? _ukLimitsMph
+          : _usCountryCodes.contains(code)
+          ? _usLimitsMph
+          : _mphCountryCodes.contains(code)
+          ? _otherLimitsMph
+          : code == 'ES'
+          ? _spanishLimitsKph
+          : null,
+    );
+  }
+
+  final String countryCode;
+  final bool usesMilesPerHour;
+  final SpeedSignStyle signStyle;
+
+  /// Whether a road here can be derestricted. Elsewhere a mapped
+  /// `maxspeed=none` is a tagging error, not an infinity sign.
+  final bool allowsUnlimited;
+
+  /// Every value a sign here can carry, in its own unit, or null when any value
+  /// from [minimumKilometresPerHour] to [maximumKilometresPerHour] is credible.
+  final Set<int>? acceptedLimits;
+
+  static const minimumKilometresPerHour = 5;
+  static const maximumKilometresPerHour = 150;
+
+  /// The number on the sign for a mapped limit in km/h, or null when no sign
+  /// here could carry it.
+  ///
+  /// Checking mph values against a closed set also fails safe if a service ever
+  /// reported mph where km/h was asked for.
+  int? signValueFor(int kilometresPerHour) {
+    if (kilometresPerHour <= 0) return null;
+    final value = usesMilesPerHour
+        ? (kilometresPerHour / 1.609344).round()
+        : kilometresPerHour;
+    final accepted = acceptedLimits;
+    final credible = accepted != null
+        ? accepted.contains(value)
+        : value >= minimumKilometresPerHour &&
+              value <= maximumKilometresPerHour;
+    return credible ? value : null;
+  }
+}
+
+/// Whether [countryCode] posts its limits in miles per hour.
+bool isMphCountry(String? countryCode) =>
+    _mphCountryCodes.contains(_normalisedCountryCode(countryCode));
+
+String? _normalisedCountryCode(String? countryCode) =>
+    countryCode?.trim().toUpperCase();
+
+const _ukSignCountryCodes = {'GB', 'IM', 'JE', 'GG'};
+const _usCountryCodes = {'US', 'PR', 'VI', 'GU', 'AS', 'MP'};
+const _mutcdCountryCodes = {..._usCountryCodes, 'CA'};
+const _mphCountryCodes = {
+  ..._ukSignCountryCodes,
+  ..._usCountryCodes,
+  'LR', 'MM', 'BS', 'BZ', 'AG', 'DM', 'GD', 'KN', 'LC', 'VC', 'VG', 'KY', //
+  'TC', 'AI', 'MS', 'SH', 'FK', 'WS', //
+};
+
+/// Great Britain has no derestricted road. It is listed because a mapped
+/// `maxspeed=none` there has been shown since #164.
+const _unlimitedCountryCodes = {'GB', 'IM', 'DE'};
+
+const _ukLimitsMph = {20, 30, 40, 50, 60, 70};
+const _usLimitsMph = {
+  15, 20, 25, 30, 35, 40, 45, 50, 55, 60, 65, 70, 75, 80, 85, //
+};
+const _otherLimitsMph = {5, 10, ..._usLimitsMph};
+const _spanishLimitsKph = {20, 30, 40, 50, 60, 70, 80, 90, 100, 110, 120};
+
+/// ISO 3166-1 alpha-2, plus `XK`, the user-assigned code in general use for
+/// Kosovo and the one the bundled road-jurisdiction layer carries.
+final _isoCountryCodes = Set<String>.unmodifiable(
+  ('AD AE AF AG AI AL AM AO AQ AR AS AT AU AW AX AZ BA BB BD BE BF BG BH BI '
+          'BJ BL BM BN BO BQ BR BS BT BV BW BY BZ CA CC CD CF CG CH CI CK CL '
+          'CM CN CO CR CU CV CW CX CY CZ DE DJ DK DM DO DZ EC EE EG EH ER ES '
+          'ET FI FJ FK FM FO FR GA GB GD GE GF GG GH GI GL GM GN GP GQ GR GS '
+          'GT GU GW GY HK HM HN HR HT HU ID IE IL IM IN IO IQ IR IS IT JE JM '
+          'JO JP KE KG KH KI KM KN KP KR KW KY KZ LA LB LC LI LK LR LS LT LU '
+          'LV LY MA MC MD ME MF MG MH MK ML MM MN MO MP MQ MR MS MT MU MV MW '
+          'MX MY MZ NA NC NE NF NG NI NL NO NP NR NU NZ OM PA PE PF PG PH PK '
+          'PL PM PN PR PS PT PW PY QA RE RO RS RU RW SA SB SC SD SE SG SH SI '
+          'SJ SK SL SM SN SO SR SS ST SV SX SY SZ TC TD TF TG TH TJ TK TL TM '
+          'TN TO TR TT TV TW TZ UA UG UM US UY UZ VA VC VE VG VI VN VU WF WS '
+          'XK YE YT ZA ZM ZW')
+      .split(' '),
+);
+
+/// A national default limit for a motorcycle, with the rule it comes from.
+class StatutorySpeedLimit {
+  const StatutorySpeedLimit({
+    required this.kilometresPerHour,
+    required this.basis,
+  });
+
+  final int kilometresPerHour;
+  final String basis;
+}
+
+/// The national default for a solo motorcycle on an unsigned road, or null
+/// where no single number is true.
+///
+/// [roadClass] is Valhalla's vocabulary. The gaps are deliberate. Spanish
+/// streets are 20, 30 or 50 by lane count and layout, and Andorran ones 40 or
+/// 50. French rural roads are 80 or 90 by département, less in rain
+/// (`docs/france-speed-limit-findings.md`). An unsigned autobahn has an
+/// advisory speed, not a limit. Irish local roads fell to 60 km/h in February
+/// 2025, and `unclassified` does not say which roads those are. Belgian rural
+/// roads split by region (Flanders 70 vs Wallonia 90), Dutch motorways split
+/// by time of day (100 daytime / 130 night), and US/CA/AU vary by state or
+/// province. Turkey sets lower motorway limits for L3 motorcycles (100 km/h)
+/// than for cars; Bulgaria raised A/A2 motorcycle motorway limits to 140 km/h
+/// from 7 September 2025 (DV 64/2025).
+StatutorySpeedLimit? statutoryMotorcycleSpeedLimit({
+  required String countryCode,
+  required String roadClass,
+  bool isUrban = false,
+}) {
+  final country = _normalisedCountryCode(countryCode);
+  final (int, String)? found;
+  if (roadClass == 'motorway') {
+    found = switch (country) {
+      'ES' => (120, 'Spanish statutory default (autopista / autovía)'),
+      'PT' => (120, 'Portuguese statutory default (autoestrada)'),
+      'IT' => (130, 'Italian statutory default (autostrada)'),
+      'AT' => (130, 'Austrian statutory default (Autobahn)'),
+      'CH' => (120, 'Swiss statutory default (Autobahn)'),
+      'IE' => (120, 'Irish statutory default (motorway)'),
+      'BE' => (120, 'Belgian statutory default (motorway)'),
+      'DK' => (130, 'Danish statutory default (motorvej)'),
+      'PL' => (140, 'Polish statutory default (autostrada)'),
+      'CZ' => (130, 'Czech statutory default (dálnice)'),
+      'SK' => (130, 'Slovak statutory default (diaľnica)'),
+      'HU' => (130, 'Hungarian statutory default (autópálya)'),
+      'SI' => (130, 'Slovenian statutory default (avtocesta)'),
+      'HR' => (130, 'Croatian statutory default (autocesta)'),
+      'BG' => (140, 'Bulgarian statutory default (A/A2 motorcycle motorway)'),
+      'TR' => (100, 'Turkish statutory default (L3 motorcycle motorway limit)'),
+      'JP' => (100, 'Japanese statutory default (expressway)'),
+      'ZA' => (120, 'South African statutory default (freeway)'),
+      'MA' => (120, 'Moroccan statutory default (autoroute)'),
+      _ => null,
+    };
+  } else if (isUrban) {
+    found = switch (country) {
+      'PT' => (50, 'Portuguese statutory default (built-up area)'),
+      'IT' => (50, 'Italian statutory default (built-up area)'),
+      'AT' => (50, 'Austrian statutory default (built-up area)'),
+      'CH' => (50, 'Swiss statutory default (built-up area)'),
+      'BE' => (50, 'Belgian statutory default (built-up area)'),
+      'NL' => (50, 'Dutch statutory default (built-up area)'),
+      'NO' => (50, 'Norwegian statutory default (built-up area)'),
+      'DK' => (50, 'Danish statutory default (built-up area)'),
+      'PL' => (50, 'Polish statutory default (built-up area)'),
+      'CZ' => (50, 'Czech statutory default (built-up area)'),
+      'SK' => (50, 'Slovak statutory default (built-up area)'),
+      'HU' => (50, 'Hungarian statutory default (built-up area)'),
+      'SI' => (50, 'Slovenian statutory default (built-up area)'),
+      'HR' => (50, 'Croatian statutory default (built-up area)'),
+      'BG' => (50, 'Bulgarian statutory default (built-up area)'),
+      'TR' => (50, 'Turkish statutory default (built-up area)'),
+      'NZ' => (50, 'New Zealand statutory default (urban road)'),
+      'ZA' => (60, 'South African statutory default (urban road)'),
+      'MA' => (60, 'Moroccan statutory default (built-up area)'),
+      _ => null,
+    };
+  } else {
+    found = switch ((country, roadClass)) {
+      ('PT', 'trunk') => (100, 'Portuguese statutory default (via reservada)'),
+      ('IT', 'trunk') => (
+        110,
+        'Italian statutory default (strada extraurbana principale)',
+      ),
+      ('CH', 'trunk') => (100, 'Swiss statutory default (Autostrasse)'),
+      ('IE', 'trunk' || 'primary') => (
+        100,
+        'Irish statutory default (national road)',
+      ),
+      ('IE', 'secondary' || 'tertiary') => (
+        80,
+        'Irish statutory default (regional road)',
+      ),
+      // An unsigned German trunk road may be built as a motorway, where the
+      // general 100 does not apply.
+      ('DE', 'trunk') => null,
+      (_, 'trunk' || 'primary' || 'secondary' || 'tertiary') =>
+        switch (country) {
+          'ES' => (90, 'Spanish statutory default (carretera convencional)'),
+          'PT' => (90, 'Portuguese statutory default (outside built-up areas)'),
+          'AD' => (90, 'Andorran statutory default (outside built-up areas)'),
+          'DE' => (100, 'German statutory default (outside built-up areas)'),
+          'IT' => (90, 'Italian statutory default (outside built-up areas)'),
+          'AT' => (100, 'Austrian statutory default (outside built-up areas)'),
+          'CH' => (80, 'Swiss statutory default (outside built-up areas)'),
+          'NL' => (80, 'Dutch statutory default (outside built-up areas)'),
+          'NO' => (80, 'Norwegian statutory default (outside built-up areas)'),
+          'DK' => (80, 'Danish statutory default (outside built-up areas)'),
+          'PL' => (90, 'Polish statutory default (outside built-up areas)'),
+          'CZ' => (90, 'Czech statutory default (outside built-up areas)'),
+          'SK' => (90, 'Slovak statutory default (outside built-up areas)'),
+          'HU' => (90, 'Hungarian statutory default (outside built-up areas)'),
+          'SI' => (90, 'Slovenian statutory default (outside built-up areas)'),
+          'HR' => (90, 'Croatian statutory default (outside built-up areas)'),
+          'BG' => (90, 'Bulgarian statutory default (outside built-up areas)'),
+          'NZ' => (100, 'New Zealand statutory default (open road)'),
+          'JP' => (60, 'Japanese statutory default (general road)'),
+          'ZA' => (100, 'South African statutory default (rural road)'),
+          'MA' => (100, 'Moroccan statutory default (outside built-up areas)'),
+          _ => null,
+        },
+      _ => null,
+    };
+  }
+  return found == null
+      ? null
+      : StatutorySpeedLimit(kilometresPerHour: found.$1, basis: found.$2);
 }
 
 class SpeedLimitLocation {
@@ -39,6 +292,9 @@ class PostedSpeedLimit {
     this.roadName,
     this.roadId,
     this.countryCode,
+    this.isStatutoryDefault = false,
+    this.statutoryBasis,
+    this.signStyle = SpeedSignStyle.viennaCircle,
   }) : kilometresPerHour = null,
        unlimited = false;
 
@@ -50,6 +306,9 @@ class PostedSpeedLimit {
     this.roadName,
     this.roadId,
     this.countryCode,
+    this.isStatutoryDefault = false,
+    this.statutoryBasis,
+    this.signStyle = SpeedSignStyle.viennaCircle,
   }) : milesPerHour = null,
        unlimited = false;
 
@@ -60,6 +319,9 @@ class PostedSpeedLimit {
     this.roadName,
     this.roadId,
     this.countryCode,
+    this.isStatutoryDefault = false,
+    this.statutoryBasis,
+    this.signStyle = SpeedSignStyle.viennaCircle,
   }) : milesPerHour = null,
        kilometresPerHour = null,
        unlimited = true;
@@ -79,10 +341,24 @@ class PostedSpeedLimit {
   final String? roadId;
   final String? countryCode;
 
+  /// True when no limit is mapped for this road and the number is the national
+  /// default for its class. It is not a posted limit and must not be shown as
+  /// one.
+  final bool isStatutoryDefault;
+
+  /// The rule a statutory default comes from. Null for a mapped limit.
+  final String? statutoryBasis;
+  final SpeedSignStyle signStyle;
+
   int? get signValue => milesPerHour ?? kilometresPerHour;
 
+  /// An unlimited road has no number to take the unit from, so its country
+  /// decides. With no country either, it stays mph as it always was.
   bool get usesKilometresPerHour =>
-      kilometresPerHour != null || countryCode == 'FR';
+      kilometresPerHour != null ||
+      (milesPerHour == null &&
+          countryCode != null &&
+          !isMphCountry(countryCode));
 
   String get speedUnitLabel => usesKilometresPerHour ? 'km/h' : 'mph';
 
@@ -213,6 +489,8 @@ class ValhallaSpeedLimitProvider
     implements SpeedLimitProvider, SpeedLimitPrefetchProvider {
   ValhallaSpeedLimitProvider({
     required this.configuration,
+    this.supportedCountryCodes,
+    this.allowStatutoryDefaults = false,
     http.Client? client,
     DateTime Function()? clock,
   }) : _client = client ?? http.Client(),
@@ -221,8 +499,6 @@ class ValhallaSpeedLimitProvider
 
   static const sourceLabel = 'OpenStreetMap via Valhalla';
   static const _maximumResponseBytes = 256 * 1024;
-  static const _acceptedUkLimitsMph = {20, 30, 40, 50, 60, 70};
-  static const _supportedCountryCodes = {'FR', 'GB', 'IM'};
 
   /// Below this the two fixes are jitter, not travel, so the pair carries no
   /// usable heading and the trace is sent as the current fix twice.
@@ -305,7 +581,30 @@ class ValhallaSpeedLimitProvider
   /// Most `locate` candidates worth reading before giving up on the list.
   static const _maximumCandidates = 64;
 
+  /// What Valhalla's 0-15 road density can say about a built-up area.
+  ///
+  /// Above 8 is Valhalla's own definition of urban (`trace_attributes` accepts
+  /// `edge.is_urban` but does not return it). At or below it is not evidence of
+  /// open country: of 20 Spanish roads mapped at 50 km/h, 10 were at 8 or less,
+  /// against 20 of 20 mapped at 90. Only one of those 50s was at 1 or less, so
+  /// that is where a road is taken as rural and everything between is unknown
+  /// (measured on the public instance, 28 December 2026).
+  static const _urbanDensityAbove = 8;
+  static const _ruralDensityAtMost = 1;
+
   final ValhallaSpeedLimitConfiguration configuration;
+
+  /// Restricts answers to these ISO 3166-1 alpha-2 codes. Null supports every
+  /// recognised country.
+  final Set<String>? supportedCountryCodes;
+
+  /// Whether a confirmed road with no mapped limit is answered with its
+  /// national default, flagged [PostedSpeedLimit.isStatutoryDefault].
+  ///
+  /// Off by default: an untagged road is reported as untagged (#145, #772).
+  /// Density is a proxy for a built-up area and not the sign at its edge, so a
+  /// small village can still be answered with the rural default.
+  final bool allowStatutoryDefaults;
   final http.Client _client;
   final bool _ownsClient;
   final DateTime Function() _clock;
@@ -327,8 +626,8 @@ class ValhallaSpeedLimitProvider
         ? 0.0
         : _distanceMeters(previous.point, current.point);
     final origin = travelled >= _minimumTraceMeters ? previous : null;
-    if (!_isInSupportedBounds(current.point) ||
-        (origin != null && !_isInSupportedBounds(origin.point))) {
+    if (!_isOnEarth(current.point) ||
+        (origin != null && !_isOnEarth(origin.point))) {
       return const SpeedLimitLookupResult.unknown(
         SpeedLimitLookupOutcome.unsupportedRegion,
       );
@@ -366,7 +665,7 @@ class ValhallaSpeedLimitProvider
     required List<SpeedLimitLocation> locations,
   }) async {
     if (locations.length < 2 ||
-        locations.any((location) => !_isInSupportedBounds(location.point))) {
+        locations.any((location) => !_isOnEarth(location.point))) {
       return const [];
     }
     final decoded = await _requestTrace(locations);
@@ -410,14 +709,13 @@ class ValhallaSpeedLimitProvider
       if (adminIndex is! num ||
           adminIndex.toInt() < 0 ||
           adminIndex.toInt() >= admins.length ||
-          admins[adminIndex.toInt()] is! Map ||
-          !_supportedCountryCodes.contains(
-            (admins[adminIndex.toInt()] as Map)['country_code'],
-          )) {
+          admins[adminIndex.toInt()] is! Map) {
         continue;
       }
-      final countryCode =
-          (admins[adminIndex.toInt()] as Map)['country_code'] as String;
+      final rule = _supportedRule(
+        (admins[adminIndex.toInt()] as Map)['country_code'],
+      );
+      if (rule == null) continue;
       final edgeHeading = _matchedEdgeHeading(
         edge,
         shape,
@@ -433,10 +731,12 @@ class ValhallaSpeedLimitProvider
       }
       final roadId = _roadId(edge['way_id'], edgeHeading);
       if (roadId == null) continue;
-      final mapped = _mappedSpeedLimit(edge['speed_limit']);
+      final mapped =
+          _mappedSpeedLimit(edge['speed_limit']) ??
+          _statutoryDefault(edge, rule);
       final names = edge['names'];
       final posted = mapped?.toPosted(
-        countryCode: countryCode,
+        rule: rule,
         roadName: names is List ? _firstRoadName(names) : null,
         roadId: roadId,
         checkedAt: _clock().toUtc(),
@@ -477,9 +777,8 @@ class ValhallaSpeedLimitProvider
         SpeedLimitLookupOutcome.unavailable,
       );
     }
-    final limit = chosen.limit;
     final correlatedPoint = chosen.correlatedPoint;
-    if (limit == null || correlatedPoint == null) return chosen.result;
+    if (correlatedPoint == null) return chosen.result;
     // Confirmed at the chosen road's own snapped position rather than at the fix,
     // so the country that comes back belongs to the road about to be displayed
     // and not to whichever edge a map match happened to prefer.
@@ -492,11 +791,16 @@ class ValhallaSpeedLimitProvider
       ),
       accuracy: current.accuracyMeters,
     );
-    if (!confirmation.regionIsSupported) return confirmation.result;
-    final posted = chosen.toPosted(
-      countryCode: confirmation.countryCode!,
-      checkedAt: _clock().toUtc(),
-    );
+    final rule = confirmation.rule;
+    if (rule == null) return confirmation.result;
+    if (chosen.limit == null) {
+      // The road is untagged, so the only number it may show is its own default.
+      // A tagged limit here belongs to some other road the trace matched.
+      return confirmation.result.limit?.isStatutoryDefault ?? false
+          ? confirmation.result
+          : chosen.result;
+    }
+    final posted = chosen.toPosted(rule: rule, checkedAt: _clock().toUtc());
     return posted == null
         ? const SpeedLimitLookupResult.unknown(
             SpeedLimitLookupOutcome.noTaggedLimit,
@@ -568,6 +872,11 @@ class ValhallaSpeedLimitProvider
                   'edge.end_heading',
                   'edge.begin_shape_index',
                   'edge.end_shape_index',
+                  if (allowStatutoryDefaults) ...[
+                    'edge.road_class',
+                    'edge.use',
+                    'edge.density',
+                  ],
                   'shape',
                   'node.admin_index',
                   'admin.country_code',
@@ -627,8 +936,8 @@ class ValhallaSpeedLimitProvider
               'costing': 'motorcycle',
               'verbose': true,
               // `locate` does not echo its units, so they are stated. A limit
-              // wrongly read as mph would fail the UK-value test below rather
-              // than reach the sign.
+              // wrongly read as mph would fail the UK-value test rather than
+              // reach the sign.
               'directions_options': {'units': 'kilometers'},
             }),
           )
@@ -662,6 +971,14 @@ class ValhallaSpeedLimitProvider
     if (posted.isEmpty) {
       // Roads are here, none of them carries a mapped limit. Settled until the
       // bike moves, rather than retried on the spot.
+      final untagged = allowStatutoryDefaults
+          ? _likeliestCarriageway(withinTolerance)
+          : null;
+      if (untagged != null) {
+        return _NeighbourChoice.untagged(
+          correlatedPoint: untagged.correlatedPoint,
+        );
+      }
       return _NeighbourChoice.unknown(SpeedLimitLookupOutcome.noTaggedLimit);
     }
 
@@ -699,6 +1016,77 @@ class ValhallaSpeedLimitProvider
       roadId: nearest.roadId,
       matchDistanceMeters: nearest.distanceMeters,
     );
+  }
+
+  /// The nearest road of the highest class within reach, or null when only
+  /// service ways are.
+  static _RoadCandidate? _likeliestCarriageway(
+    List<_RoadCandidate> candidates,
+  ) {
+    _RoadCandidate? best;
+    for (final candidate in candidates) {
+      if (candidate.isServiceWay) continue;
+      if (best == null ||
+          candidate.classRank < best.classRank ||
+          (candidate.classRank == best.classRank &&
+              candidate.distanceMeters < best.distanceMeters)) {
+        best = candidate;
+      }
+    }
+    return best;
+  }
+
+  SpeedLimitJurisdictionRule? _supportedRule(Object? countryCode) {
+    if (countryCode is! String) return null;
+    final rule = SpeedLimitJurisdictionRule.forCountry(countryCode);
+    final allowed = supportedCountryCodes;
+    return rule == null ||
+            (allowed != null && !allowed.contains(rule.countryCode))
+        ? null
+        : rule;
+  }
+
+  /// The national default for a traced [edge] with no mapped limit.
+  ///
+  /// Only an ordinary carriageway qualifies: slip roads and turning lanes share
+  /// the class of the road they serve but not its limit. A limit that is present
+  /// and unreadable is not an untagged road. Where its density does not settle
+  /// whether the road is built up, a default is given only if it is the same
+  /// either way.
+  _MappedSpeedLimit? _statutoryDefault(
+    Map edge,
+    SpeedLimitJurisdictionRule rule,
+  ) {
+    final speedLimit = edge['speed_limit'];
+    final roadClass = edge['road_class'];
+    if (!allowStatutoryDefaults ||
+        (speedLimit != null && speedLimit != 0) ||
+        roadClass is! String ||
+        edge['use'] != 'road') {
+      return null;
+    }
+    StatutorySpeedLimit? limit({required bool isUrban}) =>
+        statutoryMotorcycleSpeedLimit(
+          countryCode: rule.countryCode,
+          roadClass: roadClass,
+          isUrban: isUrban,
+        );
+    final density = edge['density'];
+    final StatutorySpeedLimit? found;
+    if (density is num && density > _urbanDensityAbove) {
+      found = limit(isUrban: true);
+    } else if (density is num && density <= _ruralDensityAtMost) {
+      found = limit(isUrban: false);
+    } else {
+      final rural = limit(isUrban: false);
+      found =
+          rural?.kilometresPerHour == limit(isUrban: true)?.kilometresPerHour
+          ? rural
+          : null;
+    }
+    return found == null
+        ? null
+        : _MappedSpeedLimit.statutory(found.kilometresPerHour, found.basis);
   }
 
   List<_RoadCandidate> _parseCandidates(Object? decoded) {
@@ -825,9 +1213,8 @@ class ValhallaSpeedLimitProvider
       return _TraceOutcome.unknown(SpeedLimitLookupOutcome.unavailable);
     }
     final admin = admins[adminIndex.toInt()] as Map;
-    final countryCode = admin['country_code'];
-    if (countryCode is! String ||
-        !_supportedCountryCodes.contains(countryCode)) {
+    final rule = _supportedRule(admin['country_code']);
+    if (rule == null) {
       return _TraceOutcome.unknown(SpeedLimitLookupOutcome.unsupportedRegion);
     }
     // Valhalla documents `speed_limit` as "the posted speed limit, if available"
@@ -838,12 +1225,12 @@ class ValhallaSpeedLimitProvider
     // and gating on it was rejecting every genuine posted limit on the live
     // service, which reports `classified` alongside a perfectly good
     // `speed_limit` (#145).
-    final mappedLimit = _mappedSpeedLimit(edge['speed_limit']);
+    final mappedLimit =
+        _mappedSpeedLimit(edge['speed_limit']) ?? _statutoryDefault(edge, rule);
     if (mappedLimit == null) {
       return _TraceOutcome.unknown(
         SpeedLimitLookupOutcome.noTaggedLimit,
-        regionIsSupported: true,
-        countryCode: countryCode,
+        rule: rule,
       );
     }
     if (travelHeading != null) {
@@ -856,7 +1243,7 @@ class ValhallaSpeedLimitProvider
     }
     final names = edge['names'];
     final posted = mappedLimit.toPosted(
-      countryCode: countryCode,
+      rule: rule,
       roadName: names is List ? _firstRoadName(names) : null,
       roadId: _roadId(
         edge['way_id'],
@@ -868,15 +1255,10 @@ class ValhallaSpeedLimitProvider
     if (posted == null) {
       return _TraceOutcome.unknown(
         SpeedLimitLookupOutcome.noTaggedLimit,
-        regionIsSupported: true,
-        countryCode: countryCode,
+        rule: rule,
       );
     }
-    return _TraceOutcome(
-      SpeedLimitLookupResult.known(posted),
-      regionIsSupported: true,
-      countryCode: countryCode,
-    );
+    return _TraceOutcome(SpeedLimitLookupResult.known(posted), rule: rule);
   }
 
   @override
@@ -887,25 +1269,18 @@ class ValhallaSpeedLimitProvider
 
 /// What a `trace_attributes` response established about the road under the fix.
 ///
-/// Carries one thing beyond the answer itself: whether the service confirmed the
-/// position is in a supported country, which is what the stationary path asks
-/// a trace for because `locate` reports no country of its own.
+/// Carries one thing beyond the answer itself: the rule of the supported country
+/// the service confirmed the position is in, or null when it did not. That is
+/// what the stationary path asks a trace for, because `locate` reports no country
+/// of its own.
 class _TraceOutcome {
-  const _TraceOutcome(
-    this.result, {
-    this.regionIsSupported = false,
-    this.countryCode,
-  });
+  const _TraceOutcome(this.result, {this.rule});
 
-  _TraceOutcome.unknown(
-    SpeedLimitLookupOutcome outcome, {
-    this.regionIsSupported = false,
-    this.countryCode,
-  }) : result = SpeedLimitLookupResult.unknown(outcome);
+  _TraceOutcome.unknown(SpeedLimitLookupOutcome outcome, {this.rule})
+    : result = SpeedLimitLookupResult.unknown(outcome);
 
   final SpeedLimitLookupResult result;
-  final bool regionIsSupported;
-  final String? countryCode;
+  final SpeedLimitJurisdictionRule? rule;
 }
 
 /// One road near a fix, as reported by `locate`.
@@ -945,6 +1320,15 @@ class _NeighbourChoice {
     this.roadId,
   }) : outcome = SpeedLimitLookupOutcome.known;
 
+  /// A road was chosen and carries no limit, so only a trace of it can say
+  /// whether its class and country give it a statutory one.
+  const _NeighbourChoice.untagged({required GeoPoint this.correlatedPoint})
+    : outcome = SpeedLimitLookupOutcome.noTaggedLimit,
+      limit = null,
+      matchDistanceMeters = null,
+      roadName = null,
+      roadId = null;
+
   const _NeighbourChoice.unknown(this.outcome)
     : correlatedPoint = null,
       limit = null,
@@ -964,10 +1348,10 @@ class _NeighbourChoice {
   final SpeedLimitLookupOutcome outcome;
 
   PostedSpeedLimit? toPosted({
-    required String countryCode,
+    required SpeedLimitJurisdictionRule rule,
     required DateTime checkedAt,
   }) => limit?.toPosted(
-    countryCode: countryCode,
+    rule: rule,
     checkedAt: checkedAt,
     matchDistanceMeters: matchDistanceMeters!,
     roadName: roadName,
@@ -979,72 +1363,84 @@ class _NeighbourChoice {
 }
 
 class _MappedSpeedLimit {
-  const _MappedSpeedLimit.numeric(this.kilometresPerHour) : unlimited = false;
+  const _MappedSpeedLimit.numeric(this.kilometresPerHour)
+    : unlimited = false,
+      statutoryBasis = null;
+
+  const _MappedSpeedLimit.statutory(
+    int this.kilometresPerHour,
+    String this.statutoryBasis,
+  ) : unlimited = false;
 
   const _MappedSpeedLimit.unlimited()
     : kilometresPerHour = null,
+      statutoryBasis = null,
       unlimited = true;
 
   final int? kilometresPerHour;
   final bool unlimited;
 
+  /// Set only when the road has no mapped limit and this is its default.
+  final String? statutoryBasis;
+
   PostedSpeedLimit? toPosted({
-    required String countryCode,
+    required SpeedLimitJurisdictionRule rule,
     required DateTime checkedAt,
     required double matchDistanceMeters,
     String? roadName,
     String? roadId,
   }) {
-    final normalisedCountryCode = countryCode.toUpperCase();
     if (unlimited) {
+      if (!rule.allowsUnlimited) return null;
       return PostedSpeedLimit.unlimited(
         source: ValhallaSpeedLimitProvider.sourceLabel,
         checkedAt: checkedAt,
         matchDistanceMeters: matchDistanceMeters,
         roadName: roadName,
         roadId: roadId,
-        countryCode: normalisedCountryCode,
+        countryCode: rule.countryCode,
+        signStyle: rule.signStyle,
       );
     }
-    final mappedKilometresPerHour = kilometresPerHour!;
-    if (normalisedCountryCode == 'FR') {
-      if (mappedKilometresPerHour < 5 || mappedKilometresPerHour > 150) {
-        return null;
-      }
-      return PostedSpeedLimit.kilometresPerHour(
-        kilometresPerHour: mappedKilometresPerHour,
-        source: ValhallaSpeedLimitProvider.sourceLabel,
-        checkedAt: checkedAt,
-        matchDistanceMeters: matchDistanceMeters,
-        roadName: roadName,
-        roadId: roadId,
-        countryCode: normalisedCountryCode,
-      );
-    }
-    if (normalisedCountryCode == 'GB' || normalisedCountryCode == 'IM') {
-      final milesPerHour = _ukMilesPerHour(mappedKilometresPerHour);
-      if (milesPerHour == null) return null;
+    final signValue = rule.signValueFor(kilometresPerHour!);
+    if (signValue == null) return null;
+    if (rule.usesMilesPerHour) {
       return PostedSpeedLimit(
-        milesPerHour: milesPerHour,
+        milesPerHour: signValue,
         source: ValhallaSpeedLimitProvider.sourceLabel,
         checkedAt: checkedAt,
         matchDistanceMeters: matchDistanceMeters,
         roadName: roadName,
         roadId: roadId,
-        countryCode: normalisedCountryCode,
+        countryCode: rule.countryCode,
+        isStatutoryDefault: statutoryBasis != null,
+        statutoryBasis: statutoryBasis,
+        signStyle: rule.signStyle,
       );
     }
-    return null;
+    return PostedSpeedLimit.kilometresPerHour(
+      kilometresPerHour: signValue,
+      source: ValhallaSpeedLimitProvider.sourceLabel,
+      checkedAt: checkedAt,
+      matchDistanceMeters: matchDistanceMeters,
+      roadName: roadName,
+      roadId: roadId,
+      countryCode: rule.countryCode,
+      isStatutoryDefault: statutoryBasis != null,
+      statutoryBasis: statutoryBasis,
+      signStyle: rule.signStyle,
+    );
   }
 
   @override
   bool operator ==(Object other) =>
       other is _MappedSpeedLimit &&
       other.kilometresPerHour == kilometresPerHour &&
+      other.statutoryBasis == statutoryBasis &&
       other.unlimited == unlimited;
 
   @override
-  int get hashCode => Object.hash(kilometresPerHour, unlimited);
+  int get hashCode => Object.hash(kilometresPerHour, statutoryBasis, unlimited);
 }
 
 /// The heading at the sampled position, not at a bend farther along the edge.
@@ -1116,24 +1512,6 @@ _MappedSpeedLimit? _mappedSpeedLimit(Object? speedLimit) {
   return _MappedSpeedLimit.numeric(speedLimit.round());
 }
 
-/// Converts a Valhalla posted limit in km/h to a UK sign value, or null.
-///
-/// Only the six limits a UK sign carries are accepted. That keeps an inferred or
-/// foreign value off the sign, and it also fails safe if a service ever reported
-/// mph where km/h was asked for: every UK limit read the wrong way round falls
-/// outside the set rather than showing a plausible wrong number.
-int? _ukMilesPerHour(Object? speedLimitKph) {
-  if (speedLimitKph is! num ||
-      !speedLimitKph.toDouble().isFinite ||
-      speedLimitKph <= 0) {
-    return null;
-  }
-  final milesPerHour = (speedLimitKph.toDouble() / 1.609344).round();
-  return ValhallaSpeedLimitProvider._acceptedUkLimitsMph.contains(milesPerHour)
-      ? milesPerHour
-      : null;
-}
-
 String? _roadId(Object? wayId, Object? heading) {
   if (wayId is! num || wayId < 0) return null;
   // Directional limits share an OSM way id. Four heading quadrants keep the
@@ -1151,19 +1529,12 @@ String? _firstRoadName(List names) => names
     .where((value) => value.isNotEmpty && value.length <= 100)
     .firstOrNull;
 
-bool _isInSupportedBounds(GeoPoint point) {
-  final inBritainOrIsleOfMan =
-      point.latitude >= 49.8 &&
-      point.latitude <= 60.95 &&
-      point.longitude >= -8.7 &&
-      point.longitude <= 1.9;
-  final inMetropolitanFrance =
-      point.latitude >= 41.2 &&
-      point.latitude <= 51.2 &&
-      point.longitude >= -5.4 &&
-      point.longitude <= 9.7;
-  return inBritainOrIsleOfMan || inMetropolitanFrance;
-}
+/// Which country a position is in is the road's to say, not a bounding box's.
+bool _isOnEarth(GeoPoint point) =>
+    point.latitude.isFinite &&
+    point.longitude.isFinite &&
+    point.latitude.abs() <= 90 &&
+    point.longitude.abs() <= 180;
 
 double _distanceMeters(GeoPoint first, GeoPoint second) {
   const earthRadius = 6371000.0;

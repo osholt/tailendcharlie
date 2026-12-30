@@ -57,6 +57,7 @@ test("saved places and search history are described as staying on the phone", ()
   assert.match(text, /the last ten, newest first, which you can clear from the search/);
   assert.match(text, /save as Home , Work or under a name of your own/);
   assert.match(text, /rename, move or delete from the search/);
+  assert.match(text, /These personal places stay on your device/);
   assert.match(text, /no other rider and no relay sees them/);
   assert.match(text, /not written to the diagnostics log or included in an exported ride/);
   assert.match(text, /Typing in the search narrows this list on your phone and sends nothing/);
@@ -112,4 +113,18 @@ test("fuel prices are requested by coarse map area with no rider identifier (#95
   assert.match(text, /as boxes on a fixed grid of about 55 by 50 kilometres/);
   assert.match(text, /no rider, ride or device identifier, and the relay does not store it/);
   assert.match(text, /neither receives anything from your phone/);
+});
+
+test("live EV charger viewport queries are disclosed beside fuel prices", () => {
+  assert.match(text, /live EV charger status/);
+  assert.match(text, /charger observations inside the same viewed map area/);
+  assert.match(text, /same coarse grid of boxes/);
+  assert.match(privacy, /id="live-ev-chargers"/);
+});
+
+test("routing and geocoding traffic names the advertised services and the public fallbacks", () => {
+  assert.match(text, /self-hosted Photon geocoder when it is available, otherwise the public Nominatim service/);
+  assert.match(text, /self-hosted Valhalla service when it is available, otherwise the public OSRM routing service/);
+  assert.match(text, /receive your IP address and standard connection information/);
+  assert.match(text, /Search text and route coordinates are sent only for the lookup you asked for/);
 });

@@ -1,3 +1,4 @@
+import '../../app/tec_theme.dart';
 import '../../controllers/eta_calibration_controller.dart';
 import 'dart:async';
 import 'dart:math' as math;
@@ -7,11 +8,13 @@ import 'package:flutter/material.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:latlong2/latlong.dart';
 
+import '../../domain/bike_profile.dart';
 import '../../domain/distance_unit.dart';
 import '../../domain/imported_route.dart';
 import '../../domain/ride_coordination_mode.dart';
 import '../../domain/ride_plan.dart';
 import '../../services/basemap_configuration.dart';
+import '../../services/bike_profile_store.dart';
 import '../../services/biker_place_catalogue.dart';
 import '../../services/discovery_layer_preferences.dart';
 import '../../services/motorcycle_discovery.dart';
@@ -19,6 +22,7 @@ import '../../services/measurement_formatter.dart';
 import '../../services/navigation_export.dart';
 import '../../services/navigation_guidance.dart';
 import '../../services/ride_plan_router.dart';
+import '../../services/road_jurisdiction.dart';
 import '../../services/road_routing.dart';
 import '../../services/route_marker_plan.dart';
 import '../../services/route_preferences_memory.dart';
@@ -27,6 +31,7 @@ import '../../services/route_twistiness.dart';
 import '../../services/route_verification.dart';
 import '../../services/route_waypoint_editor.dart';
 import '../../services/fuel_stop_finder.dart';
+import '../../services/fuel_stop_ranking.dart';
 import 'fuel_stop_flow.dart';
 import 'fuel_stop_sheet.dart';
 import 'maneuver_list_screen.dart';
@@ -35,6 +40,7 @@ import 'place_search_sheet.dart';
 import 'resolved_route_map_preview.dart';
 import 'navigation_export_sheet.dart';
 import 'ride_plan_panels.dart';
+import 'route_insights_panel.dart';
 import 'route_preferences_panel.dart';
 import 'sheet_close_button.dart';
 
@@ -154,6 +160,7 @@ class RouteReviewScreen extends StatefulWidget {
     this.twistinessScore,
     this.warnings = const [],
     this.verification,
+    this.bikeProfile,
     this.previousRoute,
     this.comparisonRoute,
     this.canEditStops = false,
@@ -186,6 +193,7 @@ class RouteReviewScreen extends StatefulWidget {
   /// Kept apart from [warnings] because it describes the route's geometry, and
   /// is replaced when the rider reshapes it or asks for another (#840).
   final RouteVerification? verification;
+  final BikeProfile? bikeProfile;
   final ImportedRoute? previousRoute;
 
   /// A route drawn underneath [route] for an explicit before/after review.
@@ -356,6 +364,54 @@ class _RouteReviewScreenState extends State<RouteReviewScreen> {
   late double? _twistinessScore = widget.twistinessScore;
   late List<String> _warnings = List.of(widget.warnings);
   late RouteVerification? _verification = widget.verification;
+  BikeProfile? _storedBike;
+  late final Future<void> _bikeReady;
+  BikeProfile? get _bike => widget.bikeProfile ?? _storedBike;
+
+  Future<void> _loadBike() async {
+    if (widget.bikeProfile != null) return;
+    try {
+      final store = await BikeProfileStore.load();
+      if (mounted && store.hasProfile) {
+        setState(() => _storedBike = store.profile);
+      }
+    } on Object {
+      // Missing local storage must not prevent reviewing an imported route.
+    }
+  }
+
+  /// Apply local constraints to each routing request, keeping the rider's own
+  /// switches separate so a country-specific exclusion isn't remembered abroad.
+  Future<RidePlanRoute> _routePlan(
+    RidePlanEditing planning,
+    RidePlan plan,
+    GeoPoint? location,
+  ) async {
+    await _bikeReady;
+    if (!mounted) throw StateError('Route review closed.');
+    final bike = _bike;
+    if (bike == null) return planning.route(plan, location);
+    final base = plan.preferences.withBikeProfile(bike);
+    if (base.avoidMotorways) {
+      return planning.route(plan.withPreferences(base), location);
+    }
+    final points =
+        plan.controls(currentLocation: location)?.points ?? const <GeoPoint>[];
+    final catalogue = await bundledRoadJurisdictions();
+    if (!mounted) throw StateError('Route review closed.');
+    final countries = {
+      ...?_verification?.countryCodes,
+      for (final point in points)
+        ?catalogue
+            .resolve(latitude: point.latitude, longitude: point.longitude)
+            ?.countryCode,
+    };
+    final preferences = countries.any(bike.mustAvoidMotorwaysInCountry)
+        ? base.copyWith(avoidMotorways: true)
+        : base;
+    return planning.route(plan.withPreferences(preferences), location);
+  }
+
   final List<List<RouteShapingPoint>> _reshapeHistory = [];
   Timer? _reshapeTimer;
   int _reshapeGeneration = 0;
@@ -429,6 +485,7 @@ class _RouteReviewScreenState extends State<RouteReviewScreen> {
   @override
   void initState() {
     super.initState();
+    _bikeReady = _loadBike();
     // Navigation is the default. Drawing places an opaque gesture surface over
     // the native map, so opening editable reviews in that mode made ordinary
     // drag-to-pan and pinch-to-zoom gestures appear broken.
@@ -497,7 +554,7 @@ class _RouteReviewScreenState extends State<RouteReviewScreen> {
       return;
     }
     try {
-      final result = await planning.route(plan, location);
+      final result = await _routePlan(planning, plan, location);
       if (!mounted || generation != _reshapeGeneration) return;
       setState(() {
         _route = result.route.withMarkerReview(_markerReview);
@@ -632,11 +689,24 @@ class _RouteReviewScreenState extends State<RouteReviewScreen> {
     if (query == null) return;
     final finder = await FuelStopFinder.shared();
     if (!mounted) return;
+    final widerFinder = FuelStopFinder(
+      catalogue: finder.catalogue,
+      preference: finder.preference,
+      fetchPrices: finder.fetchPrices,
+      fetchChargers: finder.fetchChargers,
+      rules: const FuelStopRankingRules(
+        corridorMetres: 10000,
+        lookAheadMetres: 160000,
+        radiusMetres: 60000,
+      ),
+    );
     final chosen = await FuelStopSheet.show(
       context,
       search: finder.find(query),
       distanceUnit: distanceUnit,
       actionLabel: 'Add stop',
+      preference: finder.preference.value,
+      onSearchWider: () => widerFinder.find(query),
     );
     if (chosen == null || !mounted) return;
     await _recalculateEditedRoute(
@@ -670,7 +740,7 @@ class _RouteReviewScreenState extends State<RouteReviewScreen> {
     if (planning == null) return widget.onReshapeRoute;
     return (candidate, shapingPoints) async {
       final plan = _plan!.withShapingPoints(shapingPoints);
-      final result = await planning.route(plan, _currentLocation);
+      final result = await _routePlan(planning, plan, _currentLocation);
       return RouteReshapeResult(
         route: result.route,
         distanceMeters: result.distanceMeters,
@@ -1010,8 +1080,10 @@ class _RouteReviewScreenState extends State<RouteReviewScreen> {
     final add = await showModalBottomSheet<bool>(
       context: context,
       showDragHandle: true,
+      isScrollControlled: true,
+      useSafeArea: true,
       builder: (sheetContext) => SafeArea(
-        child: Padding(
+        child: SingleChildScrollView(
           padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
           child: Column(
             mainAxisSize: MainAxisSize.min,
@@ -1040,7 +1112,7 @@ class _RouteReviewScreenState extends State<RouteReviewScreen> {
                         Text(
                           place.source,
                           style: const TextStyle(
-                            color: Color(0xFF98A3B1),
+                            color: TecColors.textMuted,
                             fontSize: 12,
                           ),
                         ),
@@ -1096,8 +1168,10 @@ class _RouteReviewScreenState extends State<RouteReviewScreen> {
     final add = await showModalBottomSheet<bool>(
       context: context,
       showDragHandle: true,
+      isScrollControlled: true,
+      useSafeArea: true,
       builder: (sheetContext) => SafeArea(
-        child: Padding(
+        child: SingleChildScrollView(
           padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
           child: Column(
             mainAxisSize: MainAxisSize.min,
@@ -1127,7 +1201,7 @@ class _RouteReviewScreenState extends State<RouteReviewScreen> {
                         Text(
                           feature.warning,
                           style: const TextStyle(
-                            color: Color(0xFF98A3B1),
+                            color: TecColors.textMuted,
                             fontSize: 12,
                           ),
                         ),
@@ -1208,6 +1282,7 @@ class _RouteReviewScreenState extends State<RouteReviewScreen> {
         _distanceMeters = result.distanceMeters;
         _duration = result.duration;
         _twistinessScore = result.twistinessScore;
+        _verification = result.verification;
       });
       widget.onRouteChanged?.call(_route);
     } on Object catch (error) {
@@ -1259,6 +1334,7 @@ class _RouteReviewScreenState extends State<RouteReviewScreen> {
       context: context,
       showDragHandle: true,
       isScrollControlled: true,
+      useSafeArea: true,
       builder: (sheetContext) => SafeArea(
         child: ListView(
           key: const Key('marker-plan-candidates'),
@@ -1273,7 +1349,7 @@ class _RouteReviewScreenState extends State<RouteReviewScreen> {
             const Text(
               'Junctions on this route the detector did not suggest. Adding one '
               'does not start marker mode; it only offers the position.',
-              style: TextStyle(color: Color(0xFF98A3B1)),
+              style: TextStyle(color: TecColors.textMuted),
             ),
             const SizedBox(height: 6),
             for (final candidate in candidates)
@@ -1383,7 +1459,102 @@ class _RouteReviewScreenState extends State<RouteReviewScreen> {
         .instructions(route)
         .length;
 
+    final ridingDuration = duration ?? _route.plannedDuration;
+    final calibratedDuration = ridingDuration == null
+        ? null
+        : ridingDuration *
+              (EtaCalibrationScope.of(context)?.factorFor(_route) ?? 1);
+
+    // The answer to "is this the ride I want", and then the button that says yes.
+    // Together, at the bottom, where a thumb is: the button used to be a small
+    // word at the end of a row of small words at the top.
+    final summary = plan != null && !_planRouted
+        ? null
+        : Wrap(
+            key: const Key('route-review-summary-strip'),
+            spacing: 16,
+            runSpacing: 4,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              _SummaryItem(
+                icon: Icons.route,
+                label: formatter.distance(effectiveDistance),
+              ),
+              if (duration != null && calibratedDuration != null)
+                _SummaryItem(
+                  icon: Icons.schedule,
+                  label: _durationLabel(calibratedDuration),
+                ),
+              // The same score and thresholds the web planner uses for the same
+              // geometry (#46, #182), in words only: degrees per kilometre
+              // means nothing to a rider choosing a road.
+              _SummaryItem(
+                icon: Icons.moving,
+                label: _twistinessLabel(
+                  twistinessScore ??
+                      RouteTwistiness.score(
+                        previewPaths
+                            .expand((points) => points)
+                            .toList(growable: false),
+                        distanceMeters: effectiveDistance,
+                      ),
+                ),
+              ),
+            ],
+          );
+    final confirm = FilledButton.icon(
+      key: const Key('confirm-reviewed-route'),
+      onPressed:
+          _reshapeQueued ||
+              _reshaping ||
+              _generatingAlternative ||
+              (plan != null && !_planRouted)
+          ? null
+          : () => Navigator.of(context).pop(RouteReviewAction.confirm),
+      icon: const Icon(Icons.check),
+      label: Text(
+        plan == null ? 'Confirm' : widget.planning!.confirmLabel(plan),
+      ),
+    );
+    final landscape =
+        MediaQuery.orientationOf(context) == Orientation.landscape;
+    // A phone held sideways has no height to share between the map and the
+    // details. A tablet does.
+    final sideBySide = landscape && MediaQuery.sizeOf(context).height < 500;
+    final hasSecondaryActions =
+        widget.canGenerateAlternative ||
+        (canEditStops && plan == null) ||
+        (plan != null && widget.planning!.exportCoordinator != null);
+
     return Scaffold(
+      bottomNavigationBar: Material(
+        color: TecColors.surface1,
+        child: SafeArea(
+          top: false,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
+            child: landscape
+                ? Row(
+                    children: [
+                      Expanded(child: summary ?? const SizedBox.shrink()),
+                      const SizedBox(width: 16),
+                      confirm,
+                    ],
+                  )
+                : Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      if (summary != null) ...[
+                        summary,
+                        const SizedBox(height: 12),
+                      ],
+                      confirm,
+                    ],
+                  ),
+          ),
+        ),
+      ),
       appBar: AppBar(
         title: Tooltip(
           message: route.name,
@@ -1395,334 +1566,394 @@ class _RouteReviewScreenState extends State<RouteReviewScreen> {
           ),
         ),
         leading: IconButton(
+          key: const Key('cancel-reviewed-route'),
           tooltip: 'Cancel route review',
           onPressed: () => Navigator.of(context).pop(RouteReviewAction.cancel),
           icon: const Icon(Icons.close),
         ),
-        bottom: PreferredSize(
-          preferredSize: const Size.fromHeight(48),
-          child: SizedBox(
-            key: const Key('route-review-actions'),
-            height: 48,
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.end,
-              children: [
-                if (widget.canGenerateAlternative)
-                  TextButton.icon(
-                    key: const Key('generate-another-route'),
-                    onPressed:
-                        _reshapeQueued ||
-                            _reshaping ||
-                            _generatingAlternative ||
-                            widget.onGenerateAlternative == null
-                        ? null
-                        : _generateAlternative,
-                    icon: _generatingAlternative
-                        ? const SizedBox.square(
-                            dimension: 18,
-                            child: CircularProgressIndicator(strokeWidth: 2),
-                          )
-                        : const Icon(Icons.refresh),
-                    label: Text(
-                      _generatingAlternative ? 'Creating…' : 'Another',
-                    ),
-                  ),
-                // The plan surface edits its stops in place; returning to a
-                // form to do it lost everything drawn on the map (#847).
-                if (canEditStops && plan == null)
-                  IconButton(
-                    key: const Key('edit-reviewed-route'),
-                    tooltip: 'Edit stops',
-                    onPressed: _generatingAlternative
-                        ? null
-                        : () =>
-                              Navigator.of(context).pop(RouteReviewAction.edit),
-                    icon: const Icon(Icons.edit_location_alt_outlined),
-                  ),
-                // Another app or a GPX file, straight from the plan (#895).
-                // It hands over the route on screen and leaves the plan open,
-                // so the rider can still confirm it here, or not.
-                if (plan != null && widget.planning!.exportCoordinator != null)
-                  TextButton.icon(
-                    key: const Key('ride-plan-open-with'),
-                    onPressed:
-                        _reshapeQueued ||
-                            _reshaping ||
-                            _generatingAlternative ||
-                            _exporting ||
-                            !_planRouted
-                        ? null
-                        : () => unawaited(_openRouteWith()),
-                    icon: _exporting
-                        ? const SizedBox.square(
-                            dimension: 18,
-                            child: CircularProgressIndicator(strokeWidth: 2),
-                          )
-                        : const Icon(Icons.ios_share_outlined),
-                    label: const Text('Open with'),
-                  ),
-                TextButton.icon(
-                  key: const Key('confirm-reviewed-route'),
-                  onPressed:
-                      _reshapeQueued ||
-                          _reshaping ||
-                          _generatingAlternative ||
-                          (plan != null && !_planRouted)
-                      ? null
-                      : () => Navigator.of(
-                          context,
-                        ).pop(RouteReviewAction.confirm),
-                  icon: const Icon(Icons.check),
-                  label: Text(
-                    plan == null
-                        ? 'Confirm'
-                        : widget.planning!.confirmLabel(plan),
+        bottom: !hasSecondaryActions
+            ? null
+            : PreferredSize(
+                preferredSize: const Size.fromHeight(48),
+                child: SizedBox(
+                  key: const Key('route-review-actions'),
+                  height: 48,
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.end,
+                    children: [
+                      if (widget.canGenerateAlternative)
+                        TextButton.icon(
+                          key: const Key('generate-another-route'),
+                          onPressed:
+                              _reshapeQueued ||
+                                  _reshaping ||
+                                  _generatingAlternative ||
+                                  widget.onGenerateAlternative == null
+                              ? null
+                              : _generateAlternative,
+                          icon: _generatingAlternative
+                              ? const SizedBox.square(
+                                  dimension: 18,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                  ),
+                                )
+                              : const Icon(Icons.refresh),
+                          label: Text(
+                            _generatingAlternative ? 'Creating…' : 'Another',
+                          ),
+                        ),
+                      // The plan surface edits its stops in place; returning to a
+                      // form to do it lost everything drawn on the map (#847).
+                      if (canEditStops && plan == null)
+                        TextButton.icon(
+                          key: const Key('edit-reviewed-route'),
+                          onPressed: _generatingAlternative
+                              ? null
+                              : () => Navigator.of(
+                                  context,
+                                ).pop(RouteReviewAction.edit),
+                          icon: const Icon(Icons.edit_location_alt_outlined),
+                          label: const Text('Edit stops'),
+                        ),
+                      // Another app or a GPX file, straight from the plan (#895).
+                      // It hands over the route on screen and leaves the plan open,
+                      // so the rider can still confirm it here, or not.
+                      if (plan != null &&
+                          widget.planning!.exportCoordinator != null)
+                        TextButton.icon(
+                          key: const Key('ride-plan-open-with'),
+                          onPressed:
+                              _reshapeQueued ||
+                                  _reshaping ||
+                                  _generatingAlternative ||
+                                  _exporting ||
+                                  !_planRouted
+                              ? null
+                              : () => unawaited(_openRouteWith()),
+                          icon: _exporting
+                              ? const SizedBox.square(
+                                  dimension: 18,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                  ),
+                                )
+                              : const Icon(Icons.ios_share_outlined),
+                          label: const Text('Open with'),
+                        ),
+                      const SizedBox(width: 8),
+                    ],
                   ),
                 ),
-                const SizedBox(width: 8),
-              ],
-            ),
-          ),
-        ),
+              ),
       ),
       body: SafeArea(
-        child: Column(
+        // A Flex that turns rather than a Row or a Column, so that the map is
+        // not built again when the phone is.
+        child: Flex(
+          key: const Key('route-review-body'),
+          direction: sideBySide ? Axis.horizontal : Axis.vertical,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Expanded(
               flex: 5,
-              child: ColoredBox(
-                color: const Color(0xFF111720),
-                child: allPoints.isEmpty
-                    ? const Center(child: Text('No route geometry to review.'))
-                    : basemapConfiguration.usesMapLibre
-                    ? ResolvedRouteMapPreview(
-                        key: const Key('route-review-map'),
-                        paths: previewPaths,
-                        referencePaths: comparisonPreviewPaths ?? const [],
-                        pins: placePinPoints.indexed
-                            .map(
-                              (entry) => RoutePreviewPin(
-                                id: plan == null
-                                    ? null
-                                    : '$planPlacePinPrefix${entry.$1}',
-                                point: _draggedPlace?.index == entry.$1
-                                    ? _draggedPlace!.point
-                                    : entry.$2,
-                                kind: entry.$1 == 0 ? 'start' : 'waypoint',
-                                // A plan's start, stops and destination can
-                                // be dragged while drawing (#891).
-                                draggable: plan != null,
-                              ),
-                            )
-                            .followedBy(
-                              markerPlan.points.map(
-                                (point) => RoutePreviewPin(
-                                  point: point.position,
-                                  kind: switch (point.kind) {
-                                    MarkerPlanPointKind.likelyMarker =>
-                                      'marker',
-                                    MarkerPlanPointKind.safetyReview =>
-                                      'safety',
-                                    MarkerPlanPointKind.musterPoint => 'muster',
-                                  },
-                                ),
-                              ),
-                            )
-                            .followedBy(
-                              route.shapingPoints.map(
-                                (point) => RoutePreviewPin(
-                                  point: point.point,
-                                  kind: 'shape',
-                                ),
-                              ),
-                            )
-                            .followedBy(pointOfInterestPins)
-                            .followedBy(discoveryPins)
-                            .toList(growable: false),
-                        basemapConfiguration: basemapConfiguration,
-                        reshapeEnabled: _reshapeEnabled,
-                        onPinTap: (pin) {
-                          final place = _pointOfInterestForPin(pin);
-                          if (place != null) {
-                            unawaited(_showPointOfInterest(place));
-                            return;
-                          }
-                          final feature = _discoveryForPin(pin);
-                          if (feature != null) {
-                            unawaited(_showDiscoveryFeature(feature));
-                          }
-                        },
-                        onReshapeStart: _beginRouteReshape,
-                        onReshapeUpdate: _updateRouteReshape,
-                        onReshapeEnd: _endRouteReshape,
-                      )
-                    : FlutterMap(
-                        key: const Key('route-review-map'),
-                        options: MapOptions(
-                          initialCameraFit: allPoints.length > 1
-                              ? CameraFit.bounds(
-                                  bounds: LatLngBounds.fromPoints(allPoints),
-                                  padding: const EdgeInsets.all(40),
-                                )
-                              : null,
-                          initialCenter: allPoints.first,
-                          initialZoom: allPoints.length > 1 ? 12 : 15,
-                          interactionOptions: const InteractionOptions(
-                            flags: InteractiveFlag.all,
-                          ),
-                        ),
-                        children: [
-                          if (basemapConfiguration.usesLegacyRaster)
-                            TileLayer(
-                              urlTemplate: basemapConfiguration.urlTemplate,
-                              userAgentPackageName: 'me.osholt.ride_relay',
-                              maxNativeZoom:
-                                  basemapConfiguration.maximumNativeZoom,
-                            ),
-                          if (comparisonSegments?.any(
-                                (points) => points.length >= 2,
-                              ) ??
-                              false)
-                            PolylineLayer(
-                              key: const Key('route-review-original-line'),
-                              polylines: [
-                                for (final points in comparisonSegments!)
-                                  if (points.length >= 2)
-                                    Polyline(
-                                      points: points,
-                                      color: const Color(0xFFB8C0CC),
-                                      strokeWidth: 5,
-                                      pattern: StrokePattern.dashed(
-                                        segments: const [10, 8],
-                                      ),
-                                    ),
-                              ],
-                            ),
-                          if (routeSegments.any((points) => points.length >= 2))
-                            PolylineLayer(
-                              polylines: [
-                                for (final points in routeSegments)
-                                  if (points.length >= 2)
-                                    Polyline(
-                                      points: points,
-                                      color: const Color(0xFF3478F6),
-                                      strokeWidth: 6,
-                                      borderColor: const Color(0xFF10151C),
-                                      borderStrokeWidth: 2,
-                                    ),
-                              ],
-                            ),
-                          if (reviewWaypoints.isNotEmpty)
-                            MarkerLayer(
-                              key: const Key('route-review-waypoints'),
-                              // Upright however the map is turned; the number
-                              // inside the pin must stay readable (#935).
-                              rotate: true,
-                              markers: reviewWaypoints.indexed
+              child: Stack(
+                children: [
+                  Positioned.fill(
+                    child: ColoredBox(
+                      color: TecColors.background,
+                      child: allPoints.isEmpty
+                          ? const Center(child: Text('No route to review yet.'))
+                          : basemapConfiguration.usesMapLibre
+                          ? ResolvedRouteMapPreview(
+                              key: const Key('route-review-map'),
+                              paths: previewPaths,
+                              referencePaths:
+                                  comparisonPreviewPaths ?? const [],
+                              pins: placePinPoints.indexed
                                   .map(
-                                    (entry) => Marker(
-                                      point: _latLng(entry.$2.point),
-                                      width: 42,
-                                      height: 42,
-                                      child: Semantics(
-                                        label: _waypointLabel(
-                                          entry.$1,
-                                          reviewWaypoints.length,
-                                          entry.$2,
-                                        ),
-                                        child: Stack(
-                                          alignment: Alignment.center,
-                                          children: [
-                                            const Icon(
-                                              Icons.location_on,
-                                              color: Color(0xFFFFC857),
-                                              size: 40,
-                                            ),
-                                            Positioned(
-                                              top: 8,
-                                              child: Text(
-                                                '${entry.$1 + 1}',
-                                                style: const TextStyle(
-                                                  color: Color(0xFF10151C),
-                                                  fontSize: 11,
-                                                  fontWeight: FontWeight.w900,
-                                                ),
-                                              ),
-                                            ),
-                                          ],
-                                        ),
+                                    (entry) => RoutePreviewPin(
+                                      id: plan == null
+                                          ? null
+                                          : '$planPlacePinPrefix${entry.$1}',
+                                      point: _draggedPlace?.index == entry.$1
+                                          ? _draggedPlace!.point
+                                          : entry.$2,
+                                      kind: entry.$1 == 0
+                                          ? 'start'
+                                          : 'waypoint',
+                                      // A plan's start, stops and destination can
+                                      // be dragged while drawing (#891).
+                                      draggable: plan != null,
+                                    ),
+                                  )
+                                  .followedBy(
+                                    markerPlan.points.map(
+                                      (point) => RoutePreviewPin(
+                                        point: point.position,
+                                        kind: switch (point.kind) {
+                                          MarkerPlanPointKind.likelyMarker =>
+                                            'marker',
+                                          MarkerPlanPointKind.safetyReview =>
+                                            'safety',
+                                          MarkerPlanPointKind.musterPoint =>
+                                            'muster',
+                                        },
                                       ),
                                     ),
                                   )
+                                  .followedBy(
+                                    route.shapingPoints.map(
+                                      (point) => RoutePreviewPin(
+                                        point: point.point,
+                                        kind: 'shape',
+                                      ),
+                                    ),
+                                  )
+                                  .followedBy(pointOfInterestPins)
+                                  .followedBy(discoveryPins)
                                   .toList(growable: false),
-                            ),
-                          Builder(
-                            builder: (context) {
-                              final camera = MapCamera.of(context);
-                              final bounds = camera.visibleBounds;
-                              final pins = visibleRoutePreviewPins(
-                                [...pointOfInterestPins, ...discoveryPins],
-                                zoom: camera.zoom,
-                                tileSize: 256,
-                                viewport: [
-                                  GeoPoint(
-                                    latitude: bounds.south,
-                                    longitude: bounds.west,
-                                  ),
-                                  GeoPoint(
-                                    latitude: bounds.north,
-                                    longitude: bounds.east,
-                                  ),
-                                ],
-                              );
-                              return MarkerLayer(
-                                key: const Key(
-                                  'route-review-points-of-interest',
+                              basemapConfiguration: basemapConfiguration,
+                              fitPadding: routeReviewMapFitPadding,
+                              reshapeEnabled: _reshapeEnabled,
+                              onPinTap: (pin) {
+                                final place = _pointOfInterestForPin(pin);
+                                if (place != null) {
+                                  unawaited(_showPointOfInterest(place));
+                                  return;
+                                }
+                                final feature = _discoveryForPin(pin);
+                                if (feature != null) {
+                                  unawaited(_showDiscoveryFeature(feature));
+                                }
+                              },
+                              onReshapeStart: _beginRouteReshape,
+                              onReshapeUpdate: _updateRouteReshape,
+                              onReshapeEnd: _endRouteReshape,
+                            )
+                          : FlutterMap(
+                              key: const Key('route-review-map'),
+                              options: MapOptions(
+                                initialCameraFit: allPoints.length > 1
+                                    ? CameraFit.bounds(
+                                        bounds: LatLngBounds.fromPoints(
+                                          allPoints,
+                                        ),
+                                        padding: routeReviewMapFitPadding,
+                                      )
+                                    : null,
+                                initialCenter: allPoints.first,
+                                initialZoom: allPoints.length > 1 ? 12 : 15,
+                                interactionOptions: const InteractionOptions(
+                                  flags: InteractiveFlag.all,
                                 ),
-                                markers: pins
-                                    .map(
-                                      (pin) => Marker(
-                                        point: _latLng(pin.point),
-                                        width: 40,
-                                        height: 40,
-                                        child: Semantics(
-                                          button: true,
-                                          label:
-                                              'Add ${pin.label} as a waypoint',
-                                          child: GestureDetector(
-                                            key: Key(
-                                              pin.kind == 'poi'
-                                                  ? 'route-point-of-interest-${pin.id!.substring(4)}'
-                                                  : 'route-${pin.id}',
+                              ),
+                              children: [
+                                if (basemapConfiguration.usesLegacyRaster)
+                                  TileLayer(
+                                    urlTemplate:
+                                        basemapConfiguration.urlTemplate,
+                                    userAgentPackageName:
+                                        'me.osholt.ride_relay',
+                                    maxNativeZoom:
+                                        basemapConfiguration.maximumNativeZoom,
+                                  ),
+                                if (comparisonSegments?.any(
+                                      (points) => points.length >= 2,
+                                    ) ??
+                                    false)
+                                  PolylineLayer(
+                                    key: const Key(
+                                      'route-review-original-line',
+                                    ),
+                                    polylines: [
+                                      for (final points in comparisonSegments!)
+                                        if (points.length >= 2)
+                                          Polyline(
+                                            points: points,
+                                            color: const Color(0xFFB8C0CC),
+                                            strokeWidth: 5,
+                                            pattern: StrokePattern.dashed(
+                                              segments: const [10, 8],
                                             ),
-                                            onTap: () {
-                                              final place =
-                                                  _pointOfInterestForPin(pin);
-                                              if (place != null) {
-                                                unawaited(
-                                                  _showPointOfInterest(place),
-                                                );
-                                              }
-                                              final feature = _discoveryForPin(
-                                                pin,
-                                              );
-                                              if (feature != null) {
-                                                unawaited(
-                                                  _showDiscoveryFeature(
-                                                    feature,
+                                          ),
+                                    ],
+                                  ),
+                                if (routeSegments.any(
+                                  (points) => points.length >= 2,
+                                ))
+                                  PolylineLayer(
+                                    polylines: [
+                                      for (final points in routeSegments)
+                                        if (points.length >= 2)
+                                          Polyline(
+                                            points: points,
+                                            color: const Color(0xFF3478F6),
+                                            strokeWidth: 6,
+                                            borderColor: const Color(
+                                              0xFF10151C,
+                                            ),
+                                            borderStrokeWidth: 2,
+                                          ),
+                                    ],
+                                  ),
+                                if (reviewWaypoints.isNotEmpty)
+                                  MarkerLayer(
+                                    key: const Key('route-review-waypoints'),
+                                    // Upright however the map is turned; the number
+                                    // inside the pin must stay readable (#935).
+                                    rotate: true,
+                                    markers: reviewWaypoints.indexed
+                                        .map(
+                                          (entry) => Marker(
+                                            point: _latLng(entry.$2.point),
+                                            width: 42,
+                                            height: 42,
+                                            child: Semantics(
+                                              label: _waypointLabel(
+                                                entry.$1,
+                                                reviewWaypoints.length,
+                                                entry.$2,
+                                              ),
+                                              child: Stack(
+                                                alignment: Alignment.center,
+                                                children: [
+                                                  const Icon(
+                                                    Icons.location_on,
+                                                    color: Color(0xFFFFC857),
+                                                    size: 40,
                                                   ),
-                                                );
-                                              }
-                                            },
+                                                  Positioned(
+                                                    top: 8,
+                                                    child: Text(
+                                                      '${entry.$1 + 1}',
+                                                      style: const TextStyle(
+                                                        color: Color(
+                                                          0xFF10151C,
+                                                        ),
+                                                        fontSize: 11,
+                                                        fontWeight:
+                                                            FontWeight.w900,
+                                                      ),
+                                                    ),
+                                                  ),
+                                                ],
+                                              ),
+                                            ),
+                                          ),
+                                        )
+                                        .toList(growable: false),
+                                  ),
+                                Builder(
+                                  builder: (context) {
+                                    final camera = MapCamera.of(context);
+                                    final bounds = camera.visibleBounds;
+                                    final pins = visibleRoutePreviewPins(
+                                      [
+                                        ...pointOfInterestPins,
+                                        ...discoveryPins,
+                                      ],
+                                      zoom: camera.zoom,
+                                      tileSize: 256,
+                                      viewport: [
+                                        GeoPoint(
+                                          latitude: bounds.south,
+                                          longitude: bounds.west,
+                                        ),
+                                        GeoPoint(
+                                          latitude: bounds.north,
+                                          longitude: bounds.east,
+                                        ),
+                                      ],
+                                    );
+                                    return MarkerLayer(
+                                      key: const Key(
+                                        'route-review-points-of-interest',
+                                      ),
+                                      markers: pins
+                                          .map(
+                                            (pin) => Marker(
+                                              point: _latLng(pin.point),
+                                              width: 40,
+                                              height: 40,
+                                              child: Semantics(
+                                                button: true,
+                                                label:
+                                                    'Add ${pin.label} as a waypoint',
+                                                child: GestureDetector(
+                                                  key: Key(
+                                                    pin.kind == 'poi'
+                                                        ? 'route-point-of-interest-${pin.id!.substring(4)}'
+                                                        : 'route-${pin.id}',
+                                                  ),
+                                                  onTap: () {
+                                                    final place =
+                                                        _pointOfInterestForPin(
+                                                          pin,
+                                                        );
+                                                    if (place != null) {
+                                                      unawaited(
+                                                        _showPointOfInterest(
+                                                          place,
+                                                        ),
+                                                      );
+                                                    }
+                                                    final feature =
+                                                        _discoveryForPin(pin);
+                                                    if (feature != null) {
+                                                      unawaited(
+                                                        _showDiscoveryFeature(
+                                                          feature,
+                                                        ),
+                                                      );
+                                                    }
+                                                  },
+                                                  child: Tooltip(
+                                                    message: pin.label ?? '',
+                                                    child: Icon(
+                                                      pin.kind == 'poi'
+                                                          ? Icons.local_cafe
+                                                          : Icons.route,
+                                                      color: const Color(
+                                                        0xFFF97316,
+                                                      ),
+                                                      size: 30,
+                                                      shadows: const [
+                                                        Shadow(
+                                                          color: Color(
+                                                            0xFF10151C,
+                                                          ),
+                                                          blurRadius: 4,
+                                                        ),
+                                                      ],
+                                                    ),
+                                                  ),
+                                                ),
+                                              ),
+                                            ),
+                                          )
+                                          .toList(growable: false),
+                                    );
+                                  },
+                                ),
+                                if (markerPlan.points.isNotEmpty)
+                                  MarkerLayer(
+                                    key: const Key('route-review-marker-plan'),
+                                    markers: markerPlan.points
+                                        .take(500)
+                                        .map(
+                                          (point) => Marker(
+                                            point: _latLng(point.position),
+                                            width: 38,
+                                            height: 38,
                                             child: Tooltip(
-                                              message: pin.label ?? '',
+                                              message: point.label,
                                               child: Icon(
-                                                pin.kind == 'poi'
-                                                    ? Icons.local_cafe
-                                                    : Icons.route,
-                                                color: const Color(0xFFF97316),
-                                                size: 30,
+                                                _markerPlanIcon(point),
+                                                color: _markerPlanColor(
+                                                  point.kind,
+                                                ),
+                                                size: 32,
                                                 shadows: const [
                                                   Shadow(
                                                     color: Color(0xFF10151C),
@@ -1732,49 +1963,20 @@ class _RouteReviewScreenState extends State<RouteReviewScreen> {
                                               ),
                                             ),
                                           ),
-                                        ),
-                                      ),
-                                    )
-                                    .toList(growable: false),
-                              );
-                            },
-                          ),
-                          if (markerPlan.points.isNotEmpty)
-                            MarkerLayer(
-                              key: const Key('route-review-marker-plan'),
-                              markers: markerPlan.points
-                                  .take(500)
-                                  .map(
-                                    (point) => Marker(
-                                      point: _latLng(point.position),
-                                      width: 38,
-                                      height: 38,
-                                      child: Tooltip(
-                                        message: point.label,
-                                        child: Icon(
-                                          _markerPlanIcon(point),
-                                          color: _markerPlanColor(point.kind),
-                                          size: 32,
-                                          shadows: const [
-                                            Shadow(
-                                              color: Color(0xFF10151C),
-                                              blurRadius: 4,
-                                            ),
-                                          ],
-                                        ),
-                                      ),
-                                    ),
-                                  )
-                                  .toList(growable: false),
+                                        )
+                                        .toList(growable: false),
+                                  ),
+                              ],
                             ),
-                        ],
-                      ),
+                    ),
+                  ),
+                ],
               ),
             ),
             Expanded(
               flex: 6,
               child: ListView(
-                padding: const EdgeInsets.fromLTRB(20, 16, 20, 20),
+                padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
                 children: [
                   if (plan != null) ...[
                     RidePlanItinerary(
@@ -1806,7 +2008,7 @@ class _RouteReviewScreenState extends State<RouteReviewScreen> {
                       _WarningCard(warning: error),
                     ],
                     if (widget.planning!.offerCoordinationChoice) ...[
-                      const SizedBox(height: 16),
+                      const SizedBox(height: 10),
                       RidePlanPartySelector(
                         mode: plan.coordinationMode,
                         onChanged: (mode) => _setCoordinationMode(plan, mode),
@@ -1832,16 +2034,18 @@ class _RouteReviewScreenState extends State<RouteReviewScreen> {
                         ),
                       ],
                     ),
-                    // A fuel stop or charger along this route (#951). Below the
-                    // itinerary's own controls so it moves none of them.
-                    Align(
-                      alignment: AlignmentDirectional.centerStart,
-                      child: FuelStopButton(
-                        onPressed: _reshapeQueued || _generatingAlternative
-                            ? null
-                            : () => unawaited(_addFuelStop()),
+                    // A fuel stop or charger along this route (#951). Hidden
+                    // when the destination itself is already a fuel or charging
+                    // stop.
+                    if (!isFuelOrChargerDestination(plan.destination))
+                      Align(
+                        alignment: AlignmentDirectional.centerStart,
+                        child: FuelStopButton(
+                          onPressed: _reshapeQueued || _generatingAlternative
+                              ? null
+                              : () => unawaited(_addFuelStop()),
+                        ),
                       ),
-                    ),
                     const SizedBox(height: 12),
                   ],
                   if (plan == null || _planRouted)
@@ -1849,25 +2053,6 @@ class _RouteReviewScreenState extends State<RouteReviewScreen> {
                       spacing: 16,
                       runSpacing: 8,
                       children: [
-                        _SummaryItem(
-                          icon: Icons.route,
-                          label: formatter.distance(effectiveDistance),
-                        ),
-                        if (duration case final value?)
-                          _SummaryItem(
-                            icon: Icons.schedule,
-                            label: _durationLabel(
-                              Duration(
-                                milliseconds:
-                                    (value.inMilliseconds *
-                                            (EtaCalibrationScope.of(
-                                                  context,
-                                                )?.factorFor(_route) ??
-                                                1))
-                                        .round(),
-                              ),
-                            ),
-                          ),
                         // "2 route points" under a curvy line read as two
                         // points of geometry (#626). The plan says what it means.
                         _SummaryItem(
@@ -1885,7 +2070,8 @@ class _RouteReviewScreenState extends State<RouteReviewScreen> {
                                 '$maneuverCount turn '
                                 'instruction${maneuverCount == 1 ? '' : 's'}',
                           ),
-                        if (route.maneuvers.isNotEmpty)
+                        // Never "0": a solo ride has no markers to place.
+                        if (markerPlan.likelyMarkers.isNotEmpty)
                           _SummaryItem(
                             icon: Icons.person_pin_circle_outlined,
                             label:
@@ -1906,20 +2092,6 @@ class _RouteReviewScreenState extends State<RouteReviewScreen> {
                                 '${markerPlan.musterPoints.length} muster '
                                 'point${markerPlan.musterPoints.length == 1 ? '' : 's'}',
                           ),
-                        // The same score, thresholds and wording the web planner
-                        // shows for the same geometry (#46, #182).
-                        _SummaryItem(
-                          icon: Icons.moving,
-                          label: RouteTwistiness.describe(
-                            twistinessScore ??
-                                RouteTwistiness.score(
-                                  previewPaths
-                                      .expand((points) => points)
-                                      .toList(growable: false),
-                                  distanceMeters: effectiveDistance,
-                                ),
-                          ),
-                        ),
                       ],
                     ),
                   if (route.preferences case final preferences?
@@ -1927,15 +2099,15 @@ class _RouteReviewScreenState extends State<RouteReviewScreen> {
                     const SizedBox(height: 10),
                     Text(
                       'Planned with: ${preferences.summary}',
-                      style: const TextStyle(color: Color(0xFF98A3B1)),
+                      style: const TextStyle(color: TecColors.textMuted),
                     ),
                   ],
                   if (!basemapConfiguration.usesMapLibre &&
                       !basemapConfiguration.usesLegacyRaster) ...[
                     const SizedBox(height: 10),
                     const Text(
-                      'Route-only preview: geometry and pins remain available without map tiles.',
-                      style: TextStyle(color: Color(0xFF98A3B1)),
+                      'No background map here. The route and its pins are still shown.',
+                      style: TextStyle(color: TecColors.textMuted),
                     ),
                   ],
                   if (visibleWarnings.isNotEmpty) ...[
@@ -1962,7 +2134,7 @@ class _RouteReviewScreenState extends State<RouteReviewScreen> {
                     const SizedBox(height: 6),
                     const Text(
                       'Recalculating the road route…',
-                      style: TextStyle(color: Color(0xFF98A3B1)),
+                      style: TextStyle(color: TecColors.textMuted),
                     ),
                   ],
                   if (_reshapeCallback != null) ...[
@@ -1974,7 +2146,10 @@ class _RouteReviewScreenState extends State<RouteReviewScreen> {
                         FilterChip(
                           key: const Key('toggle-route-reshape'),
                           selected: _reshapeEnabled,
-                          avatar: const Icon(Icons.gesture, size: 18),
+                          avatar: Icon(
+                            Icons.gesture,
+                            color: _chipIconColor(_reshapeEnabled),
+                          ),
                           label: Text(
                             _reshapeEnabled
                                 ? 'Finish drawing'
@@ -1986,7 +2161,7 @@ class _RouteReviewScreenState extends State<RouteReviewScreen> {
                         if (_reshapeHistory.isNotEmpty)
                           ActionChip(
                             key: const Key('undo-route-reshape'),
-                            avatar: const Icon(Icons.undo, size: 18),
+                            avatar: const Icon(Icons.undo),
                             label: const Text('Undo adjustment'),
                             onPressed: _undoReshape,
                           ),
@@ -1994,7 +2169,10 @@ class _RouteReviewScreenState extends State<RouteReviewScreen> {
                           FilterChip(
                             key: const Key('toggle-route-discovery-layers'),
                             selected: _showDiscoveries,
-                            avatar: const Icon(Icons.route, size: 18),
+                            avatar: Icon(
+                              Icons.route,
+                              color: _chipIconColor(_showDiscoveries),
+                            ),
                             label: Text(
                               'Good roads (${visibleDiscoveries.length})',
                             ),
@@ -2005,9 +2183,12 @@ class _RouteReviewScreenState extends State<RouteReviewScreen> {
                           FilterChip(
                             key: const Key('toggle-route-points-of-interest'),
                             selected: _showPointsOfInterest,
-                            avatar: _loadingPointsOfInterest
-                                ? const Icon(Icons.hourglass_top, size: 18)
-                                : const Icon(Icons.local_cafe, size: 18),
+                            avatar: Icon(
+                              _loadingPointsOfInterest
+                                  ? Icons.hourglass_top
+                                  : Icons.local_cafe,
+                              color: _chipIconColor(_showPointsOfInterest),
+                            ),
                             label: Text(
                               _pointOfInterests.places.isEmpty
                                   ? 'Points of interest'
@@ -2028,28 +2209,29 @@ class _RouteReviewScreenState extends State<RouteReviewScreen> {
                         'biker place to add it as an ordered waypoint; the live '
                         'preview recalculates before you confirm.',
                         style: TextStyle(
-                          color: Color(0xFF98A3B1),
+                          color: TecColors.textMuted,
                           fontSize: 12,
                         ),
                       ),
                     ],
                     if (route.shapingPoints.isNotEmpty) ...[
-                      if (plan != null) ...[
-                        const SizedBox(height: 10),
-                        const Text(
-                          'Route adjustments (not stops)',
-                          key: Key('ride-plan-adjustments-heading'),
-                          style: TextStyle(
-                            color: Color(0xFF98A3B1),
-                            fontSize: 12,
-                          ),
-                        ),
-                      ],
-                      const SizedBox(height: 8),
+                      const SizedBox(height: TecSize.gap),
                       Wrap(
-                        spacing: 8,
-                        runSpacing: 8,
+                        spacing: TecSize.gap,
+                        runSpacing: TecSize.gap,
                         children: [
+                          if (plan != null)
+                            const SizedBox(
+                              width: double.infinity,
+                              child: Text(
+                                'Route adjustments (not stops)',
+                                key: Key('ride-plan-adjustments-heading'),
+                                style: TextStyle(
+                                  color: TecColors.textMuted,
+                                  fontSize: 12,
+                                ),
+                              ),
+                            ),
                           for (final entry in route.shapingPoints.indexed)
                             InputChip(
                               key: Key('route-shaping-point-${entry.$2.id}'),
@@ -2095,7 +2277,7 @@ class _RouteReviewScreenState extends State<RouteReviewScreen> {
                             'legal place away from live traffic lanes. Reject '
                             'any position the group does not need; the rejection '
                             'stays with this route.',
-                            style: TextStyle(color: Color(0xFF98A3B1)),
+                            style: TextStyle(color: TecColors.textMuted),
                           ),
                         ),
                         const SizedBox(height: 6),
@@ -2131,7 +2313,7 @@ class _RouteReviewScreenState extends State<RouteReviewScreen> {
                             alignment: Alignment.centerLeft,
                             child: Text(
                               'Rejected for this route',
-                              style: TextStyle(color: Color(0xFF98A3B1)),
+                              style: TextStyle(color: TecColors.textMuted),
                             ),
                           ),
                           for (final point in markerPlan.rejectedPoints)
@@ -2141,12 +2323,12 @@ class _RouteReviewScreenState extends State<RouteReviewScreen> {
                               contentPadding: EdgeInsets.zero,
                               leading: const Icon(
                                 Icons.block_outlined,
-                                color: Color(0xFF98A3B1),
+                                color: TecColors.textMuted,
                               ),
                               title: Text(
                                 point.label,
                                 style: const TextStyle(
-                                  color: Color(0xFF98A3B1),
+                                  color: TecColors.textMuted,
                                   decoration: TextDecoration.lineThrough,
                                 ),
                               ),
@@ -2190,8 +2372,8 @@ class _RouteReviewScreenState extends State<RouteReviewScreen> {
                           const Align(
                             alignment: Alignment.centerLeft,
                             child: Text(
-                              'This imported route has geometry but no named waypoints.',
-                              style: TextStyle(color: Color(0xFF98A3B1)),
+                              'This imported route has no named stops.',
+                              style: TextStyle(color: TecColors.textMuted),
                             ),
                           )
                         else
@@ -2232,6 +2414,16 @@ class _RouteReviewScreenState extends State<RouteReviewScreen> {
                             ),
                       ],
                     ),
+                  if (plan == null || _planRouted) ...[
+                    const SizedBox(height: TecSize.gap),
+                    RouteInsightsPanel(
+                      route: _route,
+                      duration: calibratedDuration,
+                      countryCodes: _verification?.countryCodes ?? const [],
+                      bikeProfile: _bike,
+                      distanceUnit: distanceUnit,
+                    ),
+                  ],
                   const SizedBox(height: 18),
                   if (maneuverCount > 0) ...[
                     OutlinedButton.icon(
@@ -2246,12 +2438,6 @@ class _RouteReviewScreenState extends State<RouteReviewScreen> {
                     ),
                     const SizedBox(height: 10),
                   ],
-                  TextButton(
-                    key: const Key('cancel-reviewed-route'),
-                    onPressed: () =>
-                        Navigator.of(context).pop(RouteReviewAction.cancel),
-                    child: const Text('Cancel — keep current route'),
-                  ),
                 ],
               ),
             ),
@@ -2260,6 +2446,24 @@ class _RouteReviewScreenState extends State<RouteReviewScreen> {
       ),
     );
   }
+}
+
+/// Bounds padding for the route review map: leaves extra clearance on the right
+/// edge so the floating `-` zoom control does not cover the destination pin.
+const routeReviewMapFitPadding = EdgeInsets.fromLTRB(64, 40, 72, 40);
+
+/// Whether [destination] is already a fuel station or charger stop, in which
+/// case offering "Navigate to fuel" / "Navigate to charger" is redundant.
+bool isFuelOrChargerDestination(RidePlanPlace? destination) {
+  if (destination == null) return false;
+  if (destination.symbol?.trim().toLowerCase() ==
+      fuelStopSymbol.toLowerCase()) {
+    return true;
+  }
+  final description = destination.description?.trim().toLowerCase() ?? '';
+  return description == 'fuel station' ||
+      description == 'charger' ||
+      description.startsWith('charger ·');
 }
 
 IconData _markerPlanIcon(MarkerPlanPoint point) =>
@@ -2395,21 +2599,24 @@ List<RouteWaypoint> _reviewWaypoints(ImportedRoute route) {
     return [
       RouteWaypoint(
         point: first,
-        description: 'Derived from imported route geometry.',
+        description: 'Taken from the imported route line.',
       ),
     ];
   }
   return [
     RouteWaypoint(
       point: first,
-      description: 'Derived from imported route geometry.',
+      description: 'Taken from the imported route line.',
     ),
     RouteWaypoint(
       point: last,
-      description: 'Derived from imported route geometry.',
+      description: 'Taken from the imported route line.',
     ),
   ];
 }
+
+String _twistinessLabel(double score) =>
+    score.isFinite && score >= 0 ? RouteTwistiness.label(score) : '—';
 
 String _durationLabel(Duration duration) {
   final minutes = (duration.inSeconds / 60).round();
@@ -2438,9 +2645,29 @@ class _SummaryItem extends StatelessWidget {
   final String label;
 
   @override
-  Widget build(BuildContext context) =>
-      Chip(avatar: Icon(icon, size: 18), label: Text(label));
+  // Not a Chip: these are facts, and a chip looks like something to press.
+  Widget build(BuildContext context) => Row(
+    mainAxisSize: MainAxisSize.min,
+    children: [
+      Icon(icon, size: 20, color: TecColors.textMuted),
+      const SizedBox(width: 6),
+      Flexible(
+        child: Text(
+          label,
+          style: const TextStyle(
+            color: TecColors.text,
+            fontSize: 16,
+            fontWeight: FontWeight.w600,
+          ),
+        ),
+      ),
+    ],
+  );
 }
+
+/// A chip is white when it is on, so its picture has to turn dark with it.
+Color _chipIconColor(bool selected) =>
+    selected ? TecColors.background : TecColors.text;
 
 class _WarningCard extends StatelessWidget {
   const _WarningCard({required this.warning});
@@ -2449,22 +2676,18 @@ class _WarningCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Container(
-    padding: const EdgeInsets.all(12),
+    padding: const EdgeInsets.all(TecSize.margin),
     decoration: BoxDecoration(
-      color: const Color(0xFF2A2115),
-      borderRadius: BorderRadius.circular(12),
-      border: Border.all(color: const Color(0xFF7A5A2B)),
+      color: TecColors.surface2,
+      borderRadius: BorderRadius.circular(TecRadius.card),
     ),
     child: Row(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        const Icon(Icons.warning_amber, color: Color(0xFFFFC857)),
+        const Icon(Icons.warning_amber, color: TecColors.caution),
         const SizedBox(width: 10),
         Expanded(
-          child: Text(
-            warning,
-            style: const TextStyle(color: Color(0xFFFFD89A)),
-          ),
+          child: Text(warning, style: const TextStyle(color: TecColors.text)),
         ),
       ],
     ),

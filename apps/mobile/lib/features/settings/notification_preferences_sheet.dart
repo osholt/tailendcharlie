@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../app/tec_theme.dart';
 import '../../controllers/ride_push_notification_controller.dart';
 
 class NotificationPreferencesSheet extends StatefulWidget {
@@ -46,7 +47,7 @@ class _NotificationPreferencesSheetState
           Text(
             widget.controller.statusMessage ??
                 'Choose which background ride updates this phone receives.',
-            style: const TextStyle(color: Color(0xFFABB5C1), height: 1.4),
+            style: const TextStyle(color: TecColors.textMuted, height: 1.4),
           ),
           const SizedBox(height: 18),
           _StatusCard(controller: widget.controller),
@@ -100,7 +101,7 @@ class _NotificationPreferencesSheetState
           const SizedBox(height: 14),
           const Text(
             'Push delivery is best-effort and may be delayed or suppressed by the operating system. It does not replace emergency services, the durable in-app alert, or an agreed group safety plan. Lock-screen messages intentionally omit coordinates, invitation secrets and medical details.',
-            style: TextStyle(color: Color(0xFF98A3B1), height: 1.4),
+            style: TextStyle(color: TecColors.textMuted, height: 1.4),
           ),
         ],
       ),
@@ -144,15 +145,14 @@ class _StatusCard extends StatelessWidget {
       PushPermissionState.unknown => (
         Icons.notifications_none,
         'Permission not requested',
-        const Color(0xFFABB5C1),
+        TecColors.textMuted,
       ),
     };
     return Container(
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
-        color: const Color(0xFF171D25),
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: const Color(0xFF303B48)),
+        color: TecColors.surface2,
+        borderRadius: BorderRadius.circular(TecRadius.card),
       ),
       child: Row(
         children: [

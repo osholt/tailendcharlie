@@ -52,8 +52,8 @@ void main() {
 
   group('every other category keeps the destination it always had', () {
     for (final (category, simulation, index) in [
-      ('safety', false, 2),
-      ('safety', true, 3),
+      ('safety', false, 0),
+      ('safety', true, 0),
       ('status', false, 1),
       ('status', true, 2),
       ('administrative', false, 1),

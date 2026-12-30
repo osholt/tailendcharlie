@@ -26,7 +26,11 @@ import 'package:shared_preferences/shared_preferences.dart';
 /// of a landscape one.
 ///
 /// A demo has no code to read out and no riders to wait for, so its pre-start
-/// surface is one strip with one action. A real ride keeps everything it had.
+/// surface is one strip: start it, or leave. A real ride adds its code, head
+/// count and route in one more row.
+///
+/// The panel stands under the map, and it is all there is: the app bar that used
+/// to take another seventh of the screen above the map is gone.
 void main() {
   setUpAll(() async {
     SharedPreferences.setMockInitialValues({});
@@ -49,7 +53,7 @@ void main() {
   });
 
   testWidgets('a demo ride leaves the map most of the screen, upright and on '
-      'its side, and offers only Start ride', (tester) async {
+      'its side, and offers only Start ride and Leave', (tester) async {
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
@@ -77,7 +81,7 @@ void main() {
 
       final bar = find.byKey(const Key('pre-start-compact-bar'));
       expect(bar, findsOneWidget, reason: name);
-      // The one action. Every Material button is a ButtonStyleButton (which
+      // Two actions and no more. Every Material button is a ButtonStyleButton (which
       // carries its own InkWell, so ink is not counted separately), and the
       // remaining entries are the other ways a strip could grow a control.
       final actions = find.descendant(
@@ -92,7 +96,15 @@ void main() {
               widget is Switch,
         ),
       );
-      expect(actions, findsOneWidget, reason: name);
+      expect(actions, findsNWidgets(2), reason: name);
+      expect(
+        find.descendant(
+          of: bar,
+          matching: find.byKey(const Key('leave-ride-button')),
+        ),
+        findsOneWidget,
+        reason: name,
+      );
       expect(
         find.descendant(
           of: bar,
@@ -121,35 +133,73 @@ void main() {
     await _tearDown(tester);
   });
 
-  testWidgets('a real pre-start ride keeps its code, route and roster '
-      '(#933 loses nothing a leader checks)', (tester) async {
-    tester.view.physicalSize = const Size(390, 844);
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.resetPhysicalSize);
-    addTearDown(tester.view.resetDevicePixelRatio);
-    final controller = await _controller();
-    await controller.createRide('Oliver');
-    addTearDown(controller.dispose);
-    final distanceUnits = DistanceUnitController.forLocale(
-      const Locale('en', 'GB'),
+  for (final (name, size, topInset, share) in [
+    ('portrait', const Size(393, 852), 59.0, 0.17),
+    ('small portrait', const Size(375, 667), 20.0, 0.21),
+    ('landscape', const Size(844, 390), 0.0, 0.18),
+  ]) {
+    testWidgets(
+      'a real group ride shows code, count, route and start and leaves the '
+      'map four fifths of a $name screen',
+      (tester) async {
+        tester.view.physicalSize = size;
+        tester.view.devicePixelRatio = 1;
+        tester.view.padding = FakeViewPadding(top: topInset);
+        addTearDown(tester.view.reset);
+        final controller = await _controller();
+        await controller.createRide('Oliver');
+        addTearDown(controller.dispose);
+        final distanceUnits = DistanceUnitController.forLocale(
+          const Locale('en', 'GB'),
+        );
+        addTearDown(distanceUnits.dispose);
+
+        await tester.pumpWidget(_app(controller, distanceUnits));
+        await tester.pumpAndSettle();
+
+        final bar = find.byKey(const Key('pre-start-compact-bar'));
+        expect(bar, findsOneWidget);
+        expect(
+          tester.getSize(bar).height / size.height,
+          lessThanOrEqualTo(share),
+        );
+        expect(
+          find.text('${controller.session!.rideCode} · 1 here'),
+          findsOneWidget,
+        );
+        expect(find.text('Choose route'), findsOneWidget);
+        // Every control in the panel is one height and the gaps between them
+        // are one width, whatever each of them says.
+        final route = tester.getRect(
+          find.byKey(const Key('pre-start-choose-route')),
+        );
+        final leave = tester.getRect(
+          find.byKey(const Key('leave-ride-button')),
+        );
+        final start = tester.getRect(
+          find.byKey(const Key('start-ride-button')),
+        );
+        for (final control in [route, leave, start]) {
+          expect(control.height, 56, reason: name);
+        }
+        expect(start.left - leave.right, closeTo(8, 0.01), reason: name);
+        expect(start.right, closeTo(size.width - 12, 0.01), reason: name);
+        if (size.height > size.width) {
+          expect(start.top - route.bottom, closeTo(8, 0.01), reason: name);
+          expect(route.right, closeTo(start.right, 0.01), reason: name);
+          expect(route.width, closeTo((size.width - 32) / 2, 0.01));
+        }
+
+        await tester.tap(find.byKey(const Key('start-ride-button')));
+        await tester.pumpAndSettle();
+        expect(find.text('Start this ride?'), findsOneWidget);
+        await tester.tap(find.text('Cancel'));
+        await tester.pumpAndSettle();
+
+        await _tearDown(tester);
+      },
     );
-    addTearDown(distanceUnits.dispose);
-
-    await tester.pumpWidget(_app(controller, distanceUnits));
-    await tester.pump(const Duration(milliseconds: 100));
-
-    expect(find.byKey(const Key('pre-start-compact-bar')), findsNothing);
-    expect(find.text('Waiting to start'), findsOneWidget);
-    expect(
-      find.textContaining('Ride ${controller.session!.rideCode}'),
-      findsOneWidget,
-    );
-    expect(find.byKey(const Key('pre-start-roster')), findsOneWidget);
-    expect(find.byKey(const Key('pre-start-choose-route')), findsOneWidget);
-    expect(find.byKey(const Key('start-ride-button')), findsOneWidget);
-
-    await _tearDown(tester);
-  });
+  }
 }
 
 /// The bundled route comes off disk, which a test's fake clock does not wait

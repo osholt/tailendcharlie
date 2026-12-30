@@ -1,3 +1,4 @@
+import '../../app/tec_theme.dart';
 import '../../services/ride_timing_analysis.dart';
 import 'dart:async';
 import 'dart:math' as math;
@@ -81,7 +82,7 @@ class PreviousRidesScreen extends StatelessWidget {
                   'These records stay on this phone until you delete them. '
                   'Exported files are saved wherever you choose in the native '
                   'share sheet.',
-                  style: TextStyle(color: Color(0xFFABB5C1), height: 1.4),
+                  style: TextStyle(color: TecColors.textMuted, height: 1.4),
                 ),
               );
             }
@@ -123,7 +124,7 @@ class _EmptyArchive extends StatelessWidget {
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(Icons.route_outlined, size: 52, color: Color(0xFF7F8A98)),
+          Icon(Icons.route_outlined, size: 52, color: TecColors.textMuted),
           SizedBox(height: 16),
           Text(
             'No previous rides yet',
@@ -133,7 +134,7 @@ class _EmptyArchive extends StatelessWidget {
           Text(
             'A real ride will appear here after it ends or you leave it.',
             textAlign: TextAlign.center,
-            style: TextStyle(color: Color(0xFFABB5C1)),
+            style: TextStyle(color: TecColors.textMuted),
           ),
         ],
       ),
@@ -275,7 +276,7 @@ class _PreviousRideDetailScreenState extends State<PreviousRideDetailScreen> {
                   right: 8,
                   top: 8,
                   child: Material(
-                    color: const Color(0xD9182029),
+                    color: TecColors.surface1,
                     shape: const CircleBorder(),
                     child: IconButton(
                       key: const Key('archived-ride-expand-map'),
@@ -336,9 +337,15 @@ class _PreviousRideDetailScreenState extends State<PreviousRideDetailScreen> {
             const SizedBox(height: 10),
             Card(
               key: const Key('archived-ride-recording-gap'),
-              color: const Color(0xFF342B17),
+              color: TecColors.surface2,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(TecRadius.card),
+              ),
               child: const ListTile(
-                leading: Icon(Icons.location_disabled_outlined),
+                leading: Icon(
+                  Icons.location_disabled_outlined,
+                  color: TecColors.caution,
+                ),
                 title: Text('This recording has gaps'),
                 subtitle: Text(
                   'Location stopped for part of the ride. Missing sections are '
@@ -384,7 +391,7 @@ class _PreviousRideDetailScreenState extends State<PreviousRideDetailScreen> {
                             value <= (ride.rating ?? 0)
                                 ? Icons.star_rounded
                                 : Icons.star_border_rounded,
-                            color: const Color(0xFFFFC857),
+                            color: TecColors.caution,
                           ),
                         ),
                       if (ride.rating != null)
@@ -401,7 +408,7 @@ class _PreviousRideDetailScreenState extends State<PreviousRideDetailScreen> {
                     style: TextStyle(
                       color: ride.notes?.trim().isNotEmpty == true
                           ? null
-                          : const Color(0xFF8994A2),
+                          : TecColors.textMuted,
                       height: 1.4,
                     ),
                   ),
@@ -533,7 +540,7 @@ class _PreviousRideDetailScreenState extends State<PreviousRideDetailScreen> {
             'Ride history is stored locally on this phone. Tail End Charlie '
             'does not upload a permanent copy. The native share destination '
             'determines where an exported GPX is saved.',
-            style: TextStyle(color: Color(0xFF8994A2), fontSize: 12),
+            style: TextStyle(color: TecColors.textMuted, fontSize: 12),
           ),
         ],
       ),
@@ -1062,7 +1069,7 @@ class _ArchivedRideMapState extends State<ArchivedRideMap> {
     final points = _points;
     if (points.isEmpty) {
       return const ColoredBox(
-        color: Color(0xFF151E28),
+        color: TecColors.surface2,
         child: Center(child: Text('No route geometry was recorded')),
       );
     }
@@ -1076,7 +1083,7 @@ class _ArchivedRideMapState extends State<ArchivedRideMap> {
         final style = snapshot.data;
         if (style == null) {
           return const ColoredBox(
-            color: Color(0xFF111820),
+            color: TecColors.surface2,
             child: Center(child: CircularProgressIndicator()),
           );
         }
@@ -1120,7 +1127,7 @@ class _ArchivedRideMapState extends State<ArchivedRideMap> {
               left: 8,
               top: 8,
               child: Material(
-                color: const Color(0xD9182029),
+                color: TecColors.surface1,
                 shape: const CircleBorder(),
                 child: IconButton(
                   key: const Key('archived-ride-fit-route'),
@@ -1567,7 +1574,7 @@ class _Metric extends StatelessWidget {
         Text(
           label.toUpperCase(),
           style: const TextStyle(
-            color: Color(0xFF8994A2),
+            color: TecColors.textMuted,
             fontSize: 10,
             fontWeight: FontWeight.w800,
             letterSpacing: 0.8,

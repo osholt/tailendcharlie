@@ -504,6 +504,8 @@ class _FakePresenceApi implements PreStartPresenceApi {
     required RideSession session,
     required RiderLocation? position,
     required bool clear,
+    double? fuelRangeKm,
+    bool? readyToRoll,
   }) async {
     calls.add((session: session, position: position, clear: clear));
     return _results.removeAt(0);

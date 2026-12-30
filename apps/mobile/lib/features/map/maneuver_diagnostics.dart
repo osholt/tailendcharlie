@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../../app/tec_theme.dart';
 import '../../services/navigation_guidance.dart';
 
 /// What the routing engine said about one turn, and what this app made of it.
@@ -138,7 +139,6 @@ class ManeuverDiagnosticsSheet extends StatelessWidget {
     context: context,
     isScrollControlled: true,
     useSafeArea: true,
-    backgroundColor: const Color(0xFF171D25),
     builder: (_) =>
         ManeuverDiagnosticsSheet(instruction: instruction, position: position),
   );
@@ -160,7 +160,7 @@ class ManeuverDiagnosticsSheet extends StatelessWidget {
           const Text(
             'If a turn was announced wrongly, send this with your report. It '
             'is what tells us whether the router got it wrong or we did.',
-            style: TextStyle(color: Color(0xFFABB5C1), height: 1.4),
+            style: TextStyle(color: TecColors.textMuted, height: 1.4),
           ),
           const SizedBox(height: 14),
           Flexible(

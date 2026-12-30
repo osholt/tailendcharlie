@@ -148,6 +148,8 @@ class CarPlayBridge {
     this.onDestinationPreviewCommitted,
     this.onDestinationPreviewCancelled,
     this.onNavigationCancelRequested,
+    this.onSkipNextStopRequested,
+    this.onRejoinRouteRequested,
     this.onFreeRoamRequested,
     this.onStateRequested,
     this.onAndroidAutoNavigationHostEvent,
@@ -226,6 +228,13 @@ class CarPlayBridge {
   /// Stops turn-by-turn guidance at the vehicle's request without changing the
   /// ride journal, recording state, route authority, or group membership.
   final Future<void> Function()? onNavigationCancelRequested;
+
+  /// Leaves the next stop out of this rider's own directions. Never changes
+  /// the group's route: one press on a head unit is not a leader's decision.
+  final Future<void> Function()? onSkipNextStopRequested;
+
+  /// Plans a way back onto the planned route ahead of the rider.
+  final Future<void> Function()? onRejoinRouteRequested;
 
   /// Creates and starts a route-less solo ride from the home map.
   final Future<void> Function()? onFreeRoamRequested;
@@ -470,6 +479,10 @@ class CarPlayBridge {
           unavailable: 'Directions cannot be ended from this screen.',
           failure: 'Could not end directions.',
         );
+      case 'skipNextStop':
+        return _skipNextStop();
+      case 'rejoinRoute':
+        return _rejoinRoute();
       case 'startFreeRoam':
         return _completeAction(
           onFreeRoamRequested,
@@ -483,6 +496,16 @@ class CarPlayBridge {
             'ok': false,
             'error': 'The Android Auto navigation event is invalid.',
           };
+        }
+        // Android Auto's spelling of the two CarPlay methods above. Answered
+        // here so both hosts share one callback and one refusal.
+        if (event.type ==
+            AndroidAutoNavigationHostEventType.skipNextStopRequested) {
+          return _skipNextStop();
+        }
+        if (event.type ==
+            AndroidAutoNavigationHostEventType.rejoinRouteRequested) {
+          return _rejoinRoute();
         }
         final handler = onAndroidAutoNavigationHostEvent;
         if (handler == null) {
@@ -515,6 +538,18 @@ class CarPlayBridge {
         }
     }
   }
+
+  Future<Map<String, Object?>> _skipNextStop() => _completeAction(
+    onSkipNextStopRequested,
+    unavailable: 'There is no stop to skip on this screen.',
+    failure: 'Could not skip that stop.',
+  );
+
+  Future<Map<String, Object?>> _rejoinRoute() => _completeAction(
+    onRejoinRouteRequested,
+    unavailable: 'Rejoining the route is unavailable on this screen.',
+    failure: 'Could not plan a way back to the route.',
+  );
 
   Future<Map<String, Object?>> _completeAction(
     Future<void> Function()? action, {
@@ -578,6 +613,10 @@ class CarPlayBridge {
     bool enforcementReportsAllowed = true,
     RouteProgressGeometry? routeProgress,
     RouteJourneyProgress? journeyProgress,
+    bool canSkipNextStop = false,
+    String? nextStopName,
+    bool offRoute = false,
+    bool canRejoinRoute = false,
   }) async {
     final now = _clock();
     // A question addressed to this rider is an event, not a state refresh. It
@@ -588,8 +627,17 @@ class CarPlayBridge {
     final requestChanged = tecRequest?.requestId != _publishedTecRequestId;
     final rideStartKey = rideStart?.projectionKey;
     final rideStartChanged = rideStartKey != _publishedRideStartKey;
+    // A skipped stop or a way back changes what the rider can press, so it is
+    // sent at once rather than leaving a button for a stop already skipped.
+    final cockpitActions = projectCockpitActions(
+      canSkipNextStop: canSkipNextStop,
+      nextStopName: nextStopName,
+      offRoute: offRoute,
+      canRejoinRoute: canRejoinRoute,
+    );
     final surfaceKey =
-        '${surfaceMode.name}|$canPlanRoute|$canFreeRoam|$showTecStatus';
+        '${surfaceMode.name}|$canPlanRoute|$canFreeRoam|$showTecStatus'
+        '|$navigationEnabled|${route?.id}|$cockpitActions';
     final surfaceChanged = surfaceKey != _publishedSurfaceKey;
     if (!requestChanged &&
         !rideStartChanged &&
@@ -644,6 +692,10 @@ class CarPlayBridge {
         localeIdentifier: localeIdentifier,
         speedMetersPerSecond: localSpeedMetersPerSecond,
         journeyProgress: journeyProgress,
+        canSkipNextStop: canSkipNextStop,
+        nextStopName: nextStopName,
+        offRoute: offRoute,
+        canRejoinRoute: canRejoinRoute,
       ),
       'androidAutoNavigation': projectAndroidAutoNavigationV2(
         sourceId: _projectionSourceId,
@@ -663,7 +715,12 @@ class CarPlayBridge {
         canFreeRoam: canFreeRoam,
         canStartPreparedRide: rideStart?.enabled == true,
         alert: topAlert,
+        canSkipNextStop: canSkipNextStop,
+        nextStopName: nextStopName,
+        offRoute: offRoute,
+        canRejoinRoute: canRejoinRoute,
       ),
+      if (cockpitActions.isNotEmpty) 'actions': cockpitActions,
       'guidanceTitle': guidanceTitle,
       'guidanceDetail': guidanceDetail,
       'guidanceRoadName': guidanceRoadName,

@@ -4,6 +4,8 @@ import 'dart:math' as math;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
+import 'package:ride_relay/domain/bike_profile.dart';
+import 'package:ride_relay/services/bike_profile_store.dart';
 import 'package:ride_relay/domain/imported_route.dart';
 import 'package:ride_relay/services/navigation_guidance.dart';
 import 'package:ride_relay/services/road_jurisdiction.dart';
@@ -449,6 +451,7 @@ void main() {
               },
             ]),
             200,
+            headers: {'content-type': 'application/json; charset=utf-8'},
           );
         }),
         baseUrl: Uri.parse('https://geocoding.example.test'),
@@ -460,6 +463,227 @@ void main() {
       expect(coordinateMatch.single.point.latitude, 53.12);
       expect(placeMatch.single.label, startsWith('Matlock Bath'));
       expect(requests, 1);
+    },
+  );
+
+  test(
+    'Nominatim search biases toward rider location without bounded=1 and sorts '
+    'closer UK matches above distant global results',
+    () async {
+      Uri? capturedUri;
+      final service = NominatimDestinationSearchService(
+        client: MockClient((request) async {
+          capturedUri = request.url;
+          return http.Response(
+            jsonEncode([
+              {
+                'lat': '36.103',
+                'lon': '-118.526',
+                'display_name': 'Ponderosa, California, United States',
+              },
+              {
+                'lat': '-23.550',
+                'lon': '-46.633',
+                'display_name': 'Ponderosa, São Paulo, Brazil',
+              },
+              {
+                'lat': '53.0252',
+                'lon': '-3.1951',
+                'display_name':
+                    'Ponderosa Cafe, Horseshoe Pass, Llangollen, United Kingdom',
+              },
+            ]),
+            200,
+            headers: {'content-type': 'application/json; charset=utf-8'},
+          );
+        }),
+        baseUrl: Uri.parse('https://geocoding.example.test'),
+      );
+
+      final results = await service.searchNear(
+        'Ponderosa',
+        near: const GeoPoint(latitude: 51.35, longitude: -2.0),
+      );
+
+      expect(
+        capturedUri!.queryParameters['viewbox'],
+        '-3.00,52.35,-1.00,50.35',
+      );
+      expect(capturedUri!.queryParameters.containsKey('bounded'), isFalse);
+      expect(results.first.label, contains('Llangollen'));
+      expect(results.last.label, contains('Brazil'));
+    },
+  );
+
+  test(
+    'Nominatim uses a clean ~1 degree viewbox worldwide when near is supplied '
+    'and only falls back to UK bounds when near is null',
+    () async {
+      final capturedViewboxes = <String, String>{};
+      final service = NominatimDestinationSearchService(
+        client: MockClient((request) async {
+          final query = request.url.queryParameters['q']!;
+          capturedViewboxes[query] = request.url.queryParameters['viewbox']!;
+          expect(request.url.queryParameters.containsKey('bounded'), isFalse);
+          return http.Response(
+            jsonEncode([
+              {
+                'lat': '51.5074',
+                'lon': '-0.1278',
+                'display_name': '$query, London, United Kingdom',
+              },
+              {
+                'lat': '36.7586',
+                'lon': '-5.3665',
+                'display_name': '$query, Grazalema, Spain',
+              },
+              {
+                'lat': '39.7392',
+                'lon': '-104.9903',
+                'display_name': '$query, Denver, Colorado, United States',
+              },
+            ]),
+            200,
+            headers: {'content-type': 'application/json; charset=utf-8'},
+          );
+        }),
+        baseUrl: Uri.parse('https://geocoding.example.test'),
+      );
+
+      final spain = await service.searchNear(
+        'Mirador',
+        near: const GeoPoint(latitude: 36.7462, longitude: -5.1612),
+      );
+      final madrid = await service.searchNear(
+        'Puerto',
+        near: const GeoPoint(latitude: 40.4168, longitude: -3.7038),
+      );
+      final denver = await service.searchNear(
+        'Lookout',
+        near: const GeoPoint(latitude: 39.7392, longitude: -104.9903),
+      );
+      await service.searchNear('Default');
+
+      expect(capturedViewboxes['Mirador'], '-6.16,37.75,-4.16,35.75');
+      expect(capturedViewboxes['Puerto'], '-4.70,41.42,-2.70,39.42');
+      expect(capturedViewboxes['Lookout'], '-105.99,40.74,-103.99,38.74');
+      expect(capturedViewboxes['Default'], '-8.70,60.90,1.80,49.80');
+      expect(spain.first.label, contains('Spain'));
+      expect(madrid.first.label, contains('Spain'));
+      expect(denver.first.label, contains('Denver'));
+    },
+  );
+
+  test(
+    'Photon biases searches worldwide around Spain and North America',
+    () async {
+      final capturedCoords = <String, String>{};
+      final service = PhotonDestinationSearchService(
+        client: MockClient((request) async {
+          final query = request.url.queryParameters['q']!;
+          capturedCoords[query] =
+              '${request.url.queryParameters['lat']},${request.url.queryParameters['lon']}';
+          return http.Response(
+            jsonEncode({
+              'type': 'FeatureCollection',
+              'features': [
+                {
+                  'type': 'Feature',
+                  'geometry': {
+                    'type': 'Point',
+                    'coordinates': [-104.9903, 39.7392],
+                  },
+                  'properties': {'name': query, 'country': 'United States'},
+                },
+                {
+                  'type': 'Feature',
+                  'geometry': {
+                    'type': 'Point',
+                    'coordinates': [-5.3665, 36.7586],
+                  },
+                  'properties': {
+                    'name': query,
+                    'city': 'Grazalema',
+                    'country': 'Spain',
+                  },
+                },
+              ],
+            }),
+            200,
+          );
+        }),
+        baseUrl: Uri.parse('https://routing.example.test/photon'),
+      );
+
+      final rondaResults = await searchDestination(
+        service,
+        'Mirador',
+        near: const GeoPoint(latitude: 36.7462, longitude: -5.1612),
+      );
+      final denverResults = await searchDestination(
+        service,
+        'Pass',
+        near: const GeoPoint(latitude: 39.7392, longitude: -104.9903),
+      );
+
+      expect(capturedCoords['Mirador'], '36.7462,-5.1612');
+      expect(capturedCoords['Pass'], '39.7392,-104.9903');
+      expect(rondaResults.first.label, contains('Spain'));
+      expect(denverResults.first.label, contains('United States'));
+    },
+  );
+
+  test(
+    'Photon search sends lat/lon location bias and sorts closer matches first',
+    () async {
+      Uri? capturedUri;
+      final service = PhotonDestinationSearchService(
+        client: MockClient((request) async {
+          capturedUri = request.url;
+          return http.Response(
+            jsonEncode({
+              'type': 'FeatureCollection',
+              'features': [
+                {
+                  'type': 'Feature',
+                  'geometry': {
+                    'type': 'Point',
+                    'coordinates': [-118.526, 36.103],
+                  },
+                  'properties': {
+                    'name': 'Ponderosa',
+                    'country': 'United States',
+                  },
+                },
+                {
+                  'type': 'Feature',
+                  'geometry': {
+                    'type': 'Point',
+                    'coordinates': [-3.1951, 53.0252],
+                  },
+                  'properties': {
+                    'name': 'Ponderosa Cafe',
+                    'city': 'Llangollen',
+                    'country': 'United Kingdom',
+                  },
+                },
+              ],
+            }),
+            200,
+          );
+        }),
+        baseUrl: Uri.parse('https://routing.example.test/photon'),
+      );
+
+      final results = await searchDestination(
+        service,
+        'Ponderosa',
+        near: const GeoPoint(latitude: 51.35, longitude: -2.0),
+      );
+
+      expect(capturedUri!.queryParameters['lat'], '51.3500');
+      expect(capturedUri!.queryParameters['lon'], '-2.0000');
+      expect(results.first.label, contains('Llangollen'));
     },
   );
 
@@ -506,6 +730,36 @@ void main() {
       expect(routing.requests.single, hasLength(2));
     },
   );
+
+  test('direct destination routing applies the bike before review', () async {
+    final routing = _FakeRoadRoutingService();
+    final planner = DestinationRoutePlanner(
+      loadBikeProfile: () async => BikeProfileStore.inMemory(
+        const BikeProfile(
+          displacementClass: BikeDisplacementClass.light125,
+          roadSuitability: RoadSuitabilityPreference.mainPavedRoads,
+        ),
+      ),
+      searchService: NominatimDestinationSearchService(
+        client: MockClient((_) async => throw StateError('unexpected lookup')),
+        baseUrl: Uri.parse('https://geocoding.example.test'),
+      ),
+      routingService: routing,
+    );
+    await planner.planForReview(
+      origin: const GeoPoint(latitude: 53, longitude: -1),
+      query: 'Cafe',
+      selectedDestination: const DestinationMatch(
+        label: 'Cafe',
+        point: GeoPoint(latitude: 53.1, longitude: -1.1),
+      ),
+    );
+    expect(routing.requestedPreferences.single?.avoidMotorways, isTrue);
+    expect(
+      routing.requestedPreferences.single?.roadSuitability,
+      RoadSuitabilityPreference.mainPavedRoads,
+    );
+  });
 
   test('destination plan geocodes an explicit start location instead of '
       'requiring the current position', () async {
@@ -946,7 +1200,127 @@ void main() {
           isNull,
           reason: 'the count belongs to the manoeuvre that enters the ring',
         );
+        expect(maneuvers[0].modifier, 'right');
+        expect(maneuvers[1].modifier, 'right');
       });
+
+      test(
+        'real Spanish roundabout pairs from Ronda keep exit counts, modifiers, '
+        'street names, refs, bearings and right-hand traffic',
+        () {
+          // Real Ronda glorieta geometry: heading north-northeast into the
+          // second Ronda roundabout (exit 2), turning left/southwest onto the
+          // A-374 towards Grazalema.
+          final rondaRoute = <GeoPoint>[
+            const GeoPoint(latitude: 36.75490, longitude: -5.17252),
+            const GeoPoint(latitude: 36.75510, longitude: -5.17243),
+            const GeoPoint(latitude: 36.755304, longitude: -5.17233),
+            const GeoPoint(latitude: 36.75545, longitude: -5.17238),
+            const GeoPoint(latitude: 36.75556, longitude: -5.17252),
+            const GeoPoint(latitude: 36.755534, longitude: -5.172647),
+            const GeoPoint(latitude: 36.75542, longitude: -5.17284),
+            const GeoPoint(latitude: 36.75530, longitude: -5.17306),
+          ];
+
+          final parsed = ValhallaMotorcycleRoutingService.parseManeuvers(
+            route: rondaRoute,
+            legShapeOffsets: const [0],
+            legManeuvers: const [
+              [
+                {
+                  'type': 26,
+                  'begin_shape_index': 2,
+                  'end_shape_index': 5,
+                  'roundabout_exit_count': 2,
+                  'bearing_before': 22,
+                  'bearing_after': 39,
+                },
+                {
+                  'type': 27,
+                  'begin_shape_index': 5,
+                  'end_shape_index': 7,
+                  'bearing_before': 224,
+                  'bearing_after': 235,
+                  'street_names': ['Carretera de Algodonales a Ronda', 'A-374'],
+                },
+              ],
+            ],
+          );
+
+          expect(parsed, hasLength(2));
+          expect(parsed[0].type, 'roundabout');
+          expect(parsed[0].exitNumber, 2);
+          expect(parsed[0].modifier, 'sharp left');
+          expect(parsed[0].bearingBeforeDegrees, closeTo(21, 5));
+          expect(parsed[1].type, 'exit roundabout');
+          expect(parsed[1].exitNumber, isNull);
+          expect(parsed[1].modifier, 'sharp left');
+          expect(parsed[1].name, 'Carretera de Algodonales a Ronda');
+          expect(parsed[1].ref, 'A-374');
+          expect(parsed[1].bearingAfterDegrees, closeTo(236, 5));
+
+          final spainJurisdictions = RoadJurisdictionCatalogue.parse('''
+{"type":"FeatureCollection","features":[{
+  "type":"Feature",
+  "properties":{"countryCode":"ES","name":"Spain","drivingSide":"right","distanceUnit":"kilometres"},
+  "geometry":{"type":"Polygon","coordinates":[[[-9.5,35.8],[3.5,35.8],[3.5,43.8],[-9.5,43.8],[-9.5,35.8]]]}
+}]}
+''');
+          final confirmed = confirmTrafficSides(parsed, spainJurisdictions);
+          final collapsed = collapseManeuvers(confirmed);
+
+          expect(collapsed, hasLength(1));
+          expect(collapsed.single.isRoundabout, isTrue);
+          expect(collapsed.single.exitNumber, 2);
+          expect(collapsed.single.leftHandTraffic, isFalse);
+          expect(collapsed.single.roadName, 'Carretera de Algodonales a Ronda');
+          expect(collapsed.single.roadRef, 'A-374');
+          expect(collapsed.single.text, '2nd exit, left');
+        },
+      );
+
+      test(
+        'roundabout falls back to Valhalla bearings and preserves exit count '
+        'even when the exit step carries roundabout_exit_count',
+        () {
+          final shortRoute = const [
+            GeoPoint(latitude: 36.754506, longitude: -5.172367),
+            GeoPoint(latitude: 36.754515, longitude: -5.172389),
+          ];
+
+          final parsed = ValhallaMotorcycleRoutingService.parseManeuvers(
+            route: shortRoute,
+            legShapeOffsets: const [0],
+            legManeuvers: const [
+              [
+                {
+                  'type': 26,
+                  'begin_shape_index': 0,
+                  'bearing_before': 258,
+                  'bearing_after': 297,
+                },
+                {
+                  'type': 27,
+                  'begin_shape_index': 1,
+                  'roundabout_exit_count': 1,
+                  'bearing_before': 297,
+                  'bearing_after': 337,
+                  'begin_street_names': ['A-374'],
+                },
+              ],
+            ],
+          );
+
+          expect(parsed, hasLength(2));
+          expect(parsed[0].exitNumber, 1);
+          expect(parsed[0].bearingBeforeDegrees, 258);
+          expect(parsed[0].modifier, 'right');
+          expect(parsed[1].exitNumber, isNull);
+          expect(parsed[1].bearingAfterDegrees, 337);
+          expect(parsed[1].modifier, 'right');
+          expect(parsed[1].name, 'A-374');
+        },
+      );
 
       test('a second leg indexes into the joined line, not its own', () {
         // Each leg's shape repeats the previous leg's last point, so a leg's

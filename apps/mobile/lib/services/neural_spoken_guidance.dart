@@ -5,10 +5,12 @@ import 'dart:isolate';
 
 import 'package:audioplayers/audioplayers.dart';
 import 'package:crypto/crypto.dart';
+import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as path;
 import 'package:path_provider/path_provider.dart';
 import 'package:sherpa_onnx/sherpa_onnx.dart' as sherpa;
 
+import 'intercom_audio_policy.dart';
 import 'natural_voice_pack.dart';
 import 'spoken_audio_mode.dart';
 import 'spoken_guidance.dart';
@@ -186,18 +188,21 @@ class NeuralSpokenGuidanceEngine
     // `player` is a public injection point; naming this `this._player` would
     // make the named parameter private outside this library.
     AudioPlayer? player,
-    Future<void> Function()? audioConfigurator,
+    this._audioConfigurator,
     this.disposePlayerOnStop = false,
     this._audioFocus,
     this.onLifecycle,
+    this.intercom,
     // ignore: prefer_initializing_formals
-  }) : _player = player,
-       _audioConfigurator = audioConfigurator ?? _configureAudio;
+  }) : _player = player;
 
   final NeuralSpeechBackend backend;
   final NaturalNavigationVoice Function() voiceProvider;
   AudioPlayer? _player;
-  final Future<void> Function() _audioConfigurator;
+  final Future<void> Function()? _audioConfigurator;
+
+  /// Null reads the saved choices for each prompt.
+  final IntercomAudioPreferences? intercom;
   final bool disposePlayerOnStop;
   final SpokenGuidanceAudioFocus? _audioFocus;
   final SpokenGuidanceLifecycleObserver? onLifecycle;
@@ -227,7 +232,7 @@ class NeuralSpokenGuidanceEngine
   }
 
   Future<void> _prepareAndPrime() async {
-    await _audioConfigurator();
+    await (_audioConfigurator ?? _configureAudio)();
     await backend.prepare();
     // Model loading alone does not exercise the inference path. Generate one
     // short, silent-to-the-user phrase during ride warm-up so the first real
@@ -267,10 +272,14 @@ class NeuralSpokenGuidanceEngine
         if (generation != _attemptGeneration) {
           throw const _NeuralSpeechSuperseded();
         }
-        final file = await backend.generate(
-          phrase: phrase,
+        final choices = await currentIntercomAudioPreferences(intercom);
+        var file = await backend.generate(
+          phrase: choices.prepareSpokenText(phrase),
           voice: voiceProvider(),
         );
+        if (choices.leadInDuration > Duration.zero) {
+          file = await _withWakeTone(file, choices.leadInDuration);
+        }
         if (generation != _attemptGeneration) {
           throw const _NeuralSpeechSuperseded();
         }
@@ -284,7 +293,8 @@ class NeuralSpokenGuidanceEngine
         }
         final player = _player ??= AudioPlayer();
         await player.setAudioContext(
-          _audioContext(
+          spokenAudioContext(
+            intercom: choices,
             audioClass: audioClass,
             platformFocusManaged: _audioFocus?.managesPlatformFocus == true,
           ),
@@ -319,6 +329,7 @@ class NeuralSpokenGuidanceEngine
         await player.play(DeviceFileSource(file));
         if (!started.isCompleted) started.complete();
         await Future.any([finished, cancelled.future]);
+        await releaseIosSpokenAudioSession(choices);
         if (!cancelled.isCompleted) {
           _notifyLifecycle(
             phrase,
@@ -394,7 +405,37 @@ class NeuralSpokenGuidanceEngine
     }
   }
 
-  static AudioContext _audioContext({
+  /// The rendered speech with the wake tone in front of it, in one file.
+  ///
+  /// Playing the tone separately would leave a gap before the words, and would
+  /// count against the deadline after which the phone's own voice takes over.
+  static Future<String> _withWakeTone(String file, Duration leadIn) async {
+    final output = File(
+      '${path.withoutExtension(file)}-wake-${leadIn.inMilliseconds}.wav',
+    );
+    try {
+      if (output.existsSync()) {
+        await output.setLastModified(DateTime.now());
+        return output.path;
+      }
+      final wav = prependHeadsetWakeTone(
+        await File(file).readAsBytes(),
+        leadIn,
+      );
+      if (wav == null) return file;
+      final partial = File('${output.path}.part');
+      await partial.writeAsBytes(wav, flush: true);
+      await partial.rename(output.path);
+      return output.path;
+    } on Object {
+      // The words matter more than the tone.
+      return file;
+    }
+  }
+
+  @visibleForTesting
+  static AudioContext spokenAudioContext({
+    required IntercomAudioPreferences intercom,
     required SpokenAudioClass audioClass,
     required bool platformFocusManaged,
   }) => AudioContext(
@@ -405,30 +446,41 @@ class NeuralSpokenGuidanceEngine
           AndroidUsageType.assistanceNavigationGuidance,
         SpokenAudioClass.safety => AndroidUsageType.assistanceSonification,
       },
-      audioFocus: platformFocusManaged
+      audioFocus: platformFocusManaged || !intercom.duckBackgroundAudio
           ? AndroidAudioFocus.none
           : AndroidAudioFocus.gainTransientMayDuck,
     ),
+    // The same session the phone voice uses: see
+    // [FlutterTtsSpokenGuidanceEngine].
     iOS: AudioContextIOS(
-      category: AVAudioSessionCategory.playback,
-      options: const {
+      category: intercom.bluetoothScoFallback
+          ? AVAudioSessionCategory.playAndRecord
+          : AVAudioSessionCategory.playback,
+      options: {
         AVAudioSessionOptions.mixWithOthers,
-        AVAudioSessionOptions.duckOthers,
+        if (intercom.duckBackgroundAudio) AVAudioSessionOptions.duckOthers,
+        if (intercom.bluetoothScoFallback) ...{
+          AVAudioSessionOptions.allowBluetooth,
+          AVAudioSessionOptions.allowBluetoothA2DP,
+          AVAudioSessionOptions.defaultToSpeaker,
+        },
       },
     ),
   );
 
-  static Future<void> _configureAudio() => AudioPlayer.global.setAudioContext(
-    _audioContext(
+  Future<void> _configureAudio() async => AudioPlayer.global.setAudioContext(
+    spokenAudioContext(
+      intercom: await currentIntercomAudioPreferences(intercom),
       audioClass: SpokenAudioClass.navigation,
       platformFocusManaged: false,
     ),
   );
 }
 
-/// Uses the OS speech path while the neural model is unavailable or genuinely
-/// fails. Once model warm-up succeeds, generation time alone never changes the
-/// rider's selected voice.
+/// Uses the OS speech path while the neural model is unavailable, fails, or
+/// exceeds its live-riding latency budget. Even once warmed, renders are capped
+/// at [warmedStartDeadline] (default 2.5 s) so a slow turn announcement falls
+/// back cleanly to OS speech instead of arriving hundreds of metres late.
 class FailSafeNeuralSpokenGuidanceEngine
     implements
         SpokenGuidanceEngine,
@@ -493,18 +545,13 @@ class FailSafeNeuralSpokenGuidanceEngine
           )
         : starter.beginSpeak(phrase, audioClass: audioClass);
     try {
-      if (_warmed) {
-        // Kokoro generates a complete WAV before playback. Long road names and
-        // following instructions routinely take more than the old 2.5 second
-        // deadline on a phone, even though generation is healthy. Timing that
-        // full render turned the rider's choice into an intermittent system
-        // voice and left the still-running worker blocking the next prompt.
-        await attempt.started;
-      } else {
-        await attempt.started.timeout(
-          _warming != null ? warmedStartDeadline : startDeadline,
-        );
-      }
+      // Keep a strict upper latency bound even when warmed (default 2.5 s) so
+      // a slow Kokoro render during a live turn falls back cleanly to OS TTS
+      // rather than arriving hundreds of metres late or being dropped.
+      final deadline = _warmed || _warming != null
+          ? warmedStartDeadline
+          : startDeadline;
+      await attempt.started.timeout(deadline);
     } on Object catch (error) {
       await neural.cancelCurrentAttempt();
       // A superseded prompt is not a failure of the natural voice and is not

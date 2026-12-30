@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../app/tec_theme.dart';
 import '../../controllers/global_ride_heatmap_controller.dart';
 import '../../controllers/rider_profile_controller.dart';
 import '../../domain/rider_color.dart';
@@ -23,7 +24,8 @@ class OnboardingScreen extends StatefulWidget {
 }
 
 class _OnboardingScreenState extends State<OnboardingScreen> {
-  static const _stepCount = 6;
+  static const _stepCount = 4;
+  static const _fallbackDisplayName = 'Rider';
 
   late final TextEditingController _nameController = TextEditingController(
     text: widget.riderProfile.displayName,
@@ -34,7 +36,6 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
   late RiderColor _riderColor = widget.riderProfile.riderColor;
   int _step = 0;
   bool _educationSkipped = false;
-  bool _permissionsDeferred = false;
   // Nothing is selected for a rider who has never chosen (#957): a sharing
   // option that is already ticked is a default they did not make. A rider
   // replaying this guide who answered before sees their own answer, so going
@@ -43,8 +44,12 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
       widget.globalRideHeatmap?.consentAnswered == true
       ? widget.globalRideHeatmap!.consent
       : null;
-  String? _nameError;
   bool _saving = false;
+
+  String get _resolvedDisplayName {
+    final trimmed = _nameController.text.trim();
+    return trimmed.isEmpty ? _fallbackDisplayName : trimmed;
+  }
 
   @override
   void dispose() {
@@ -69,7 +74,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
               label: 'Onboarding step ${_step + 1} of $_stepCount',
               child: Text(
                 '${_step + 1}/$_stepCount',
-                style: const TextStyle(color: Color(0xFFABB5C1)),
+                style: const TextStyle(color: TecColors.textMuted),
               ),
             ),
           ),
@@ -108,9 +113,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
   Widget _stepContent(BuildContext context) => switch (_step) {
     0 => _welcome(context),
     1 => _profile(context),
-    2 => _rideWalkthrough(context),
-    3 => _permissions(context),
-    4 => _heatmapPrivacy(context),
+    2 => _heatmapPrivacy(context),
     _ => _finish(context),
   };
 
@@ -119,32 +122,39 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
     children: [
       Icon(
         Icons.flag_outlined,
-        size: 64,
+        size: 56,
         color: Theme.of(context).colorScheme.primary,
       ),
-      const SizedBox(height: 28),
+      const SizedBox(height: 20),
       Text(
         'Keep the whole ride together',
         style: Theme.of(context).textTheme.displaySmall,
       ),
-      const SizedBox(height: 16),
-      const Text(
-        'Tail End Charlie coordinates a private riding group with a shared '
-        'roster, route and safety alerts. Ride events are kept on your phone '
-        'first, then relayed by the internet or nearby devices when available.',
-        style: TextStyle(color: Color(0xFFBCC5D0), height: 1.5, fontSize: 17),
-      ),
-      const SizedBox(height: 24),
-      const _InfoCard(
-        icon: Icons.person_off_outlined,
-        title: 'No account required',
-        body: 'No email, password or unnecessary personal details.',
-      ),
       const SizedBox(height: 12),
+      const Text(
+        'Tail End Charlie keeps solo navigation and private group rides '
+        'together — no account required, and designed to work even when '
+        'signal drops out.',
+        style: TextStyle(color: Color(0xFFBCC5D0), height: 1.5, fontSize: 16),
+      ),
+      const SizedBox(height: 20),
       const _InfoCard(
-        icon: Icons.cloud_off_outlined,
-        title: 'Designed for patchy coverage',
-        body: 'Losing a relay does not erase the ride journal on your phone.',
+        icon: Icons.route_outlined,
+        title: 'Lead',
+        body: 'Creates the private six-digit code and shares the group route.',
+      ),
+      const SizedBox(height: 10),
+      const _InfoCard(
+        icon: Icons.two_wheeler,
+        title: 'Rider',
+        body:
+            'Follows the route and sends status, assistance and hazard markers.',
+      ),
+      const SizedBox(height: 10),
+      const _InfoCard(
+        icon: Icons.flag_outlined,
+        title: 'Tail End Charlie',
+        body: 'Closes the group and spots riders who drop back.',
       ),
     ],
   );
@@ -158,8 +168,8 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
       ),
       const SizedBox(height: 10),
       const Text(
-        'Your saved name, symbol and colour are prefilled whenever you create or join a ride.',
-        style: TextStyle(color: Color(0xFFABB5C1), height: 1.4),
+        'Your saved name, symbol and colour are prefilled whenever you create or join a ride. Leave the name blank to ride as Rider.',
+        style: TextStyle(color: TecColors.textMuted, height: 1.4),
       ),
       const SizedBox(height: 24),
       TextField(
@@ -167,12 +177,11 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
         controller: _nameController,
         maxLength: 24,
         textCapitalization: TextCapitalization.words,
-        onChanged: (_) => setState(() => _nameError = null),
-        decoration: InputDecoration(
+        onChanged: (_) => setState(() {}),
+        decoration: const InputDecoration(
           labelText: 'Rider name',
-          hintText: 'How the group will recognise you',
+          hintText: 'How the group will recognise you (optional)',
           counterText: '',
-          errorText: _nameError,
         ),
       ),
       const SizedBox(height: 20),
@@ -190,7 +199,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
             setState(() => _motorcycleStyle = style),
       ),
       const SizedBox(height: 20),
-      const Text('Your colour', style: TextStyle(color: Color(0xFFABB5C1))),
+      const Text('Your colour', style: TextStyle(color: TecColors.textMuted)),
       const SizedBox(height: 10),
       Wrap(
         spacing: 12,
@@ -227,7 +236,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
       const Text(
         'Lead and Tail End Charlie are marked with a star on the map. '
         'Everyone keeps their own colour.',
-        style: TextStyle(color: Color(0xFF7F8A98), fontSize: 12),
+        style: TextStyle(color: TecColors.textMuted, fontSize: 12),
       ),
     ],
   );
@@ -250,14 +259,12 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  _nameController.text.trim().isEmpty
-                      ? 'Your rider name'
-                      : _nameController.text.trim(),
+                  _resolvedDisplayName,
                   style: const TextStyle(fontWeight: FontWeight.w700),
                 ),
                 Text(
-                  '${_riderSymbol.label(_nameController.text, _motorcycleStyle)} · ${_riderColor.label}',
-                  style: const TextStyle(color: Color(0xFFABB5C1)),
+                  '${_riderSymbol.label(_resolvedDisplayName, _motorcycleStyle)} · ${_riderColor.label}',
+                  style: const TextStyle(color: TecColors.textMuted),
                 ),
               ],
             ),
@@ -265,128 +272,6 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
         ],
       ),
     ),
-  );
-
-  Widget _rideWalkthrough(BuildContext context) => Column(
-    crossAxisAlignment: CrossAxisAlignment.stretch,
-    children: [
-      Text(
-        'One group, clear roles',
-        style: Theme.of(context).textTheme.headlineMedium,
-      ),
-      const SizedBox(height: 14),
-      const _InfoCard(
-        icon: Icons.route_outlined,
-        title: 'Lead',
-        body:
-            'Creates the private code, publishes the group route, starts, pauses and ends the ride.',
-      ),
-      const SizedBox(height: 10),
-      const _InfoCard(
-        icon: Icons.two_wheeler,
-        title: 'Rider',
-        body:
-            'Follows the shared route and can send status, assistance and hazard markers.',
-      ),
-      const SizedBox(height: 10),
-      const _InfoCard(
-        icon: Icons.flag_outlined,
-        title: 'Tail End Charlie',
-        body:
-            'Closes the group and helps identify riders who may have dropped back.',
-      ),
-      const SizedBox(height: 24),
-      Text('The ride flow', style: Theme.of(context).textTheme.titleLarge),
-      const SizedBox(height: 12),
-      const _NumberedStep(
-        number: '1',
-        text: 'Create or join with the private six-digit ride code.',
-      ),
-      const _NumberedStep(
-        number: '2',
-        text:
-            'Check the pre-start roster. Tracking waits for the lead to tap Start ride.',
-      ),
-      const _NumberedStep(
-        number: '3',
-        text:
-            'Use the map, roster and marker controls for route, SOS, assistance and hazards.',
-      ),
-      const _NumberedStep(
-        number: '4',
-        text:
-            'Leave stops sharing for you; End ride is a lead-only group action.',
-      ),
-      const SizedBox(height: 14),
-      const Text(
-        'Treat the ride code like a private invitation. Only share it with riders you expect.',
-        style: TextStyle(color: Color(0xFFFFC47A), height: 1.4),
-      ),
-    ],
-  );
-
-  Widget _permissions(BuildContext context) => Column(
-    crossAxisAlignment: CrossAxisAlignment.stretch,
-    children: [
-      Text(
-        'Connections and permissions',
-        style: Theme.of(context).textTheme.headlineMedium,
-      ),
-      const SizedBox(height: 12),
-      const Text(
-        'Internet and nearby-device relays can overlap. “Active” means a rider was seen recently; “stale” means the last signed update is older. The roster shows the evidence it actually has.',
-        style: TextStyle(color: Color(0xFFBCC5D0), height: 1.5),
-      ),
-      const SizedBox(height: 20),
-      const _PermissionCard(
-        icon: Icons.location_on_outlined,
-        title: 'Location while using the app',
-        body:
-            'Requested when you start foreground ride tracking or ask the map to use your position.',
-      ),
-      const SizedBox(height: 10),
-      const _PermissionCard(
-        icon: Icons.bluetooth_outlined,
-        title: 'Bluetooth and nearby devices',
-        body:
-            'Requested when an installed app starts the nearby relay for a live ride.',
-      ),
-      const SizedBox(height: 10),
-      const _PermissionCard(
-        icon: Icons.notifications_none,
-        title: 'Notifications',
-        body:
-            'Requested when you join a live ride if encrypted push delivery is configured. Lock-screen alerts omit coordinates, invitation secrets and medical details.',
-      ),
-      const SizedBox(height: 18),
-      OutlinedButton.icon(
-        key: const Key('defer-onboarding-permissions'),
-        onPressed: () => setState(() => _permissionsDeferred = true),
-        icon: const Icon(Icons.schedule_outlined),
-        label: const Text('Not now'),
-      ),
-      if (_permissionsDeferred) ...[
-        const SizedBox(height: 14),
-        Container(
-          key: const Key('permission-degraded-path'),
-          padding: const EdgeInsets.all(16),
-          decoration: BoxDecoration(
-            color: const Color(0xFF241E17),
-            borderRadius: BorderRadius.circular(14),
-            border: Border.all(color: const Color(0xFF6F5739)),
-          ),
-          child: const Text(
-            'You can still create or join a ride. Without location, your live position is unavailable; without nearby access, internet relay may still work. Retry from the feature, or restore blocked access in iOS or Android Settings.',
-            style: TextStyle(color: Color(0xFFFFD39C), height: 1.4),
-          ),
-        ),
-      ],
-      const SizedBox(height: 18),
-      const Text(
-        'Background delivery is best-effort and depends on platform and device settings. Durable in-app alerts remain the source of truth and push is not an emergency-service substitute.',
-        style: TextStyle(color: Color(0xFF98A3B1), height: 1.4),
-      ),
-    ],
   );
 
   Widget _heatmapPrivacy(BuildContext context) => Column(
@@ -433,7 +318,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
         'Settings also lets you change the hidden distance, share existing '
         'saved rides in bulk, or stop contributing and remove data linked to '
         'this phone’s heatmap credential.',
-        style: TextStyle(color: Color(0xFF98A3B1), height: 1.4),
+        style: TextStyle(color: TecColors.textMuted, height: 1.4),
       ),
     ],
   );
@@ -453,7 +338,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
       ),
       const SizedBox(height: 12),
       Text(
-        '${_nameController.text.trim()}, you are set up. Go straight to the map, or start a ride now. You can edit your profile or replay this guide from Settings.',
+        '$_resolvedDisplayName, you are set up. Go straight to the map, or start a ride now. You can edit your profile or replay this guide from Settings.',
         style: const TextStyle(color: Color(0xFFBCC5D0), height: 1.5),
       ),
       const SizedBox(height: 28),
@@ -492,17 +377,18 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
   );
 
   Widget _navigationBar(BuildContext context) => Padding(
-    padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
+    // The same margin as the page above it.
+    padding: const EdgeInsets.fromLTRB(24, 8, 24, 16),
     child: Column(
-      crossAxisAlignment: CrossAxisAlignment.end,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        if (_step >= 1 && _step <= 3)
+        if (_step == 1)
           TextButton(
             key: const Key('skip-onboarding-tour'),
             onPressed: _skipEducation,
             child: const Text('Skip tour'),
           ),
-        if (_step == 4)
+        if (_step == 2)
           TextButton(
             key: const Key('skip-heatmap-choice'),
             onPressed: _skipHeatmapChoice,
@@ -510,17 +396,23 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
           ),
         Row(
           children: [
-            if (_step > 0)
-              TextButton.icon(
-                onPressed: () => setState(() => _step -= 1),
-                icon: const Icon(Icons.arrow_back),
-                label: const Text('Back'),
+            if (_step > 0) ...[
+              Expanded(
+                flex: 2,
+                child: OutlinedButton(
+                  onPressed: () => setState(() => _step -= 1),
+                  child: const Text('Back'),
+                ),
               ),
-            const Spacer(),
-            FilledButton(
-              key: const Key('onboarding-continue'),
-              onPressed: _continue,
-              child: const Text('Continue'),
+              const SizedBox(width: TecSize.gap),
+            ],
+            Expanded(
+              flex: 3,
+              child: FilledButton(
+                key: const Key('onboarding-continue'),
+                onPressed: _continue,
+                child: const Text('Continue'),
+              ),
             ),
           ],
         ),
@@ -529,7 +421,6 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
   );
 
   void _continue() {
-    if (_step == 1 && !_validateName()) return;
     setState(() => _step += 1);
   }
 
@@ -547,26 +438,15 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
   }
 
   void _skipEducation() {
-    if (!_validateName()) {
-      setState(() => _step = 1);
-      return;
-    }
     setState(() {
       _educationSkipped = true;
-      // The product tour is skippable; the data choice is not hidden behind
-      // that shortcut.
-      _step = 4;
+      // The profile tour is skippable without blocking on name validation;
+      // the heatmap consent choice is always presented explicitly.
+      _step = 2;
     });
   }
 
-  bool _validateName() {
-    if (_nameController.text.trim().isNotEmpty) return true;
-    setState(() => _nameError = 'Enter the name your group will recognise.');
-    return false;
-  }
-
   Future<void> _complete(OnboardingRideChoice? choice) async {
-    if (!_validateName()) return;
     setState(() => _saving = true);
     // Never chosen and never skipped-with-an-answer means never: sharing needs
     // a choice the rider made (#957).
@@ -574,7 +454,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
       _heatmapChoice ?? HeatmapContributionConsent.never,
     );
     await widget.riderProfile.completeOnboarding(
-      displayName: _nameController.text,
+      displayName: _resolvedDisplayName,
       motorcycleStyle: _motorcycleStyle,
       riderSymbol: _riderSymbol,
       riderColor: _riderColor,
@@ -616,49 +496,16 @@ class _InfoCard extends StatelessWidget {
                 const SizedBox(height: 4),
                 Text(
                   body,
-                  style: const TextStyle(color: Color(0xFFABB5C1), height: 1.4),
+                  style: const TextStyle(
+                    color: TecColors.textMuted,
+                    height: 1.4,
+                  ),
                 ),
               ],
             ),
           ),
         ],
       ),
-    ),
-  );
-}
-
-class _PermissionCard extends _InfoCard {
-  const _PermissionCard({
-    required super.icon,
-    required super.title,
-    required super.body,
-  });
-}
-
-class _NumberedStep extends StatelessWidget {
-  const _NumberedStep({required this.number, required this.text});
-
-  final String number;
-  final String text;
-
-  @override
-  Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.only(bottom: 12),
-    child: Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        CircleAvatar(
-          radius: 14,
-          backgroundColor: Theme.of(context).colorScheme.primary,
-          foregroundColor: Colors.black,
-          child: Text(
-            number,
-            style: const TextStyle(fontWeight: FontWeight.w800),
-          ),
-        ),
-        const SizedBox(width: 12),
-        Expanded(child: Text(text, style: const TextStyle(height: 1.4))),
-      ],
     ),
   );
 }

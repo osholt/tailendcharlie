@@ -18,9 +18,37 @@ library;
 
 import 'dart:math' as math;
 
+import '../domain/bike_profile.dart';
 import '../domain/distance_unit.dart';
 import '../domain/imported_route.dart';
 import 'measurement_formatter.dart';
+
+/// Profile rules are planning advisories, independent of checked edge findings.
+/// Include domestic trips and show a shared warning once per trip.
+List<String> verifyRouteForBikeProfile(
+  BikeProfile profile,
+  List<String> countryCodes,
+) {
+  final countries = countryCodes
+      .map((raw) => raw.trim().toUpperCase())
+      .where((code) => code.isNotEmpty)
+      .toSet();
+  return [
+    if (countries.contains('AT') && profile.exceedsTirolNoiseLimit)
+      'Tirol 95 dB(A) noise ban (Apr–Oct): your bike is listed at ${profile.stationaryNoiseDb} dB(A). Check restricted valleys.',
+    if (profile.isLikelyRestrictedInLowEmissionZones &&
+        countries.any(const {'FR', 'ES', 'IT', 'BE'}.contains))
+      "Low-emission zones (ZFE / ZBE / ZTL): check city eligibility for your bike's emissions class.",
+    for (final code in countries)
+      if (profile.requiresTwoStageTurnsIn(code))
+        "Two-stage turns may be required for your bike class in ${code == 'JP' ? 'Japan' : 'Taiwan'} — watch local turn boxes and expressway signs.",
+    if (countries.contains('PH') &&
+        profile.displacementClass != BikeDisplacementClass.large400Plus)
+      'Philippines expressways require 400cc+ motorcycles. Stay off restricted tollways.',
+    if (countries.any(profile.mustAvoidMotorwaysInCountry))
+      'Check motorway access for your ${profile.displacementClass.shortLabel} profile.',
+  ];
+}
 
 /// One stretch of road as the routing graph describes it.
 ///
@@ -38,6 +66,14 @@ class RouteEdge {
     this.surface,
     this.roadClass,
     this.names = const [],
+    this.toll = false,
+    this.seasonal = false,
+    this.roundabout = false,
+    this.driveOnRight,
+    this.countryCrossing = false,
+    this.traversability,
+    this.motorcycleAccess,
+    this.countryCode,
   });
 
   final double lengthMeters;
@@ -53,6 +89,35 @@ class RouteEdge {
 
   /// Names and references, most specific first (`M5`, then `Severn Bridge`).
   final List<String> names;
+  final bool toll;
+
+  /// Closed for part of the year, as a high pass is in winter.
+  ///
+  /// `trace_attributes` accepts `edge.seasonal` but, on 28 December 2026, did not
+  /// return it for any of five Alpine roads mapped `seasonal=yes`. False is
+  /// therefore "not reported", never "open all year".
+  final bool seasonal;
+  final bool roundabout;
+  final bool? driveOnRight;
+  final bool countryCrossing;
+
+  /// Which way **a car** may use the edge: `forward`, `backward`, `both` or
+  /// `none`.
+  ///
+  /// Not evidence about a motorcycle, even under motorcycle costing: Valhalla
+  /// computes it from car access for every driving mode. On 28 December 2026
+  /// six of six British roads mapped `motorcar=no` + `motorcycle=yes` came back
+  /// `none`, while six mapped `motorcycle=no` were never matched at all. So
+  /// `none` on a motorcycle trace marks a road open to motorcycles and not cars.
+  final String? traversability;
+
+  /// Whether a motorcycle may use the edge, or null when the source does not
+  /// say. `trace_attributes` does not; `locate` reports access by vehicle.
+  final bool? motorcycleAccess;
+
+  /// Uppercase ISO 3166-1 alpha-2 country code from the matched admin node, or
+  /// null when unavailable.
+  final String? countryCode;
 }
 
 /// Why a stretch of a route is a concern.
@@ -60,6 +125,9 @@ enum RouteConcernKind {
   /// A way a motor vehicle has no business on: a footway, path, cycleway,
   /// bridleway, steps or pedestrian way. Never acceptable, whatever was asked.
   nonRoad,
+
+  /// A road closed to motorcycles. Never acceptable, whatever was asked.
+  motorcycleRestricted,
 
   /// A track or an unpaved surface while "avoid unsurfaced byways" is on.
   unsurfaced,
@@ -71,6 +139,14 @@ enum RouteConcernKind {
   /// is a bias rather than an exclusion - excluding them strands most UK routes
   /// - so this concern is reported and never re-planned.
   majorRoad,
+
+  /// A road that closes for part of the year. Whether it is open today is not
+  /// in the map, so this is reported for the rider to check.
+  seasonalClosure,
+
+  /// A toll road. A preference broken while "avoid toll roads" is on, and
+  /// otherwise something to know before setting off.
+  tollRoad,
 }
 
 class RouteConcern {
@@ -80,6 +156,7 @@ class RouteConcern {
     this.stretches = 1,
     this.labels = const [],
     this.locations = const [],
+    this.breaksPreference = false,
   });
 
   final RouteConcernKind kind;
@@ -99,8 +176,26 @@ class RouteConcern {
   /// that edge and no other; the end of an edge is also the start of the next.
   final List<GeoPoint> locations;
 
+  /// Whether the rider asked to avoid it. Read only for a [tollRoad], which is
+  /// also reported when nobody did; the other kinds imply their answer.
+  ///
+  /// [tollRoad]: RouteConcernKind.tollRoad
+  final bool breaksPreference;
+
   /// Whether a re-plan should try to avoid it.
-  bool get isHard => kind != RouteConcernKind.majorRoad;
+  bool get isHard => _isHard(kind, breaksPreference: breaksPreference);
+
+  static bool _isHard(
+    RouteConcernKind kind, {
+    required bool breaksPreference,
+  }) => switch (kind) {
+    RouteConcernKind.nonRoad ||
+    RouteConcernKind.motorcycleRestricted ||
+    RouteConcernKind.unsurfaced ||
+    RouteConcernKind.motorway => true,
+    RouteConcernKind.majorRoad || RouteConcernKind.seasonalClosure => false,
+    RouteConcernKind.tollRoad => breaksPreference,
+  };
 
   RouteConcern _merged(RouteConcern other) => RouteConcern(
     kind: kind,
@@ -108,6 +203,7 @@ class RouteConcern {
     stretches: stretches + other.stretches,
     labels: {...labels, ...other.labels}.toList(growable: false),
     locations: [...locations, ...other.locations],
+    breaksPreference: breaksPreference || other.breaksPreference,
   );
 }
 
@@ -134,6 +230,7 @@ class RouteVerification {
     this.coveredMeters = 0,
     this.replan = RouteReplanOutcome.notAttempted,
     this.avoided = const [],
+    this.countryCodes = const [],
   });
 
   /// A check that could not be made, for whatever reason.
@@ -142,7 +239,8 @@ class RouteVerification {
       concerns = const [],
       coveredMeters = 0,
       replan = RouteReplanOutcome.notAttempted,
-      avoided = const [];
+      avoided = const [],
+      countryCodes = const [];
 
   /// What the check was made against, with the defaults filled in.
   final RoutePreferences preferences;
@@ -159,6 +257,9 @@ class RouteVerification {
 
   /// What an adopted re-plan avoided. Empty otherwise.
   final List<RouteConcern> avoided;
+
+  /// Ordered unique ISO 3166-1 alpha-2 country codes crossed by this route.
+  final List<String> countryCodes;
 
   /// Below this much of the route unchecked, the gap is not worth mentioning:
   /// a route's first and last metres rarely match a road graph exactly.
@@ -189,6 +290,7 @@ class RouteVerification {
     List<RouteConcern>? concerns,
     RouteReplanOutcome? replan,
     List<RouteConcern>? avoided,
+    List<String>? countryCodes,
   }) => RouteVerification(
     preferences: preferences,
     checked: checked,
@@ -197,6 +299,7 @@ class RouteVerification {
     coveredMeters: coveredMeters,
     replan: replan ?? this.replan,
     avoided: avoided ?? this.avoided,
+    countryCodes: countryCodes ?? this.countryCodes,
   );
 
   /// One verification for several checked paths of the same route.
@@ -205,12 +308,20 @@ class RouteVerification {
     if (all.isEmpty) return null;
     if (all.length == 1) return all.single;
     final byKind = <RouteConcernKind, RouteConcern>{};
+    final seenCountries = <String>{};
+    final mergedCountries = <String>[];
     for (final verification in all) {
       for (final concern in verification.concerns) {
         final existing = byKind[concern.kind];
         byKind[concern.kind] = existing == null
             ? concern
             : existing._merged(concern);
+      }
+      for (final rawCode in verification.countryCodes) {
+        final code = rawCode.trim().toUpperCase();
+        if (code.isNotEmpty && seenCountries.add(code)) {
+          mergedCountries.add(code);
+        }
       }
     }
     return RouteVerification(
@@ -224,13 +335,17 @@ class RouteVerification {
           : all.any((item) => item.replan == RouteReplanOutcome.adopted)
           ? RouteReplanOutcome.adopted
           : RouteReplanOutcome.notAttempted,
+      countryCodes: List.unmodifiable(mergedCountries),
     );
   }
 
   /// What to tell the rider, as sentences for the route review.
   ///
-  /// Empty when the route was checked and is clean.
-  List<String> notices(DistanceUnit unit) {
+  /// Profile advisories can apply even when the checked geometry is clean.
+  List<String> notices(DistanceUnit unit, {BikeProfile? bikeProfile}) {
+    final bikeNotices = bikeProfile == null
+        ? const <String>[]
+        : verifyRouteForBikeProfile(bikeProfile, countryCodes);
     final formatter = MeasurementFormatter(unit);
     if (!checked) {
       final asked = _askedFor(preferences);
@@ -241,6 +356,7 @@ class RouteVerification {
             : 'Could not check this route against your road preferences '
                   '(${asked.join(', ')}), so it may use roads you asked to '
                   'avoid.',
+        ...bikeNotices,
       ];
     }
     return [
@@ -249,8 +365,55 @@ class RouteVerification {
         'Only ${formatter.distance(coveredMeters)} of this '
             '${formatter.distance(routeMeters)} route could be checked against '
             'your road preferences.',
+      ..._crossBorderNotices(),
+      ...bikeNotices,
     ];
   }
+
+  List<String> _crossBorderNotices() {
+    final seen = <String>{};
+    final unique = <String>[];
+    for (final rawCode in countryCodes) {
+      final code = rawCode.trim().toUpperCase();
+      if (code.isNotEmpty && seen.add(code)) unique.add(code);
+    }
+    if (unique.length <= 1) return const [];
+    final notices = <String>[];
+    for (final code in unique.skip(1)) {
+      final advisory = _crossBorderAdvisoryFor(code);
+      if (advisory != null) notices.add(advisory);
+    }
+    return notices;
+  }
+
+  static String? _crossBorderAdvisoryFor(String countryCode) =>
+      switch (countryCode) {
+        'FR' =>
+          'Crosses into France: camera and enforcement alerts are prohibited '
+              'by law; check Crit\'Air ZFE requirements.',
+        'DE' =>
+          'Crosses into Germany: camera and enforcement alerts are prohibited '
+              'by law (StVO §23(1c)).',
+        'CH' =>
+          'Crosses into Switzerland: camera and enforcement alerts are '
+              'prohibited by law; a motorway vignette is required.',
+        'ES' =>
+          'Crosses into Spain: only fixed camera alerts are shown; check city '
+              'ZBE low-emission zone rules.',
+        'AT' =>
+          'Crosses into Austria: a motorway vignette is required and seasonal '
+              '>95 dB(A) motorcycle noise bans apply on signed Tirol roads.',
+        'KR' =>
+          'Crosses into South Korea: all motorcycles are banned from '
+              'expressways (Road Traffic Act Art. 63).',
+        'JP' =>
+          'Crosses into Japan: motorcycles of 125 cc or less are prohibited on '
+              'expressways.',
+        'TW' =>
+          'Crosses into Taiwan: freeway and expressway access depends on '
+              'motorcycle displacement and plate class.',
+        _ => null,
+      };
 
   String _describe(RouteConcern concern, MeasurementFormatter formatter) {
     final distance = formatter.distance(concern.lengthMeters);
@@ -263,23 +426,36 @@ class RouteVerification {
       RouteConcernKind.nonRoad =>
         'Uses $distance of ${_joinNouns(concern.labels)}$places, which is not '
             'a road.',
+      RouteConcernKind.motorcycleRestricted =>
+        'Uses $distance of road$roads$places restricted to motorcycles — '
+            'check roadside access signs.'
+            '${noAlternative ? ' No route that avoids it was found.' : ''}',
       RouteConcernKind.unsurfaced =>
         'Uses $distance of unsurfaced ${_joinNouns(concern.labels)}$places, '
             'although Avoid unsurfaced byways is on.'
             '${noAlternative ? ' No road route that avoids it was found.' : ''}',
       RouteConcernKind.motorway =>
-        'Uses $distance of motorway$roads$places, although Avoid motorways '
-            'is on.${noAlternative ? ' No motorway-free route was found.' : ''}',
+        'Uses $distance of motorway$roads$places, although '
+            '${preferences.avoidMotorways ? 'Avoid motorways is on' : 'your bike profile excludes it'}.'
+            '${noAlternative ? ' No motorway-free route was found.' : ''}',
       RouteConcernKind.majorRoad =>
         'Uses $distance of major roads$roads$places, although Avoid major '
             'roads is on.',
+      RouteConcernKind.seasonalClosure =>
+        'Uses $distance of road$roads$places that may close in winter or snow. '
+            'Check it is open before riding.',
+      RouteConcernKind.tollRoad when concern.breaksPreference =>
+        'Uses $distance of toll road$roads$places, although Avoid toll roads '
+            'is on.${noAlternative ? ' No toll-free route was found.' : ''}',
+      RouteConcernKind.tollRoad => 'Uses $distance of toll road$roads$places.',
     };
   }
 
   static List<String> _askedFor(RoutePreferences preferences) => [
-    if (preferences.bywaySurface.avoidsUnsurfaced) 'avoid unsurfaced byways',
+    if (preferences.avoidUnpaved) 'avoid unsurfaced byways',
     if (preferences.avoidMotorways) 'avoid motorways',
     if (preferences.avoidMajorRoads) 'avoid major roads',
+    if (preferences.avoidTolls) 'avoid toll roads',
   ];
 
   static String _joinNouns(List<String> nouns) =>
@@ -331,22 +507,29 @@ List<RouteConcern> classifyRouteEdges(
   RoutePreferences preferences,
 ) {
   final builders = <RouteConcernKind, _ConcernBuilder>{};
-  RouteConcernKind? previous;
+  var previous = const <RouteConcernKind>{};
   for (final edge in edges) {
-    final kind = _classify(edge, preferences);
-    if (kind != null) {
+    // What is wrong with an edge is one thing, the worst of them. That it is
+    // tolled or seasonal is true alongside it: a motorway is often both.
+    final kinds = {
+      ?_classify(edge, preferences),
+      if (edge.seasonal) RouteConcernKind.seasonalClosure,
+      if (edge.toll) RouteConcernKind.tollRoad,
+    };
+    for (final kind in kinds) {
       final builder = builders.putIfAbsent(kind, _ConcernBuilder.new);
-      if (kind != previous) builder.stretches += 1;
+      if (!previous.contains(kind)) builder.stretches += 1;
       builder.lengthMeters += edge.lengthMeters;
       builder.note(kind, edge);
-      final midpoint = kind == RouteConcernKind.majorRoad
-          ? null
-          : _edgeMidpoint(shape, edge.beginShapeIndex, edge.endShapeIndex);
+      final midpoint =
+          RouteConcern._isHard(kind, breaksPreference: preferences.avoidTolls)
+          ? _edgeMidpoint(shape, edge.beginShapeIndex, edge.endShapeIndex)
+          : null;
       if (midpoint != null) {
         builder.locations.add(midpoint);
       }
     }
-    previous = kind;
+    previous = kinds;
   }
   return [
     for (final kind in RouteConcernKind.values)
@@ -363,22 +546,55 @@ List<RouteConcern> classifyRouteEdges(
               builder.labels.isNotEmpty ? builder.labels : builder.names,
             ),
             locations: List.unmodifiable(builder.locations),
+            breaksPreference:
+                kind == RouteConcernKind.tollRoad && preferences.avoidTolls,
           ),
   ];
+}
+
+/// Ordered unique ISO 3166-1 alpha-2 country codes crossed by [edges].
+List<String> routeCountryCodes(List<RouteEdge> edges) {
+  final seen = <String>{};
+  final ordered = <String>[];
+  for (final edge in edges) {
+    final code = edge.countryCode?.trim().toUpperCase();
+    if (code != null && code.isNotEmpty && seen.add(code)) {
+      ordered.add(code);
+    }
+  }
+  return List.unmodifiable(ordered);
 }
 
 RouteConcernKind? _classify(RouteEdge edge, RoutePreferences preferences) {
   final use = edge.use;
   if (_nonRoadUses.containsKey(use)) return RouteConcernKind.nonRoad;
-  if (preferences.bywaySurface.avoidsUnsurfaced &&
+  if (edge.motorcycleAccess == false || _isCountryMotorcycleMotorwayBan(edge)) {
+    return RouteConcernKind.motorcycleRestricted;
+  }
+  final acceptsPavedTrack =
+      preferences.roadSuitability == RoadSuitabilityPreference.narrowLanesOk &&
+      const {
+        'paved',
+        'paved_smooth',
+        'paved_rough',
+        'asphalt',
+        'concrete',
+      }.contains(edge.surface);
+  if (preferences.avoidUnpaved &&
       !_accessOnlyUses.contains(use) &&
-      (use == 'track' ||
+      ((use == 'track' && !acceptsPavedTrack) ||
           edge.unpaved ||
           _unpavedSurfaces.contains(edge.surface))) {
     return RouteConcernKind.unsurfaced;
   }
   final roadClass = edge.roadClass;
-  if (preferences.avoidMotorways && roadClass == 'motorway') {
+  final bikeClass = preferences.bikeClass;
+  if (roadClass == 'motorway' &&
+      (preferences.avoidMotorways ||
+          (bikeClass != null &&
+              BikeProfile(
+                displacementClass: bikeClass,
+              ).mustAvoidMotorwaysInCountry(edge.countryCode)))) {
     return RouteConcernKind.motorway;
   }
   if (preferences.avoidMajorRoads &&
@@ -389,6 +605,13 @@ RouteConcernKind? _classify(RouteEdge edge, RoutePreferences preferences) {
   }
   return null;
 }
+
+/// National motorway bans that apply to every motorcycle regardless of engine
+/// size. South Korea Road Traffic Act Art. 63 prohibits all two-wheeled
+/// motorcycles from expressways.
+bool _isCountryMotorcycleMotorwayBan(RouteEdge edge) =>
+    edge.roadClass == 'motorway' &&
+    edge.countryCode?.trim().toUpperCase() == 'KR';
 
 class _ConcernBuilder {
   double lengthMeters = 0;
@@ -408,7 +631,11 @@ class _ConcernBuilder {
         _add(labels, _nonRoadUses[edge.use]);
       case RouteConcernKind.unsurfaced:
         _add(labels, edge.use == 'track' ? 'track' : 'road');
-      case RouteConcernKind.motorway || RouteConcernKind.majorRoad:
+      case RouteConcernKind.motorcycleRestricted ||
+          RouteConcernKind.motorway ||
+          RouteConcernKind.majorRoad ||
+          RouteConcernKind.seasonalClosure ||
+          RouteConcernKind.tollRoad:
         final reference = _reference(edge.names);
         if (reference != null) {
           _add(labels, reference);

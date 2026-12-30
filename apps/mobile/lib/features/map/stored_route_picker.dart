@@ -1,5 +1,9 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
+import '../../app/tec_theme.dart';
+import '../../data/touring_trip_store.dart';
 import 'ride_library_browser.dart';
 import 'route_correction_screen.dart';
 import 'cached_route_preview.dart';
@@ -7,13 +11,17 @@ import 'cached_route_preview.dart';
 import '../../domain/completed_ride.dart';
 import '../../domain/distance_unit.dart';
 import '../../domain/ride_library_organisation.dart';
-import '../../domain/imported_route.dart' show GeoPoint;
+import '../../domain/imported_route.dart'
+    show GeoPoint, ImportedRoute, RoutePath;
+import '../../domain/touring_trip.dart';
+import 'club_gpx_share.dart';
 import '../../services/measurement_formatter.dart';
 import '../../services/approximate_place_index.dart';
 import '../../services/basemap_configuration.dart';
 import '../../services/ride_library_backup.dart';
 import '../../services/stored_route_library.dart';
 import '../ride/route_sketch.dart';
+import '../touring/touring_trips_sheet.dart';
 import 'flutter_vector_route_preview.dart';
 import 'route_review_screen.dart' show routeLengthMeters;
 
@@ -32,6 +40,9 @@ class StoredRoutePickerScreen extends StatefulWidget {
     required this.distanceUnit,
     this.basemapConfiguration = const BasemapConfiguration(),
     this.openPreviousRide,
+    this.touringTripStore,
+    this.onImportGpx,
+    this.onShareClubGpx,
   });
 
   final StoredRouteLibrary library;
@@ -42,6 +53,9 @@ class StoredRoutePickerScreen extends StatefulWidget {
     CompletedRide ride,
   )?
   openPreviousRide;
+  final TouringTripStore? touringTripStore;
+  final VoidCallback? onImportGpx;
+  final ClubGpxSharer? onShareClubGpx;
 
   static Future<StoredRouteSelection?> show(
     BuildContext context, {
@@ -53,6 +67,9 @@ class StoredRoutePickerScreen extends StatefulWidget {
       CompletedRide ride,
     )?
     openPreviousRide,
+    TouringTripStore? touringTripStore,
+    VoidCallback? onImportGpx,
+    ClubGpxSharer? onShareClubGpx,
   }) {
     final resolvedBasemap =
         basemapConfiguration ??
@@ -67,6 +84,9 @@ class StoredRoutePickerScreen extends StatefulWidget {
           distanceUnit: distanceUnit,
           basemapConfiguration: resolvedBasemap,
           openPreviousRide: openPreviousRide,
+          touringTripStore: touringTripStore,
+          onImportGpx: onImportGpx,
+          onShareClubGpx: onShareClubGpx,
         ),
       ),
     );
@@ -107,13 +127,13 @@ class _StoredRoutePickerScreenState extends State<StoredRoutePickerScreen> {
       actions: [
         if (widget.openPreviousRide != null)
           PopupMenuButton<_RideLibraryAction>(
-            tooltip: 'Back up or restore Ride Library',
+            tooltip: 'Back up or restore Ride library',
             enabled: !_backupBusy,
             onSelected: _handleLibraryAction,
             itemBuilder: (_) => const [
               PopupMenuItem(
                 value: _RideLibraryAction.backup,
-                child: Text('Back up Ride Library'),
+                child: Text('Back up Ride library'),
               ),
               PopupMenuItem(
                 value: _RideLibraryAction.restore,
@@ -138,7 +158,16 @@ class _StoredRoutePickerScreenState extends State<StoredRoutePickerScreen> {
         }
         final candidates = data.candidates;
         if (candidates.isEmpty && data.rides.isEmpty) {
-          return const _EmptyLibrary();
+          return _EmptyLibrary(
+            onOpenTrips: () => TouringTripsSheet.show(
+              context,
+              store: widget.touringTripStore,
+              distanceUnit: widget.distanceUnit,
+              onLoadDay: (trip, day) =>
+                  _loadTripDay(trip, day, const [], const []),
+            ),
+            onImportGpx: widget.onImportGpx,
+          );
         }
         final places = data.places!;
         final savedRoutes = candidates
@@ -170,6 +199,13 @@ class _StoredRoutePickerScreenState extends State<StoredRoutePickerScreen> {
         final deleted = data.rides
             .where((ride) => ride.libraryStatus == RideLibraryStatus.deleted)
             .toList(growable: false);
+        final allRoutesById = _allRoutesById(candidates, data.rides);
+        final allTripEntries = _allTripEntries(
+          importedRoutes: importedRoutes,
+          recordings: recordings,
+          rides: rides,
+          places: places,
+        );
         return DefaultTabController(
           length: 3,
           child: Column(
@@ -186,6 +222,10 @@ class _StoredRoutePickerScreenState extends State<StoredRoutePickerScreen> {
                   children: [
                     _routeList(
                       candidates: importedRoutes,
+                      allCandidates: candidates,
+                      allRides: data.rides,
+                      allTripEntries: allTripEntries,
+                      allRoutesById: allRoutesById,
                       places: places,
                       heading: 'Imported routes',
                       emptyTitle: 'No imported routes',
@@ -197,6 +237,10 @@ class _StoredRoutePickerScreenState extends State<StoredRoutePickerScreen> {
                       rides: rides,
                       recordings: recordings,
                       archived: archived,
+                      allCandidates: candidates,
+                      allRides: data.rides,
+                      allTripEntries: allTripEntries,
+                      allRoutesById: allRoutesById,
                       places: places,
                     ),
                     _rideList(
@@ -209,6 +253,10 @@ class _StoredRoutePickerScreenState extends State<StoredRoutePickerScreen> {
                           )
                           .toList(),
                       archived: const [],
+                      allCandidates: candidates,
+                      allRides: data.rides,
+                      allTripEntries: allTripEntries,
+                      allRoutesById: allRoutesById,
                       places: places,
                       bin: true,
                     ),
@@ -222,8 +270,150 @@ class _StoredRoutePickerScreenState extends State<StoredRoutePickerScreen> {
     ),
   );
 
+  Map<String, ImportedRoute> _allRoutesById(
+    List<StoredRouteCandidate> candidates,
+    List<CompletedRide> rides,
+  ) {
+    final map = <String, ImportedRoute>{};
+    for (final candidate in candidates) {
+      if (candidate.geometry.libraryStatus != RideLibraryStatus.active) {
+        continue;
+      }
+      map[candidate.id] = candidate.geometry;
+      map.putIfAbsent(candidate.geometry.id, () => candidate.geometry);
+    }
+    for (final ride in rides) {
+      if (ride.libraryStatus != RideLibraryStatus.active) continue;
+      final route = ride.traveledRoute ?? ride.plannedRoute;
+      if (route != null) {
+        map.putIfAbsent(ride.rideId, () => route);
+      }
+    }
+    return map;
+  }
+
+  List<RideLibraryEntry> _allTripEntries({
+    required List<StoredRouteCandidate> importedRoutes,
+    required List<StoredRouteCandidate> recordings,
+    required List<CompletedRide> rides,
+    required ApproximatePlaceIndex places,
+  }) => [
+    for (final candidate in [...importedRoutes, ...recordings])
+      RideLibraryEntry(
+        id: candidate.id,
+        title: candidate.title,
+        organisation: candidate.geometry.organisation,
+        locationLabel: approximateEndpointLabel(
+          index: places,
+          start: candidate.startPoint,
+          end: candidate.endPoint,
+        ),
+        distanceMeters: routeLengthMeters(candidate.geometry),
+        paths: [for (final path in candidate.geometry.paths) path.points],
+        open: () => _chooseOptions(candidate),
+      ),
+    for (final ride in rides)
+      RideLibraryEntry(
+        id: ride.rideId,
+        title: ride.title,
+        organisation: ride.organisation,
+        rating: ride.rating,
+        locationLabel: _rideLocation(ride, places),
+        distanceMeters: ride.totalDistanceMeters,
+        paths: [
+          for (final path
+              in (ride.traveledRoute ?? ride.plannedRoute)?.paths ?? [])
+            path.points,
+        ],
+        open: () => _openRide(ride),
+      ),
+  ];
+
+  StoredRouteCandidate? _resolveTripDayCandidate(
+    TouringTrip trip,
+    TouringTripDay day,
+    List<StoredRouteCandidate> allCandidates,
+    List<CompletedRide> allRides,
+  ) {
+    final routeId = day.routeId;
+    if (routeId != null) {
+      for (final candidate in allCandidates) {
+        if (candidate.geometry.libraryStatus != RideLibraryStatus.active) {
+          continue;
+        }
+        if (candidate.id == routeId || candidate.geometry.id == routeId) {
+          return candidate;
+        }
+      }
+      for (final ride in allRides) {
+        if (ride.libraryStatus != RideLibraryStatus.active) continue;
+        if (ride.rideId != routeId) continue;
+        final route = ride.traveledRoute ?? ride.plannedRoute;
+        if (route != null && route.paths.any((p) => p.points.length >= 2)) {
+          return StoredRouteCandidate(
+            id: 'ride:${ride.rideId}:track',
+            origin: ride.traveledRoute != null
+                ? StoredRouteOrigin.previousRideTrack
+                : StoredRouteOrigin.previousRidePlan,
+            title: ride.title,
+            storedAt: ride.startedAt,
+            geometry: route.withLibraryDetails(organisation: ride.organisation),
+            rideCode: ride.rideCode,
+          );
+        }
+      }
+    }
+    final embedded = day.embeddedRoute;
+    if (embedded != null && embedded.paths.any((p) => p.points.length >= 2)) {
+      return StoredRouteCandidate(
+        id: 'trip:${trip.id}:day:${day.dayNumber}:${embedded.id}',
+        origin: StoredRouteOrigin.recordedRoute,
+        title: day.title.isNotEmpty ? day.title : embedded.name,
+        storedAt: embedded.importedAt,
+        geometry: embedded,
+      );
+    }
+    return null;
+  }
+
+  Future<bool> _loadTripDay(
+    TouringTrip trip,
+    TouringTripDay day,
+    List<StoredRouteCandidate> allCandidates,
+    List<CompletedRide> allRides,
+  ) async {
+    final candidate = _resolveTripDayCandidate(
+      trip,
+      day,
+      allCandidates,
+      allRides,
+    );
+    if (candidate == null || !mounted) return false;
+    final selection = await showModalBottomSheet<StoredRouteSelection>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      showDragHandle: true,
+      builder: (_) => StoredRouteOptionsSheet(
+        candidate: candidate,
+        distanceUnit: widget.distanceUnit,
+        basemapConfiguration: widget.basemapConfiguration,
+        onShareClubGpx: widget.onShareClubGpx,
+      ),
+    );
+    if (selection == null || !mounted) return false;
+    final navigator = Navigator.of(context);
+    if (navigator.canPop()) navigator.pop();
+    if (navigator.canPop()) navigator.pop(selection);
+    return true;
+  }
+
   Widget _routeList({
     required List<StoredRouteCandidate> candidates,
+    required List<StoredRouteCandidate> allCandidates,
+    required List<CompletedRide> allRides,
+    required List<RideLibraryEntry> allTripEntries,
+    required Map<String, ImportedRoute> allRoutesById,
     required ApproximatePlaceIndex places,
     required String heading,
     required String emptyTitle,
@@ -232,6 +422,11 @@ class _StoredRoutePickerScreenState extends State<StoredRoutePickerScreen> {
     key: ValueKey('browser-$heading'),
     distanceUnit: widget.distanceUnit,
     basemap: widget.basemapConfiguration,
+    touringTripStore: widget.touringTripStore,
+    tripLibraryEntries: allTripEntries,
+    routesById: allRoutesById,
+    onLoadTripDay: (trip, day) =>
+        _loadTripDay(trip, day, allCandidates, allRides),
     entries: [
       for (final candidate in candidates)
         RideLibraryEntry(
@@ -263,6 +458,10 @@ class _StoredRoutePickerScreenState extends State<StoredRoutePickerScreen> {
     required List<CompletedRide> rides,
     required List<CompletedRide> archived,
     required List<StoredRouteCandidate> recordings,
+    required List<StoredRouteCandidate> allCandidates,
+    required List<CompletedRide> allRides,
+    required List<RideLibraryEntry> allTripEntries,
+    required Map<String, ImportedRoute> allRoutesById,
     required ApproximatePlaceIndex places,
     bool bin = false,
   }) => RideLibraryBrowser(
@@ -270,6 +469,11 @@ class _StoredRoutePickerScreenState extends State<StoredRoutePickerScreen> {
     distanceUnit: widget.distanceUnit,
     basemap: widget.basemapConfiguration,
     allowRating: true,
+    touringTripStore: widget.touringTripStore,
+    tripLibraryEntries: allTripEntries,
+    routesById: allRoutesById,
+    onLoadTripDay: (trip, day) =>
+        _loadTripDay(trip, day, allCandidates, allRides),
     entries: [
       for (final candidate in recordings)
         RideLibraryEntry(
@@ -429,7 +633,7 @@ class _StoredRoutePickerScreenState extends State<StoredRoutePickerScreen> {
             rideCode: ride.rideCode,
           );
     final endpointLabel = candidate == null
-        ? 'No route geometry recorded'
+        ? 'No saved route'
         : approximateEndpointLabel(
             index: places,
             start: candidate.startPoint,
@@ -476,11 +680,13 @@ class _StoredRoutePickerScreenState extends State<StoredRoutePickerScreen> {
     final selection = await showModalBottomSheet<StoredRouteSelection>(
       context: context,
       isScrollControlled: true,
+      useSafeArea: true,
       showDragHandle: true,
       builder: (_) => StoredRouteOptionsSheet(
         candidate: candidate,
         distanceUnit: widget.distanceUnit,
         basemapConfiguration: widget.basemapConfiguration,
+        onShareClubGpx: widget.onShareClubGpx,
       ),
     );
     if (selection == null || !mounted) return;
@@ -528,6 +734,12 @@ class _StoredRoutePickerScreenState extends State<StoredRoutePickerScreen> {
     onSelected: onSelected,
     itemBuilder: (_) => [
       const PopupMenuItem(value: _EntryAction.rename, child: Text('Rename')),
+      if (status == RideLibraryStatus.active)
+        PopupMenuItem(
+          key: Key('library-export-club-gpx-$id'),
+          value: _EntryAction.exportClubGpx,
+          child: const Text('Export Club GPX (Garmin / TomTom)'),
+        ),
       if (status == RideLibraryStatus.active)
         const PopupMenuItem(
           value: _EntryAction.correct,
@@ -581,6 +793,14 @@ class _StoredRoutePickerScreenState extends State<StoredRoutePickerScreen> {
     _EntryAction action,
   ) async {
     final route = candidate.geometry;
+    if (action == _EntryAction.exportClubGpx) {
+      await shareClubGpxFile(
+        context,
+        route: route,
+        onShareClubGpx: widget.onShareClubGpx,
+      );
+      return;
+    }
     await _mutate(() async {
       if (action == _EntryAction.correct) {
         final copy = await RouteCorrectionScreen.show(
@@ -619,13 +839,30 @@ class _StoredRoutePickerScreenState extends State<StoredRoutePickerScreen> {
   }
 
   Future<void> _manageRide(CompletedRide ride, _EntryAction action) async {
+    if (action == _EntryAction.exportClubGpx) {
+      final route = ride.traveledRoute ?? ride.plannedRoute;
+      if (route == null) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text('This ride has no saved route to export.'),
+            ),
+          );
+        }
+        return;
+      }
+      await shareClubGpxFile(
+        context,
+        route: route.withLibraryDetails(name: ride.title),
+        onShareClubGpx: widget.onShareClubGpx,
+      );
+      return;
+    }
     await _mutate(() async {
       if (action == _EntryAction.correct) {
         final route = ride.traveledRoute ?? ride.comparisonPlan;
         if (route == null) {
-          throw const FormatException(
-            'This ride has no route geometry to copy.',
-          );
+          throw const FormatException('This ride has no saved route to copy.');
         }
         final copy = await RouteCorrectionScreen.show(
           context,
@@ -737,7 +974,7 @@ class _StoredRoutePickerScreenState extends State<StoredRoutePickerScreen> {
     } on Object catch (error) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Could not update Ride Library: $error')),
+          SnackBar(content: Text('Could not update Ride library: $error')),
         );
       }
     } finally {
@@ -748,7 +985,7 @@ class _StoredRoutePickerScreenState extends State<StoredRoutePickerScreen> {
 
 enum _RideLibraryAction { backup, restore }
 
-enum _EntryAction { rename, organise, correct, bin, restore }
+enum _EntryAction { rename, organise, exportClubGpx, correct, bin, restore }
 
 /// One choosable stored route: its shape, what it is, when it was ridden and
 /// how far it goes. A list of dates is not choosable.
@@ -786,7 +1023,7 @@ class StoredRouteCandidateTile extends StatelessWidget {
       title: Text(candidate.title),
       subtitle: Text(
         '${endpointLabel == null ? '' : '$endpointLabel\n'}'
-        '${storedRouteKindLabel(candidate.origin)} · '
+        '${storedRouteCandidateKindLabel(candidate)} · '
         '${_date(candidate.storedAt)}\n'
         '${MeasurementFormatter(distanceUnit).distance(routeLengthMeters(candidate.geometry))} · '
         '${candidate.pointCount} points'
@@ -915,11 +1152,13 @@ class StoredRouteOptionsSheet extends StatefulWidget {
     required this.candidate,
     required this.distanceUnit,
     this.basemapConfiguration = const BasemapConfiguration(),
+    this.onShareClubGpx,
   });
 
   final StoredRouteCandidate candidate;
   final DistanceUnit distanceUnit;
   final BasemapConfiguration basemapConfiguration;
+  final ClubGpxSharer? onShareClubGpx;
 
   @override
   State<StoredRouteOptionsSheet> createState() =>
@@ -929,10 +1168,49 @@ class StoredRouteOptionsSheet extends StatefulWidget {
 class _StoredRouteOptionsSheetState extends State<StoredRouteOptionsSheet> {
   StoredRouteVariant _variant = StoredRouteVariant.tidied;
   bool _reversed = false;
+  bool _exportingClubGpx = false;
+
+  Future<void> _exportClubGpx() async {
+    if (_exportingClubGpx) return;
+    setState(() => _exportingClubGpx = true);
+    try {
+      final source = widget.candidate.geometry;
+      final route = !_reversed
+          ? source
+          : ImportedRoute(
+              id: source.id,
+              name: source.name,
+              description: source.description,
+              importedAt: source.importedAt,
+              sourceFileName: source.sourceFileName,
+              paths: [
+                for (final path in source.paths.reversed)
+                  RoutePath(
+                    kind: path.kind,
+                    name: path.name,
+                    points: path.points.reversed.toList(growable: false),
+                  ),
+              ],
+              waypoints: source.waypoints.reversed.toList(growable: false),
+              preferences: source.preferences,
+              markerReview: source.markerReview,
+              organisation: source.organisation,
+            );
+      await shareClubGpxFile(
+        context,
+        route: route,
+        onShareClubGpx: widget.onShareClubGpx,
+      );
+    } finally {
+      if (mounted) setState(() => _exportingClubGpx = false);
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
     final candidate = widget.candidate;
+    final isRecording = storedRouteIsRecording(candidate);
+    final isCircularLoop = storedRouteIsCircularLoop(candidate);
     return SafeArea(
       child: SizedBox(
         height: MediaQuery.sizeOf(context).height * 0.88,
@@ -950,10 +1228,10 @@ class _StoredRouteOptionsSheetState extends State<StoredRouteOptionsSheet> {
                     ),
                     const SizedBox(height: 4),
                     Text(
-                      '${storedRouteKindLabel(candidate.origin)} · '
+                      '${storedRouteCandidateKindLabel(candidate)} · '
                       '${_date(candidate.storedAt)} · '
                       '${MeasurementFormatter(widget.distanceUnit).distance(routeLengthMeters(candidate.geometry))}',
-                      style: const TextStyle(color: Color(0xFF98A3B1)),
+                      style: const TextStyle(color: TecColors.textMuted),
                     ),
                     const SizedBox(height: 14),
                     SizedBox(
@@ -966,7 +1244,7 @@ class _StoredRouteOptionsSheetState extends State<StoredRouteOptionsSheet> {
                       ),
                     ),
                     const SizedBox(height: 16),
-                    if (candidate.isRecording) ...[
+                    if (isRecording) ...[
                       SegmentedButton<StoredRouteVariant>(
                         key: const Key('stored-route-variant'),
                         segments: const [
@@ -993,15 +1271,25 @@ class _StoredRouteOptionsSheetState extends State<StoredRouteOptionsSheet> {
                             : 'Raw track: every fix exactly as recorded, including '
                                   'stops, GPS wander and any wrong turns.',
                         style: const TextStyle(
-                          color: Color(0xFF98A3B1),
+                          color: TecColors.textMuted,
                           height: 1.4,
                         ),
                       ),
                     ] else
-                      const Text(
-                        'This is the route that ride was planned with, so it is used '
-                        'exactly as it was planned.',
-                        style: TextStyle(color: Color(0xFF98A3B1), height: 1.4),
+                      Text(
+                        isCircularLoop
+                            ? 'This is a generated circular loop, so it is '
+                                  'used as planned.'
+                            : candidate.origin ==
+                                  StoredRouteOrigin.previousRidePlan
+                            ? 'This is the route that ride was planned with, '
+                                  'so it is used exactly as it was planned.'
+                            : 'This is a planned route, so it is used as '
+                                  'planned.',
+                        style: const TextStyle(
+                          color: TecColors.textMuted,
+                          height: 1.4,
+                        ),
                       ),
                     const SizedBox(height: 6),
                     SwitchListTile(
@@ -1015,7 +1303,21 @@ class _StoredRouteOptionsSheetState extends State<StoredRouteOptionsSheet> {
                             ? 'Runs from the original finish to the original start. '
                                   'Turn instructions from the original direction are '
                                   'dropped.'
-                            : 'Runs in the direction it was ridden.',
+                            : isRecording
+                            ? 'Runs in the direction it was ridden.'
+                            : 'Runs in the planned direction.',
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    SizedBox(
+                      width: double.infinity,
+                      child: OutlinedButton.icon(
+                        key: const Key('export-club-gpx-button'),
+                        onPressed: _exportingClubGpx
+                            ? null
+                            : () => unawaited(_exportClubGpx()),
+                        icon: const Icon(Icons.ios_share_outlined),
+                        label: const Text('Export Club GPX (Garmin / TomTom)'),
                       ),
                     ),
                   ],
@@ -1031,7 +1333,7 @@ class _StoredRouteOptionsSheetState extends State<StoredRouteOptionsSheet> {
                   onPressed: () => Navigator.of(context).pop(
                     StoredRouteSelection(
                       candidate: candidate,
-                      variant: _variant,
+                      variant: isRecording ? _variant : StoredRouteVariant.raw,
                       reversed: _reversed,
                     ),
                   ),
@@ -1053,6 +1355,35 @@ String storedRouteKindLabel(StoredRouteOrigin origin) => switch (origin) {
   StoredRouteOrigin.previousRideTrack => 'Previous ride · recorded track',
 };
 
+/// Whether this route was generated by the circular loop planner.
+bool storedRouteIsCircularLoop(StoredRouteCandidate candidate) {
+  final source = candidate.geometry.sourceFileName.toLowerCase();
+  return source == 'circular-planner' || source.contains('circular');
+}
+
+/// Whether this candidate is an actual on-device GPS recording rather than a
+/// planned route, imported GPX, or generated circular loop.
+bool storedRouteIsRecording(StoredRouteCandidate candidate) =>
+    candidate.origin == StoredRouteOrigin.previousRideTrack ||
+    storedRouteWasRecordedOnDevice(candidate);
+
+/// User-facing provenance label for a stored route candidate.
+String storedRouteCandidateKindLabel(StoredRouteCandidate candidate) {
+  if (candidate.origin == StoredRouteOrigin.previousRidePlan) {
+    return 'Previous ride · planned route';
+  }
+  if (candidate.origin == StoredRouteOrigin.previousRideTrack) {
+    return 'Previous ride · recorded track';
+  }
+  if (storedRouteWasRecordedOnDevice(candidate)) {
+    return 'Recorded route';
+  }
+  if (storedRouteIsCircularLoop(candidate)) {
+    return 'Circular loop';
+  }
+  return 'Planned route';
+}
+
 /// Whether this route came from TEC's dedicated route recorder.
 ///
 /// Recorded-route storage predates origin metadata, so the recorder's stable
@@ -1072,7 +1403,7 @@ class _SectionHeading extends StatelessWidget {
     child: Text(
       label.toUpperCase(),
       style: const TextStyle(
-        color: Color(0xFF8994A2),
+        color: TecColors.textMuted,
         fontSize: 11,
         fontWeight: FontWeight.w800,
         letterSpacing: 0.9,
@@ -1082,15 +1413,55 @@ class _SectionHeading extends StatelessWidget {
 }
 
 class _EmptyLibrary extends StatelessWidget {
-  const _EmptyLibrary();
+  const _EmptyLibrary({required this.onOpenTrips, this.onImportGpx});
+
+  final VoidCallback onOpenTrips;
+  final VoidCallback? onImportGpx;
 
   @override
-  Widget build(BuildContext context) => _Message(
-    title: 'No saved routes yet',
-    body:
-        'Record one with "Record a route" on the home screen, or finish a ride '
-        'and it will appear here. A ride whose geometry has been deleted is '
-        'not listed, because there is nothing left to ride.',
+  Widget build(BuildContext context) => Center(
+    child: SingleChildScrollView(
+      padding: const EdgeInsets.all(32),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          const Icon(
+            Icons.route_outlined,
+            size: 52,
+            color: TecColors.textMuted,
+          ),
+          const SizedBox(height: 16),
+          const Text(
+            'No saved routes yet',
+            style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800),
+          ),
+          const SizedBox(height: 8),
+          const Text(
+            'Import a GPX file, record a route from Menu → Plan & map, or '
+            'finish a ride and it will appear here. You can also plan or '
+            'import a multi-day trip below.',
+            textAlign: TextAlign.center,
+            style: TextStyle(color: TecColors.textMuted, height: 1.4),
+          ),
+          const SizedBox(height: 20),
+          FilledButton.icon(
+            key: const Key('ride-library-trips-button'),
+            onPressed: onOpenTrips,
+            icon: const Icon(Icons.luggage_outlined),
+            label: const Text('Multi-day trips'),
+          ),
+          if (onImportGpx != null) ...[
+            const SizedBox(height: 10),
+            OutlinedButton.icon(
+              key: const Key('ride-library-import-gpx-button'),
+              onPressed: onImportGpx,
+              icon: const Icon(Icons.file_upload_outlined),
+              label: const Text('Import GPX'),
+            ),
+          ],
+        ],
+      ),
+    ),
   );
 }
 
@@ -1105,7 +1476,7 @@ class _InlineEmpty extends StatelessWidget {
     padding: const EdgeInsets.symmetric(vertical: 44, horizontal: 14),
     child: Column(
       children: [
-        const Icon(Icons.route_outlined, size: 42, color: Color(0xFF7F8A98)),
+        const Icon(Icons.route_outlined, size: 42, color: TecColors.textMuted),
         const SizedBox(height: 14),
         Text(
           title,
@@ -1115,7 +1486,7 @@ class _InlineEmpty extends StatelessWidget {
         Text(
           body,
           textAlign: TextAlign.center,
-          style: const TextStyle(color: Color(0xFFABB5C1), height: 1.4),
+          style: const TextStyle(color: TecColors.textMuted, height: 1.4),
         ),
       ],
     ),
@@ -1135,7 +1506,11 @@ class _Message extends StatelessWidget {
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          const Icon(Icons.route_outlined, size: 52, color: Color(0xFF7F8A98)),
+          const Icon(
+            Icons.route_outlined,
+            size: 52,
+            color: TecColors.textMuted,
+          ),
           const SizedBox(height: 16),
           Text(
             title,
@@ -1145,7 +1520,7 @@ class _Message extends StatelessWidget {
           Text(
             body,
             textAlign: TextAlign.center,
-            style: const TextStyle(color: Color(0xFFABB5C1), height: 1.4),
+            style: const TextStyle(color: TecColors.textMuted, height: 1.4),
           ),
         ],
       ),

@@ -3,103 +3,6 @@ import 'package:flutter/material.dart';
 import '../../domain/quick_message.dart';
 import 'ride_map_feature.dart' show quickMessageIcon;
 
-/// The map control that opens the leader's broadcasts (#854).
-///
-/// Offered only to the leader of a running group ride (see
-/// `leaderBroadcastsAvailable`). It sits beside REPORT in the same action row, in
-/// the same family - a big, glove-sized target in a fixed box - and is blue where
-/// REPORT is amber and SOS red, so the three cannot be taken for one another.
-///
-/// 64 wide and as tall as REPORT, 96: narrower than REPORT because it shares its
-/// row, and no taller because REPORT already sets the height of that row.
-///
-/// In portrait the leader's REPORT and this stack as one column as tall as the
-/// SOS-over-LEAVE pair beside it (#848): [compact] draws it at [stackedWidth] by
-/// [stackedHeight], REPORT's own width and half the height of the pair, so a
-/// leader's row is two columns of targets and the group overview rather than
-/// three targets wide.
-class LeaderBroadcastButton extends StatelessWidget {
-  const LeaderBroadcastButton({
-    super.key,
-    required this.onPressed,
-    this.compact = false,
-  });
-
-  /// Null while the sheet is already open, so the button cannot stack a second.
-  final VoidCallback? onPressed;
-
-  /// The stacked size: [stackedWidth] by [stackedHeight].
-  final bool compact;
-
-  static const double width = 64;
-  static const double height = 96;
-
-  /// REPORT's width, so the two stack as one column.
-  static const double stackedWidth = 96;
-
-  /// The height of SOS and LEAVE, so the pair is as tall as theirs.
-  static const double stackedHeight = 56;
-
-  static const _fill = Color(0xFF1F4E79);
-
-  @override
-  Widget build(BuildContext context) => Semantics(
-    button: true,
-    enabled: onPressed != null,
-    label: 'Tell the group',
-    onTap: onPressed,
-    excludeSemantics: true,
-    child: Tooltip(
-      message: 'Tell the group: pull over, wrong way, fuel, regroup',
-      child: Material(
-        color: _fill,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(22),
-          side: const BorderSide(color: Color(0xFF8FC4F5), width: 2),
-        ),
-        clipBehavior: Clip.antiAlias,
-        child: InkWell(
-          key: const Key('leader-broadcast-button'),
-          onTap: onPressed,
-          child: SizedBox(
-            width: compact ? stackedWidth : width,
-            height: compact ? stackedHeight : height,
-            child: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                Icon(
-                  Icons.campaign_rounded,
-                  size: compact ? 26 : 34,
-                  color: Colors.white,
-                ),
-                SizedBox(height: compact ? 2 : 4),
-                // The box keeps its size at every text size, so the caption is
-                // what gives way rather than the box overflowing.
-                Flexible(
-                  child: FittedBox(
-                    fit: BoxFit.scaleDown,
-                    child: Text(
-                      compact ? 'TELL GROUP' : 'TELL\nGROUP',
-                      textAlign: TextAlign.center,
-                      style: const TextStyle(
-                        color: Colors.white,
-                        fontSize: 12,
-                        height: 1.05,
-                        fontWeight: FontWeight.w900,
-                        letterSpacing: 0.6,
-                      ),
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
-    ),
-  );
-}
-
 /// Opens the leader's list of broadcasts and returns the one they tapped, or null
 /// when they closed it.
 ///
@@ -113,7 +16,6 @@ class LeaderBroadcastButton extends StatelessWidget {
 Future<QuickMessage?> showLeaderBroadcastSheet(BuildContext context) =>
     showModalBottomSheet<QuickMessage>(
       context: context,
-      backgroundColor: const Color(0xFF161D26),
       showDragHandle: true,
       isScrollControlled: true,
       builder: (sheetContext) => SafeArea(
@@ -258,9 +160,6 @@ class _Option extends StatelessWidget {
           backgroundColor: color,
           foregroundColor: Colors.white,
           padding: const EdgeInsets.symmetric(horizontal: 12),
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(18),
-          ),
         ),
         child: Row(
           mainAxisAlignment: MainAxisAlignment.center,

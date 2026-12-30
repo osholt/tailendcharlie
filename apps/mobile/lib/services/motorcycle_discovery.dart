@@ -3,15 +3,46 @@ import 'dart:convert';
 import 'package:flutter/services.dart';
 
 import '../domain/imported_route.dart';
+import 'biker_place_catalogue.dart';
 
-enum MotorcycleDiscoveryCategory {
+/// POIs have their own layer controls. Keep the road enum exhaustive for maps
+/// and road ratings while accepting both sets in the suggestion queue.
+sealed class DiscoveryCategory {
+  String get apiValue;
+  String get label;
+
+  static const values = <DiscoveryCategory>[
+    ...MotorcycleDiscoveryCategory.values,
+    ...DiscoveryPoiCategory.values,
+  ];
+  static DiscoveryCategory? fromApiValue(Object? value) =>
+      values.where((item) => item.apiValue == value).firstOrNull;
+}
+
+enum DiscoveryPoiCategory implements DiscoveryCategory {
+  bikerStop('biker_stop', 'Biker stops'),
+  fuelStation('fuel_station', 'Fuel stations'),
+  evCharger('ev_charger', 'EV chargers'),
+  viewpoint('viewpoint', 'Viewpoints');
+
+  const DiscoveryPoiCategory(this.apiValue, this.label);
+
+  @override
+  final String apiValue;
+  @override
+  final String label;
+}
+
+enum MotorcycleDiscoveryCategory implements DiscoveryCategory {
   twistyHighlight('twisty_highlight', 'Twisty highlights'),
   mountainPass('mountain_pass', 'Mountain passes'),
   goodBikingRoad('good_biking_road', 'Good biking roads');
 
   const MotorcycleDiscoveryCategory(this.apiValue, this.label);
 
+  @override
   final String apiValue;
+  @override
   final String label;
 
   static MotorcycleDiscoveryCategory? fromApiValue(String? value) =>
@@ -331,7 +362,9 @@ class MotorcycleDiscoveryCatalogue {
           if (rawPoint is! List ||
               rawPoint.length != 2 ||
               rawPoint[0] is! num ||
-              rawPoint[1] is! num) {
+              rawPoint[1] is! num ||
+              !((rawPoint[0] as num).abs() <= 180) ||
+              !((rawPoint[1] as num).abs() <= 90)) {
             throw const FormatException('Discovery coordinate is invalid.');
           }
           return GeoPoint(
@@ -346,7 +379,9 @@ class MotorcycleDiscoveryCatalogue {
       name: _required(properties, 'name'),
       points: points,
       sourceName: _required(properties, 'sourceName'),
-      sourceUrl: _required(properties, 'sourceUrl'),
+      sourceUrl: properties['moderationStatus'] == 'approved'
+          ? _trimmedOrNull(properties['sourceUrl']) ?? ''
+          : _required(properties, 'sourceUrl'),
       confidence: _required(properties, 'confidence'),
       lastVerified: _required(properties, 'lastVerified'),
       warning: _required(properties, 'warning'),
@@ -404,4 +439,90 @@ String? _trimmedOrNull(Object? value) {
   if (value is! String) return null;
   final trimmed = value.trim();
   return trimmed.isEmpty ? null : trimmed;
+}
+
+/// Apply one public GeoJSON response to the supplied snapshot. Missing IDs
+/// remain untouched because the server response covers just one viewport.
+abstract final class DiscoveryOverlayMerger {
+  static ({
+    MotorcycleDiscoveryCatalogue catalogue,
+    BikerPlaceCatalogue bikerPlaces,
+  })
+  merge({
+    required MotorcycleDiscoveryCatalogue bundled,
+    required BikerPlaceCatalogue bikerPlaces,
+    required String remoteGeoJson,
+  }) {
+    final response = jsonDecode(remoteGeoJson);
+    if (response is! Map ||
+        response['type'] != 'FeatureCollection' ||
+        response['features'] is! List ||
+        (response['features'] as List).length > 10000) {
+      throw const FormatException('Invalid discovery overlay.');
+    }
+    final roads = {for (final feature in bundled.features) feature.id: feature};
+    final stops = {for (final place in bikerPlaces.places) place.id: place};
+    for (final raw in response['features'] as List) {
+      if (raw is! Map || raw['properties'] is! Map) continue;
+      final props = raw['properties'] as Map;
+      final id = _trimmedOrNull(props['id'] ?? raw['id']);
+      if (id == null) continue;
+      final moderation = props['moderationStatus'];
+      if (moderation != null && moderation != 'approved') continue;
+      final status = props['status'] ?? raw['status'];
+      if (status == 'removed' || status == 'closed') {
+        roads.remove(id);
+        stops.remove(id);
+        continue;
+      }
+      if (moderation != 'approved' && status != 'approved') continue;
+      if (status != null && status != 'active' && status != 'approved') {
+        continue;
+      }
+      final category = DiscoveryCategory.fromApiValue(props['category']);
+      if (category == null) continue;
+      if (category is MotorcycleDiscoveryCategory) {
+        roads[id] = MotorcycleDiscoveryCatalogue._parseFeature({
+          ...raw,
+          'properties': {...props, 'id': id, 'moderationStatus': 'approved'},
+        });
+        stops.remove(id);
+        continue;
+      }
+      final geometry = raw['geometry'];
+      if (geometry is! Map || geometry['type'] != 'Point') continue;
+      final coords = geometry['coordinates'];
+      if (coords is! List ||
+          coords.length != 2 ||
+          coords[0] is! num ||
+          coords[1] is! num) {
+        continue;
+      }
+      final old = stops[id];
+      stops[id] = BikerPlace.fromJson({
+        'sourceId': id,
+        'name': props['name'],
+        'source': props['sourceName'],
+        'sourceUrl': props['sourceUrl'],
+        'address': props['address'] ?? old?.address,
+        'latitude': coords[1],
+        'longitude': coords[0],
+        'category': category == DiscoveryPoiCategory.bikerStop
+            ? old?.category ?? 'cafe'
+            : category.apiValue,
+      });
+      roads.remove(id);
+    }
+    return (
+      catalogue: MotorcycleDiscoveryCatalogue(
+        List.unmodifiable(roads.values),
+        version: bundled.version,
+      ),
+      bikerPlaces: BikerPlaceCatalogue(
+        places: List.unmodifiable(stops.values),
+        checkedAt: bikerPlaces.checkedAt,
+        sourceUrl: bikerPlaces.sourceUrl,
+      ),
+    );
+  }
 }

@@ -673,15 +673,22 @@ void main() {
           reason: entry.key,
         );
         // A darker ground can only help a bright line, so every one of them is
-        // better off than it was against #1C1C1E.
+        // better off than it was against the old #1C1C1E background and matches
+        // the synced RouteTrailStyle.darkBasemapSurfaces['background'].
         expect(
           measured,
-          greaterThan(
+          closeTo(
             contrastRatio(
               line,
               RouteTrailStyle.darkBasemapSurfaces['background']!,
             ),
+            1e-9,
           ),
+          reason: '${entry.key} matches synced darkBasemapSurfaces',
+        );
+        expect(
+          measured,
+          greaterThan(contrastRatio(line, const Color(0xFF1C1C1E))),
           reason: '${entry.key} over the ground',
         );
         expect(measured, greaterThan(4.5), reason: entry.key);

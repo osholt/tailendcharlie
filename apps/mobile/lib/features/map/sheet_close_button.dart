@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import '../../app/tec_theme.dart';
+
 /// A way out of a bottom sheet that does not depend on acting on it.
 ///
 /// Every place sheet on the map had two implicit ways to close and no explicit
@@ -26,7 +28,11 @@ class SheetCloseButton extends StatelessWidget {
   Widget build(BuildContext context) => IconButton(
     key: const Key('sheet-close-button'),
     tooltip: 'Close',
-    visualDensity: VisualDensity.compact,
+    // As big as the buttons it stands beside.
+    constraints: const BoxConstraints(
+      minWidth: TecSize.control,
+      minHeight: TecSize.control,
+    ),
     onPressed: onClose ?? () => Navigator.of(context).maybePop(),
     icon: const Icon(Icons.close),
   );

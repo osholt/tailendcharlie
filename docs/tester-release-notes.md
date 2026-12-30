@@ -38,6 +38,74 @@ permissions by design.
 - ...
 ```
 
+## iOS build 108 / Android build 108 — 1.0.1 — December 2026
+
+Major rider-experience update with decluttered gloves-on chrome, bike-aware
+routing, custom biker places, global country support, touring tools, and
+group readiness check-ins.
+
+### What to test
+
+1. **Decluttered map & unified menu** — try Free Roam, ride lobby, and active
+   navigation in portrait and landscape, including **Rain lock** from the ride
+   menu (SOS stays one tap away while locked).
+2. **Bike profile & road suitability** — set your bike displacement/class,
+   emissions/noise limits, tank range, and road preference (*Main roads*,
+   *Twisty B-roads*, *Narrow lanes OK*, *Gravel OK*) in **Settings → Rider
+   profile**, then plan a route or a **1 hr / 2 hr circular loop**.
+3. **Custom places & community updates** — save private biker spots, edit them
+   from the place sheet, and submit new public places or updates for review.
+4. **Group readiness & Club GPX** — share fuel range and a ready check-in in a
+   group ride, plan fuel stops for the group, and export a **Club GPX** track
+   with stops from Route Review or a saved ride.
+5. **Multi-day trips, tour journal & helmet audio** — plan a multi-day trip in
+   **Ride Library**, test scheduled ride invites, and try the updated helmet
+   audio wake tone and voice prompts.
+6. **CarPlay cockpit controls (experimental)** — try **Skip next stop** and
+   **Rejoin route** alongside the full-screen group overview on a CarPlay head
+   unit.
+
+### Added & improved
+
+- **Clean-sheet obsidian UI**: unified ride dock, button hierarchy, uniform
+  switches, improved contrast, and simplified map menus across all ride phases.
+- **Bike-aware routing & global support**: 74-country road rules and camera
+  enforcement compliance, country-specific bike/emissions/noise warnings,
+  de-coupled road suitability tolerance, and Spain/Europe/North America/world
+  readiness.
+- **Custom & public POIs**: add private biker places, edit saved places with
+  delete confirmation, and propose updates to public biker stops.
+- **Rider Experience Suite**: route insights (twistiness, elevation, weather
+  and rain radar, mountain passes), improved circular loop presets and arrival
+  handling, handlebar HID presets, multi-day Touring Trips, Tour Journal, and
+  scheduled ride calendar invites.
+- **Group riding & mixed-hardware clubs**: relay-synced group tank range and
+  ready check-ins, group fuel-stop planning, and Club GPX export (track + stops)
+  for Garmin/TomTom/mixed-device groups.
+- **Freemium foundation**: core navigation and group riding remain free, with
+  transparent Pro previews and honest upcoming states for regional offline
+  packs and crash detection.
+
+### Fixed
+
+- Circular rides no longer fail on Valhalla's 10-location limit or start on
+  "0 yd, Arrive at the destination".
+- Arrival banner now switches cleanly to "Arrived at the destination" on the
+  final under-5 m GPS step.
+- Ride Library thumbnails no longer show a red error box; stale search results
+  clear immediately; fuel timestamps show actual reported dates.
+- CarPlay command timeouts no longer leave Skip or Rejoin locked.
+
+### Known limitations
+
+- **Android Auto** remains disabled in Play closed-testing builds until
+  physical head-unit verification (#703) is complete.
+- **CarPlay** remains experimental pending physical head-unit evidence (#698).
+- **Crash detection** and **regional offline map packs** are shown as upcoming
+  and disabled until motion-sensor calibration and pack hosting are ready.
+- Helmet audio wake tone, iOS ducking/call-audio routing, and handlebar
+  controllers still need physical headset and hardware testing.
+
 ## iOS build 105 / Android build 105 — 1.0.1 — charging preview
 
 Prepared for the next tester release; availability depends on store processing.

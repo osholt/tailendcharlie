@@ -27,6 +27,7 @@ void main() {
   late InMemorySessionStore sessions;
   late DateTime now;
   String? rideId;
+  var controllerDisposed = false;
 
   Future<void> startAndEnd() async {
     await controller.initialize();
@@ -37,6 +38,7 @@ void main() {
   }
 
   void buildController({required bool failing}) {
+    controllerDisposed = false;
     archive = _FailingArchive()..failing = failing;
     events = InMemoryEventStore();
     sessions = InMemorySessionStore();
@@ -56,7 +58,9 @@ void main() {
 
   setUp(() => buildController(failing: false));
 
-  tearDown(() => controller.dispose());
+  tearDown(() {
+    if (!controllerDisposed) controller.dispose();
+  });
 
   test('a failed save is reported in words about the ride', () async {
     buildController(failing: true);
@@ -159,15 +163,44 @@ void main() {
         await startAndEnd();
       });
 
-      testWidgets('leads with the failure', (tester) async {
-        await pumpScreen(tester);
+      testWidgets(
+        'leads with the failure, never contradicts with saved copy, and supports retry',
+        (tester) async {
+          await pumpScreen(tester);
 
-        expect(
-          find.byKey(const Key('ride-archive-failed-notice')),
-          findsOneWidget,
-        );
-        expect(find.text('This ride was not saved'), findsOneWidget);
-      });
+          expect(
+            find.byKey(const Key('ride-archive-failed-notice')),
+            findsOneWidget,
+          );
+          expect(find.text('This ride was not saved'), findsOneWidget);
+          expect(
+            find.textContaining('already saved in Previous rides'),
+            findsNothing,
+          );
+          expect(
+            find.byKey(const Key('retry-ride-archive-button')),
+            findsOneWidget,
+          );
+
+          archive.failing = false;
+          await tester.tap(find.byKey(const Key('retry-ride-archive-button')));
+          await tester.pumpAndSettle();
+
+          expect(
+            find.byKey(const Key('ride-archive-failed-notice')),
+            findsNothing,
+          );
+          expect(
+            find.textContaining('already saved in Previous rides'),
+            findsOneWidget,
+          );
+          // Unmount before disposing controller to cancel the 24-hour expiry timer
+          // armed by reloadEvents() inside FakeAsync.
+          await tester.pumpWidget(const SizedBox.shrink());
+          controllerDisposed = true;
+          controller.dispose();
+        },
+      );
     });
 
     group('after a successful save', () {

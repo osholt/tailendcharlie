@@ -232,12 +232,33 @@ FuelPriceFreshness fuelPriceFreshness({
   return FuelPriceFreshness.current;
 }
 
-/// "142.9p" or "€2.389".
-String formatFuelPrice(double minorPerLitre, String currency) =>
-    switch (currency) {
-      'EUR' => '€${(minorPerLitre / 100).toStringAsFixed(3)}',
-      _ => '${minorPerLitre.toStringAsFixed(1)}p',
-    };
+const _litresPerUsGallon = 3.785411784;
+
+/// Formats a fuel price from [minorPerLitre] according to [currency].
+///
+/// Most currencies carry 100 minor units per major unit (pence, cents, øre,
+/// etc.); JPY is zero-decimal (ISO 4217 exponent 0), so its minor unit is 1
+/// yen. USD is converted from per-litre to per-US-gallon as shown on US
+/// forecourts (e.g. `"$3.89/gal"`).
+String formatFuelPrice(double minorPerLitre, String currency) {
+  final code = currency.trim().toUpperCase();
+  return switch (code) {
+    '999' => 'Price unavailable',
+    'GBP' => '${minorPerLitre.toStringAsFixed(1)}p',
+    'EUR' => '€${(minorPerLitre / 100).toStringAsFixed(3)}',
+    'USD' =>
+      '\$${((minorPerLitre / 100) * _litresPerUsGallon).toStringAsFixed(2)}/gal',
+    'CAD' => 'CA\$${(minorPerLitre / 100).toStringAsFixed(3)}',
+    'CHF' => 'CHF ${(minorPerLitre / 100).toStringAsFixed(2)}',
+    'AUD' => 'A\$${(minorPerLitre / 100).toStringAsFixed(2)}',
+    'NZD' => 'NZ\$${(minorPerLitre / 100).toStringAsFixed(2)}',
+    'NOK' || 'SEK' || 'DKK' => '${(minorPerLitre / 100).toStringAsFixed(2)} kr',
+    'PLN' => '${(minorPerLitre / 100).toStringAsFixed(2)} zł',
+    'CZK' => '${(minorPerLitre / 100).toStringAsFixed(2)} Kč',
+    'JPY' => '¥${minorPerLitre.round()}',
+    _ => '$code ${(minorPerLitre / 100).toStringAsFixed(2)}',
+  };
+}
 
 const _months = [
   'Jan',
@@ -267,7 +288,7 @@ String _day(DateTime time) {
 
 /// The words beside a price, per [fuelPriceFreshness]:
 ///
-/// - current: "142.9p · as of 14:05" (the relay's check);
+/// - current: use the station report, falling back to the relay check;
 /// - stale: "142.9p on 3 Oct, may have changed";
 /// - unconfirmed: "142.9p last reported 2 Aug".
 String describeFuelPrice({
@@ -278,6 +299,16 @@ String describeFuelPrice({
 }) {
   final price = formatFuelPrice(quote.minorPerLitre, source.currency);
   final checked = source.checkedAt;
+  final reported = quote.reportedAt ?? quote.effectiveAt;
+  bool showTime(DateTime time) {
+    final local = time.toLocal();
+    final today = now.toLocal();
+    return local.year == today.year &&
+        local.month == today.month &&
+        local.day == today.day &&
+        now.difference(time) < const Duration(days: 1);
+  }
+
   switch (fuelPriceFreshness(
     quote: quote,
     checkedAt: checked,
@@ -285,16 +316,15 @@ String describeFuelPrice({
     now: now,
   )) {
     case FuelPriceFreshness.current:
-      return '$price · as of ${_clock(checked!)}';
+      final asOf = reported ?? checked!;
+      return showTime(asOf)
+          ? '$price · as of ${_clock(asOf)}'
+          : '$price · ${_day(asOf)}';
     case FuelPriceFreshness.stale:
-      final asOf = checked == null
-          ? fetchedAt
-          : (checked.isBefore(fetchedAt) ? checked : fetchedAt);
-      final sameDay =
-          asOf.toLocal().year == now.toLocal().year &&
-          asOf.toLocal().month == now.toLocal().month &&
-          asOf.toLocal().day == now.toLocal().day;
-      return '$price ${sameDay ? 'at ${_clock(asOf)}' : 'on ${_day(asOf)}'}, '
+      final asOf =
+          reported ??
+          (checked == null || checked.isAfter(fetchedAt) ? fetchedAt : checked);
+      return '$price ${showTime(asOf) ? 'at ${_clock(asOf)}' : 'on ${_day(asOf)}'}, '
           'may have changed';
     case FuelPriceFreshness.unconfirmed:
       return '$price last reported ${_day(quote.reportedAt!)}';
@@ -608,12 +638,25 @@ class FuelStopOption {
       ) ??
       'Tariff and availability not shown';
 
-  /// The name to show: the source's trading name for a priced forecourt with
-  /// no better one mapped, otherwise the map's.
+  /// The name to show: the source's trading name for a priced forecourt or
+  /// observed charger with no better one mapped, otherwise the map's.
   String get label {
-    final mapped = station.label;
-    if (mapped != 'Fuel station' && mapped != 'Charger') return mapped;
-    return priced?.name ?? priced?.brand ?? mapped;
+    String? nonEmpty(String? value) {
+      final trimmed = value?.trim();
+      return trimmed == null || trimmed.isEmpty || trimmed == '999'
+          ? null
+          : trimmed;
+    }
+
+    final mapped = nonEmpty(station.label);
+    if (mapped != null && mapped != 'Fuel station' && mapped != 'Charger') {
+      return mapped;
+    }
+    return nonEmpty(priced?.name) ??
+        nonEmpty(priced?.brand) ??
+        nonEmpty(charging?.name) ??
+        mapped ??
+        (station.kind == FuelStationKind.charging ? 'Charger' : 'Fuel station');
   }
 
   FuelPriceFreshness? freshness(DateTime now) {
@@ -719,12 +762,13 @@ List<FuelStopOption> attachFuelPrices({
   return [...options.values, ...extra];
 }
 
-/// The short label under a map pin: the price and how old it is, or nothing.
+/// The compact price label under a map pin, or nothing.
 ///
-/// "142.9p · 14:05" while current, the time being the relay's confirmation;
-/// "142.9p · 3 Oct" once stale, which the map draws dimmed. A price whose own
-/// report is over a month old is not put on the map at all: the pin's detail
-/// says when it was last reported instead.
+/// Keeps the map label crisp ("145.9p" or "€2.389") without a timestamp suffix
+/// so pins do not collide with road shields; full confirmation timestamps stay
+/// in [describeFuelPrice] inside the tap sheet. A stale price returns
+/// `current: false` so the map draws it dimmed, and a price whose own report is
+/// over a month old is not put on the map at all.
 ({String text, bool current})? fuelPinLabel(
   FuelStopOption option,
   DateTime now,
@@ -766,13 +810,9 @@ List<FuelStopOption> attachFuelPrices({
   final price = formatFuelPrice(quote.minorPerLitre, source.currency);
   switch (option.freshness(now)) {
     case FuelPriceFreshness.current:
-      return (text: '$price · ${_clock(source.checkedAt!)}', current: true);
+      return (text: price, current: true);
     case FuelPriceFreshness.stale:
-      final checked = source.checkedAt;
-      final asOf = checked == null || fetchedAt.isBefore(checked)
-          ? fetchedAt
-          : checked;
-      return (text: '$price · ${_day(asOf)}', current: false);
+      return (text: price, current: false);
     case FuelPriceFreshness.unconfirmed:
     case null:
       return null;

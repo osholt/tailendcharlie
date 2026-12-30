@@ -26,9 +26,9 @@ flowchart LR
 - **FastAPI relay:** validates protocol bounds, authenticates a ride, applies
   idempotency, stores events, and builds bounded cursor pages.
 - **PostgreSQL:** durable rides, encrypted event envelopes, encrypted exact
-  idempotency replays, and replace-only encrypted pre-start snapshots. Alembic
+  idempotency replays, and replace-only encrypted presence snapshots. Alembic
   owns the schema.
-- **Cleanup worker:** removes expired events/replays/pre-start snapshots and
+- **Cleanup worker:** removes expired events/replays/presence snapshots and
   cascades expired rides.
 - **Martin (optional):** serves operator-supplied MBTiles/PMTiles over ordinary
   vector-tile URLs for MapLibre display and native offline-region downloads.
@@ -48,10 +48,16 @@ security boundary.
 
 `POST /api/v1/rides/{ride_id}/presence:sync` is deliberately separate from
 event sync. It upserts one encrypted snapshot under `(ride_id, rider_id)`,
-deletes expired rows before every read, and returns no data after a
-`rideStarted` or `rideEnded` event. This shared table replaces the earlier
-process-local cache, so replicas see the same latest state without retaining a
-sequence of movements.
+deletes expired rows before every read, and clears positions at ride end.
+Clients advertising `live-presence-v2` can read the roster and continue
+receiving positions after the ride starts. Older clients receive an empty
+position list after the start. Their reads leave other riders' rows intact.
+
+When a rider shares a position, the phone can include the typical tank range
+in kilometres (`fuelRangeKm`) and the rider's check-in (`readyToRoll`).
+The fuel reserve stays on the phone. An absent check-in means unknown.
+If an older relay rejects these fields, the phone retries without them and
+keeps the check-in local.
 
 Opaque cursors contain a monotonically increasing database sequence and a
 ride-bound HMAC. Expired records can create gaps without invalidating cursor
@@ -68,9 +74,9 @@ Maximum retention is based on server receipt: 30 minutes for positions, two
 hours for status/deviation acknowledgements, 24 hours for hazards, 72 hours for
 other events, and the shorter configured grace after `rideEnded`.
 
-Pre-start snapshots have a separate default 45-second TTL and are deleted when
-the ride starts or ends. Publishing a new fix overwrites the rider's existing
-encrypted row; there is no pre-start history table.
+Presence snapshots expire after 45 seconds by default. Publishing a new fix
+overwrites the rider's encrypted row, including any range and check-in.
+The relay keeps no history of these snapshots.
 
 `discovery_road_ratings` is the one table deliberately outside this scheme.
 Anonymous rider verdicts on catalogued roads (#159) outlive the ride they came

@@ -460,6 +460,8 @@ class RelayService:
         )
         if not isinstance(value, dict):
             raise RelayServiceError(500, "Stored pre-start presence is invalid")
+        value.setdefault("fuelRangeKm", None)
+        value.setdefault("readyToRoll", None)
         return value
 
     def register_join_code(

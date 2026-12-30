@@ -1106,6 +1106,36 @@ struct CarPlayRoutePreviewCoordinator {
   }
 }
 
+/// What the rider can do about the route in one press, as Dart projects it.
+///
+/// Every field is optional on the wire: a snapshot from before they existed, or
+/// one with nothing to offer, offers nothing.
+struct CarPlayCockpitActions: Equatable {
+  let canSkipNextStop: Bool
+  let nextStopName: String?
+  let offRoute: Bool
+  let canRejoinRoute: Bool
+
+  init(snapshot: [String: Any]?) {
+    let raw = snapshot?["actions"] as? [String: Any]
+    canSkipNextStop = (raw?["canSkipNextStop"] as? NSNumber)?.boolValue ?? false
+    offRoute = (raw?["offRoute"] as? NSNumber)?.boolValue ?? false
+    canRejoinRoute = (raw?["canRejoinRoute"] as? NSNumber)?.boolValue ?? false
+    let name = (raw?["nextStopName"] as? String)?
+      .trimmingCharacters(in: .whitespacesAndNewlines)
+    nextStopName = name.flatMap { $0.isEmpty ? nil : String($0.prefix(160)) }
+  }
+
+  var skipTitle: String {
+    nextStopName.map { "Skip \($0)" } ?? "Skip stop"
+  }
+}
+
+enum CarPlayCockpitCommand: String {
+  case skipNextStop
+  case rejoinRoute
+}
+
 /// Owns the navigation-app CarPlay scene. Navigation apps must use the
 /// window-bearing delegate callback and place a `CPMapTemplate` at the root.
 final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegate,
@@ -1121,6 +1151,8 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
   private var lastManeuverEstimate: (distance: Double, seconds: Double)?
   private var lastTripEstimate: (distance: Double, seconds: Double)?
   private var presentedNavigationAlertKey: String?
+  private var presentedAlertOffersRejoin = false
+  private var cockpitCommandInFlight = false
   private var rideStartPrompt: [String: Any]?
   private var enforcementReportsAllowed = true
   private var isShowingPanningInterface = false
@@ -1270,6 +1302,7 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
           self?.showGroupOverviewFromStatus()
         }
       )
+      addCockpitRows(snapshot: snapshot, to: statusTemplate)
     }
     // App-owned map/status views can accept data while the root is installing,
     // but CarPlay template and navigation APIs cannot. AppDelegate retains the
@@ -1281,7 +1314,10 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
     {
       updateNavigationSession(projection: projection, snapshot: snapshot)
     }
-    updateNavigationAlert(snapshot["alert"] as? [String: Any])
+    updateNavigationAlert(
+      snapshot["alert"] as? [String: Any],
+      cockpit: CarPlayCockpitActions(snapshot: snapshot)
+    )
     updateTecRoleRequest(snapshot["tecRequest"] as? [String: Any])
     updateRideStart(snapshot["rideStart"] as? [String: Any])
   }
@@ -1312,6 +1348,7 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
             self?.showGroupOverviewFromStatus()
           }
         )
+        addCockpitRows(snapshot: snapshot, to: statusTemplate)
       }
     }
   }
@@ -1946,6 +1983,7 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
       mapTemplate?.dismissNavigationAlert(animated: true) { _ in }
     }
     presentedNavigationAlertKey = nil
+    presentedAlertOffersRejoin = false
     navigationSession = nil
     activeNavigationTrip = nil
     activeManeuvers.removeAll()
@@ -1953,39 +1991,145 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
     lastTripEstimate = nil
   }
 
-  private func updateNavigationAlert(_ rawAlert: [String: Any]?) {
+  /// The road alert, with the way back to the route on it when there is one.
+  /// A rider who is off route with nothing else to be told gets an alert of
+  /// their own, because it puts Rejoin one press away without a control of ours
+  /// on the map.
+  private func updateNavigationAlert(
+    _ rawAlert: [String: Any]?,
+    cockpit: CarPlayCockpitActions
+  ) {
     guard let mapTemplate else { return }
+    let offersRejoin = cockpit.canRejoinRoute
     guard
       navigationSession != nil,
       let message = nonEmptyString(rawAlert?["message"])
+        ?? (offersRejoin ? "Off route" : nil)
     else {
       if presentedNavigationAlertKey != nil {
         mapTemplate.dismissNavigationAlert(animated: true) { _ in }
       }
       presentedNavigationAlertKey = nil
+      presentedAlertOffersRejoin = false
       return
     }
-    let severity = nonEmptyString(rawAlert?["severity"]) ?? "alert"
+    let severity = nonEmptyString(rawAlert?["severity"])
+      ?? (rawAlert == nil ? "planned route" : "alert")
     let key = "\(severity)|\(message)"
-    guard key != presentedNavigationAlertKey else { return }
+    // Shown again when a way back becomes available, never when it goes away.
+    guard
+      key != presentedNavigationAlertKey
+        || (offersRejoin && !presentedAlertOffersRejoin)
+    else {
+      if !offersRejoin { presentedAlertOffersRejoin = false }
+      return
+    }
     let present = { [weak self, weak mapTemplate] in
       guard let self, let mapTemplate else { return }
-      let action = CPAlertAction(title: "OK", style: .default) { _ in }
+      let acknowledge = CPAlertAction(title: "OK", style: .default) { _ in }
+      let rejoin = CPAlertAction(title: "Rejoin route", style: .default) {
+        [weak self] _ in self?.performCockpitCommand(.rejoinRoute)
+      }
       let alert = CPNavigationAlert(
         titleVariants: self.orderedVariants([message, "Road alert"]),
         subtitleVariants: [severity.capitalized],
         image: self.adaptiveNavigationImage(named: "exclamationmark.triangle.fill"),
-        primaryAction: action,
-        secondaryAction: nil,
+        primaryAction: offersRejoin ? rejoin : acknowledge,
+        secondaryAction: offersRejoin ? acknowledge : nil,
         duration: 8
       )
       self.presentedNavigationAlertKey = key
+      self.presentedAlertOffersRejoin = offersRejoin
       mapTemplate.present(navigationAlert: alert, animated: true)
     }
     if mapTemplate.currentNavigationAlert != nil {
       mapTemplate.dismissNavigationAlert(animated: true) { _ in present() }
     } else {
       present()
+    }
+  }
+
+  /// Puts the route actions above the ride status, where they are in reach
+  /// without scrolling. Rows CarPlay draws, so nothing of ours is on the map.
+  private func addCockpitRows(
+    snapshot: [String: Any],
+    to template: CPListTemplate
+  ) {
+    let cockpit = CarPlayCockpitActions(snapshot: snapshot)
+    guard
+      CarPlayNavigationProjectionV2(snapshot: snapshot)?.navigationPhase
+        == "navigating"
+    else { return }
+    var rows: [CPListItem] = []
+    if cockpit.canRejoinRoute {
+      let rejoin = CPListItem(
+        text: "Rejoin route",
+        detailText: "Directions back to the route ahead"
+      )
+      rejoin.handler = { [weak self] _, completion in
+        self?.performCockpitCommand(.rejoinRoute)
+        completion()
+      }
+      rows.append(rejoin)
+    }
+    if cockpit.canSkipNextStop {
+      let skip = CPListItem(
+        text: cockpit.skipTitle,
+        detailText: "Leave this stop out and carry on"
+      )
+      skip.handler = { [weak self] _, completion in
+        self?.skipNextStop(offered: cockpit)
+        completion()
+      }
+      rows.append(skip)
+    }
+    guard !rows.isEmpty else { return }
+    let status = template.sections.flatMap(\.items)
+    let remaining = max(0, CPListTemplate.maximumItemCount - rows.count)
+    template.updateSections([
+      CPListSection(items: rows),
+      CPListSection(items: Array(status.prefix(remaining))),
+    ])
+  }
+
+  /// The list is not rebuilt while it is on screen, so its row can name a stop
+  /// already ridden through. Pressing it must not skip the one after.
+  private func skipNextStop(offered: CarPlayCockpitActions) {
+    let current = CarPlayCockpitActions(snapshot: latestSnapshot)
+    guard
+      current.canSkipNextStop,
+      current.nextStopName == offered.nextStopName
+    else {
+      presentCarPlayError("The next stop has changed. Check it and try again.")
+      return
+    }
+    performCockpitCommand(.skipNextStop)
+  }
+
+  private func performCockpitCommand(_ command: CarPlayCockpitCommand) {
+    guard !cockpitCommandInFlight else { return }
+    guard let appDelegate = UIApplication.shared.delegate as? AppDelegate else {
+      presentCarPlayError("Ride controls are temporarily unavailable.")
+      return
+    }
+    cockpitCommandInFlight = true
+    appDelegate.performCarPlayCockpitCommand(command) { [weak self] success, errorMessage in
+      guard let self else { return }
+      self.cockpitCommandInFlight = false
+      guard self.sceneLifecycle.rootReady, let interfaceController = self.interfaceController
+      else { return }
+      guard success else {
+        self.presentCarPlayError(errorMessage ?? "That did not work. Try again.")
+        return
+      }
+      // Back to the map, where the new directions are.
+      if interfaceController.topTemplate === self.statusTemplate {
+        interfaceController.popToRootTemplate(animated: true) { _, error in
+          if let error {
+            NSLog("CarPlay could not return to the map: %@", error.localizedDescription)
+          }
+        }
+      }
     }
   }
 

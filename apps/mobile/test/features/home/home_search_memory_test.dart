@@ -45,7 +45,7 @@ void main() {
       expect(find.byKey(const Key('home-search-add-home')), findsOneWidget);
       expect(find.byKey(const Key('home-search-add-work')), findsOneWidget);
       expect(find.byKey(const Key('home-search-add-custom')), findsOneWidget);
-      expect(find.text('RECENT'), findsNothing);
+      expect(find.text('Recent'), findsNothing);
       expect(
         find.byKey(const Key('home-search-clear-history')),
         findsNothing,

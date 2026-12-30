@@ -1,7 +1,10 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../app/tec_theme.dart';
 import '../../services/discovery_layer_preferences.dart';
 import '../../services/motorcycle_discovery.dart';
 import 'sheet_close_button.dart';
@@ -11,6 +14,136 @@ const fuelStationLayerColour = Color(0xFF7BD389);
 
 /// The charger pins' colour.
 const chargerLayerColour = Color(0xFF4DD0E1);
+
+/// The rain radar's icon.
+const rainRadarLayerColour = Color(0xFF5AA9FF);
+
+/// Whether the rain radar is drawn. Off until the rider asks for it: it is the
+/// one layer that tells an outside service which area is on the map.
+abstract final class RainRadarLayerPreference {
+  static const preferenceKey = 'map_layer_rain_radar_visible';
+
+  /// Counts changes, so a map under the sheet that made one can read it again.
+  /// It carries no value: what is on the phone is the only copy.
+  static ValueListenable<int> get changes => _changes;
+  static final _changes = ValueNotifier<int>(0);
+
+  static Future<bool> load() async =>
+      (await SharedPreferences.getInstance()).getBool(preferenceKey) ?? false;
+
+  static Future<void> save(bool visible) async {
+    final preferences = await SharedPreferences.getInstance();
+    if (!await preferences.setBool(preferenceKey, visible)) {
+      throw StateError('The rain radar choice was not saved.');
+    }
+    _changes.value += 1;
+  }
+}
+
+/// The rain radar's own line, shared by the map's sheet and the standalone one.
+class RainRadarLayerToggle extends StatefulWidget {
+  const RainRadarLayerToggle({super.key, this.status});
+
+  /// What the radar is doing, from a host with a map to draw it on.
+  final ValueListenable<String?>? status;
+
+  @override
+  State<RainRadarLayerToggle> createState() => _RainRadarLayerToggleState();
+}
+
+class _RainRadarLayerToggleState extends State<RainRadarLayerToggle> {
+  static const _description =
+      'From RainViewer, which sees the area on your map. Needs signal. '
+      'Stays on while you ride.';
+
+  /// Null while loading, and when the choice cannot be read or saved.
+  bool? _visible;
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_load());
+  }
+
+  Future<void> _load() async {
+    try {
+      final visible = await RainRadarLayerPreference.load();
+      if (mounted) setState(() => _visible = visible);
+    } on Object {
+      // Left disabled. A toggle that cannot persist must not pretend it can.
+    }
+  }
+
+  Future<void> _set(bool visible) async {
+    final previous = _visible;
+    setState(() => _visible = visible);
+    try {
+      await RainRadarLayerPreference.save(visible);
+    } on Object {
+      if (mounted) setState(() => _visible = previous);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final visible = _visible;
+    Widget tile(String? status) => SwitchListTile(
+      key: const Key('rain-radar-layer-toggle'),
+      value: visible ?? false,
+      secondary: const Icon(
+        Icons.umbrella_rounded,
+        color: rainRadarLayerColour,
+      ),
+      title: const Text('Rain radar'),
+      subtitle: Text(
+        visible == true && status != null ? status : _description,
+        key: const Key('rain-radar-layer-status'),
+      ),
+      contentPadding: EdgeInsets.zero,
+      onChanged: visible == null ? null : (enabled) => unawaited(_set(enabled)),
+    );
+    final status = widget.status;
+    return status == null
+        ? tile(null)
+        : ValueListenableBuilder<String?>(
+            valueListenable: status,
+            builder: (context, value, _) => tile(value),
+          );
+  }
+}
+
+/// Says which layers could not be loaded, wherever the layers are listed.
+class LayerLoadFailureNotice extends StatelessWidget {
+  const LayerLoadFailureNotice({
+    super.key = const Key('discovery-layer-load-failure'),
+    required this.failures,
+  });
+
+  final List<String> failures;
+
+  @override
+  Widget build(BuildContext context) => Container(
+    padding: const EdgeInsets.all(TecSize.margin),
+    decoration: BoxDecoration(
+      color: TecColors.surface2,
+      borderRadius: BorderRadius.circular(TecRadius.control),
+    ),
+    child: Row(
+      children: [
+        const Icon(Icons.warning_amber_rounded, color: TecColors.caution),
+        const SizedBox(width: TecSize.margin),
+        Expanded(
+          child: Text(
+            failures.length == 1
+                ? 'Could not load ${failures.single}. Everything else here '
+                      'still works.'
+                : 'Could not load ${failures.join(', ')}.',
+          ),
+        ),
+      ],
+    ),
+  );
+}
 
 /// Which optional map layers are drawn.
 ///
@@ -61,23 +194,11 @@ class _DiscoveryLayerTogglesState extends State<DiscoveryLayerToggles> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         if (widget.failures.isNotEmpty)
-          Container(
-            key: const Key('discovery-layer-load-failure'),
-            margin: const EdgeInsets.only(bottom: 8),
-            padding: const EdgeInsets.all(12),
-            decoration: BoxDecoration(
-              color: const Color(0xFF3A2A22),
-              borderRadius: BorderRadius.circular(10),
-            ),
-            child: Text(
-              widget.failures.length == 1
-                  ? 'Could not load ${widget.failures.single}. Everything else '
-                        'here still works.'
-                  : 'Could not load ${widget.failures.join(', ')}.',
-              style: const TextStyle(fontSize: 12),
-            ),
+          Padding(
+            padding: const EdgeInsets.only(bottom: TecSize.gap),
+            child: LayerLoadFailureNotice(failures: widget.failures),
           ),
-        CheckboxListTile(
+        SwitchListTile(
           key: const Key('biker-cafes-layer-toggle'),
           value: preferences?.bikerCafesVisible ?? false,
           secondary: const Icon(Icons.local_cafe, color: Color(0xFFFFC857)),
@@ -86,13 +207,13 @@ class _DiscoveryLayerTogglesState extends State<DiscoveryLayerToggles> {
           onChanged: preferences == null
               ? null
               : (enabled) async {
-                  await preferences.setBikerCafesVisible(enabled ?? false);
+                  await preferences.setBikerCafesVisible(enabled);
                   if (!mounted) return;
                   setState(() {});
                   widget.onChanged?.call();
                 },
         ),
-        CheckboxListTile(
+        SwitchListTile(
           key: const Key('fuel-stations-layer-toggle'),
           value: preferences?.fuelStationsVisible ?? false,
           secondary: const Icon(
@@ -105,14 +226,15 @@ class _DiscoveryLayerTogglesState extends State<DiscoveryLayerToggles> {
           onChanged: preferences == null
               ? null
               : (enabled) async {
-                  await preferences.setFuelStationsVisible(enabled ?? false);
+                  await preferences.setFuelStationsVisible(enabled);
                   if (!mounted) return;
                   setState(() {});
                   widget.onChanged?.call();
                 },
         ),
+        const RainRadarLayerToggle(),
         for (final category in MotorcycleDiscoveryCategory.values)
-          CheckboxListTile(
+          SwitchListTile(
             key: Key('discovery-layer-${category.apiValue}'),
             value: preferences?.categories.contains(category) ?? false,
             secondary: Icon(
@@ -126,7 +248,7 @@ class _DiscoveryLayerTogglesState extends State<DiscoveryLayerToggles> {
             onChanged: preferences == null
                 ? null
                 : (enabled) async {
-                    await preferences.setCategory(category, enabled ?? false);
+                    await preferences.setCategory(category, enabled);
                     if (!mounted) return;
                     setState(() {});
                     widget.onChanged?.call();
@@ -152,6 +274,7 @@ class DiscoveryLayersScreen extends StatefulWidget {
     context: context,
     showDragHandle: true,
     isScrollControlled: true,
+    useSafeArea: true,
     builder: (_) => DiscoveryLayersScreen(load: load),
   );
 
@@ -209,10 +332,9 @@ class _DiscoveryLayersScreenState extends State<DiscoveryLayersScreen> {
           ),
           const SizedBox(height: 4),
           const Text(
-            'Choose which optional café and road layers appear on the map. '
-            'Choices are remembered on this phone and apply wherever the map '
-            'is shown, except while you are navigating, when these layers are '
-            'hidden.',
+            'Choose which optional layers appear on the map. Choices are '
+            'remembered on this phone and apply wherever the map is shown. '
+            'Café and road layers are hidden while you are navigating.',
           ),
           const SizedBox(height: 8),
           if (_loading)

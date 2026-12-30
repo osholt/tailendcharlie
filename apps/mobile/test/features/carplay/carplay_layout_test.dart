@@ -242,7 +242,11 @@ void main() {
       'commands complete or time out and unlock refreshes retained state',
       () {
         expect(appDelegateSource, contains('CarPlayCommandCompletion'));
-        expect(appDelegateSource, contains('deadline: .now() + 8'));
+        expect(appDelegateSource, contains('timeout: TimeInterval = 8'));
+        expect(appDelegateSource, contains('deadline: .now() + timeout'));
+        expect(appDelegateSource, contains('command == .rejoinRoute ? 20 : 8'));
+        expect(source, contains('appDelegate.performCarPlayCockpitCommand('));
+        expect(source, isNot(contains('FlutterMethodChannel(')));
         expect(
           appDelegateSource,
           contains('applicationProtectedDataDidBecomeAvailable'),

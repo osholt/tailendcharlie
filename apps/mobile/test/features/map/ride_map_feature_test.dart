@@ -11,6 +11,7 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:maplibre_gl/maplibre_gl.dart' as ml;
+import 'package:ride_relay/app/tec_theme.dart';
 import 'package:ride_relay/controllers/demo_route_choice_controller.dart';
 import 'package:ride_relay/services/demo_route_loader.dart';
 import 'package:ride_relay/controllers/speed_limit_display_controller.dart';
@@ -30,7 +31,9 @@ import 'package:ride_relay/domain/route_store.dart';
 import 'package:ride_relay/domain/route_alert.dart';
 import 'package:ride_relay/domain/ride_role.dart';
 import 'package:ride_relay/features/map/hazard_map_symbol.dart';
+import 'package:ride_relay/features/map/hud_notice.dart';
 import 'package:ride_relay/features/map/leader_broadcast_sheet.dart';
+import 'package:ride_relay/features/map/ride_dock.dart';
 import 'package:ride_relay/features/map/ride_map.dart';
 import 'package:ride_relay/features/map/route_progress_panel.dart';
 import 'package:ride_relay/features/map/motorcycle_icon.dart';
@@ -358,7 +361,6 @@ void main() {
         reopened.remainingDistanceMeters,
         closeTo(atCafe.remainingDistanceMeters, 1),
       );
-      expect(find.byKey(const Key('eta-travelled-distance')), findsOneWidget);
     },
   );
 
@@ -660,34 +662,11 @@ void main() {
     );
   });
 
-  test('navigation panels preserve map context and rider clearance', () {
-    expect(rideMapPrimaryPanelFill.toARGB32(), 0xD9252E39);
-    expect(
-      landscapeGuidancePanelWidth(
-        viewportWidth: 844,
-        safeRight: 0,
-        leftHandTraffic: true,
-      ),
-      closeTo(320, 0.1),
-    );
-    expect(
-      landscapeGuidancePanelWidth(
-        viewportWidth: 844,
-        safeRight: 59,
-        leftHandTraffic: true,
-      ),
-      closeTo(276.3, 0.1),
-      reason: 'a landscape notch keeps a wide but bounded guidance card',
-    );
-    expect(
-      landscapeGuidancePanelWidth(
-        viewportWidth: 667,
-        safeRight: 44,
-        leftHandTraffic: true,
-      ),
-      closeTo(232.3, 0.1),
-      reason: 'compact landscape keeps a readable but bounded guidance card',
-    );
+  test('navigation panels read the same over any map', () {
+    // Opaque: a translucent card over a bright basemap is a card whose contrast
+    // depends on what happens to be under it.
+    expect(rideMapPrimaryPanelFill, TecColors.surface1);
+    expect(rideMapPrimaryPanelFill.a, 1);
   });
 
   test('the app compass replaces the fixed native control', () {
@@ -847,7 +826,15 @@ void main() {
 
     await tester.tap(find.byKey(const Key('map-layer-actions')));
     await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('Map layers'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Map layers'));
+    await tester.pumpAndSettle();
     expect(find.text('Personal rides heatmap'), findsOneWidget);
+    await tester.ensureVisible(
+      find.byKey(const Key('personal-rides-heatmap-toggle')),
+    );
+    await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('personal-rides-heatmap-toggle')));
     await tester.pumpAndSettle();
 
@@ -938,6 +925,14 @@ void main() {
 
     await tester.tap(find.byKey(const Key('map-layer-actions')));
     await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('Map layers'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Map layers'));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(
+      find.byKey(const Key('global-rides-heatmap-toggle')),
+    );
+    await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('global-rides-heatmap-toggle')));
     await tester.pumpAndSettle();
     expect(global.visible, isFalse);
@@ -1004,12 +999,12 @@ void main() {
 
     await tester.tap(find.byKey(const Key('map-layer-actions')));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Motorcycle discovery layers'));
+    await tester.tap(find.text('Map layers'));
     await tester.pumpAndSettle();
 
     expect(
       tester
-          .widget<CheckboxListTile>(
+          .widget<SwitchListTile>(
             find.byKey(const Key('biker-cafes-layer-toggle')),
           )
           .value,
@@ -1017,7 +1012,7 @@ void main() {
     );
     expect(
       tester
-          .widget<CheckboxListTile>(
+          .widget<SwitchListTile>(
             find.byKey(const Key('discovery-layer-twisty_highlight')),
           )
           .value,
@@ -1513,7 +1508,7 @@ void main() {
       findsOneWidget,
     );
     expect(find.textContaining('Planned route starts'), findsOneWidget);
-    expect(find.text('To start'), findsOneWidget);
+    expect(find.text('Navigate to start'), findsOneWidget);
     expect(
       find.byKey(const Key('navigation-guidance-status-banner')),
       findsNothing,
@@ -1571,7 +1566,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.byKey(const Key('group-mini-map')), findsOneWidget);
-    expect(find.text('3 RIDERS'), findsOneWidget);
+    expect(find.text('3 riders'), findsOneWidget);
   });
 
   testWidgets('a reported camera and police sighting draw their symbols', (
@@ -2023,7 +2018,7 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    await tester.tap(find.byIcon(Icons.more_vert));
+    await tester.tap(find.byKey(const Key('map-layer-actions')));
     await tester.pumpAndSettle();
     await tester.tap(find.text('All turns for this route'));
     await tester.pumpAndSettle();
@@ -2105,9 +2100,7 @@ void main() {
 
     final chip = find.byKey(const Key('leader-tec-gap'));
     expect(chip, findsOneWidget);
-    expect(find.text('TEC GAP'), findsNothing);
-    expect(find.text('TEC'), findsOneWidget);
-    expect(find.textContaining('2.0 mi · ~4 min'), findsOneWidget);
+    expect(find.text('TEC 2.0 mi · 4 min'), findsOneWidget);
     expect(find.textContaining('Charlie ·'), findsNothing);
     expect(tester.getSize(chip).height, lessThanOrEqualTo(44));
     expect(tester.getSize(chip).width, lessThanOrEqualTo(360));
@@ -2177,7 +2170,7 @@ void main() {
 
     final chip = find.byKey(const Key('leader-tec-gap'));
     expect(chip, findsOneWidget);
-    expect(find.textContaining('Waiting for location'), findsOneWidget);
+    expect(find.text('TEC waiting for location'), findsOneWidget);
     expect(find.byKey(const Key('navigation-guidance-banner')), findsNothing);
     // The status band now lives in the lower part of the screen so the road
     // ahead stays visible at the top.
@@ -2353,6 +2346,12 @@ void main() {
         contains('Finding your road'),
       ),
     );
+    // Dashes, muted: a white ringed disc with a bar in it is "no entry".
+    final unknown = tester.widget<Text>(
+      find.byKey(const Key('posted-speed-limit-value')),
+    );
+    expect(unknown.data, '--');
+    expect(unknown.style?.color, TecColors.textMuted);
   });
 
   testWidgets('the mapped speed limit appears in the map view', (tester) async {
@@ -2843,11 +2842,12 @@ void main() {
 
     final button = find.byKey(const Key('report-sighting-button'));
     expect(button, findsOneWidget);
-    // Bigger than the 62 it was, and well past the 48dp minimum, for gloves.
-    expect(tester.getSize(button).shortestSide, greaterThanOrEqualTo(88));
-    // The default test window is landscape, where #125 moves REPORT down into
-    // the bottom-left rail with the other actions and pushes the speed sign into
-    // the right-hand rail, clear of the centre column.
+    // Well past the 48dp minimum, for gloves, and it takes all the width that
+    // SOS and TELL GROUP leave it.
+    expect(tester.getSize(button).height, greaterThanOrEqualTo(72));
+    expect(tester.getSize(button).width, greaterThanOrEqualTo(160));
+    // The default test window is landscape: the dock is bottom left, under the
+    // free hand, and the speed is top right, clear of the road ahead.
     final size = tester.view.physicalSize / tester.view.devicePixelRatio;
     final reportRect = tester.getRect(button);
     final speedRect = tester.getRect(
@@ -2869,7 +2869,7 @@ void main() {
     // It says it went, on the map and on the button itself - a rider in gloves
     // cannot feel the tap.
     expect(find.text('Alert sent to the group.'), findsOneWidget);
-    expect(find.text('SENT'), findsOneWidget);
+    expect(find.text('Sent'), findsOneWidget);
     expect(
       find.descendant(
         of: button,
@@ -2888,8 +2888,8 @@ void main() {
 
     // And the button is back to itself a few seconds later.
     await tester.pump(const Duration(seconds: 4));
-    expect(find.text('SENT'), findsNothing);
-    expect(find.text('REPORT'), findsOneWidget);
+    expect(find.text('Sent'), findsNothing);
+    expect(find.text('Report'), findsOneWidget);
     expect(
       find.descendant(
         of: button,
@@ -2937,13 +2937,15 @@ void main() {
     );
     final sos = tester.getRect(find.byKey(const Key('emergency-alert-button')));
     final leave = tester.getRect(find.byKey(const Key('leave-ride-button')));
-    expect(report.width, greaterThanOrEqualTo(88));
-    expect(report.height, greaterThanOrEqualTo(88));
-    // As tall as the pair beside it at most, so the bottom band the camera
-    // measures is no taller than it was before the button grew.
-    expect(report.height, lessThanOrEqualTo(leave.bottom - sos.top));
-    expect(report.bottom, closeTo(leave.bottom, 0.01));
-    expect(report.right, lessThanOrEqualTo(390));
+    // It leads the row and is the widest thing in it: the target a moving rider
+    // wants most, under the hand that is free.
+    expect(report.height, greaterThanOrEqualTo(72));
+    expect(report.width, greaterThan(sos.width));
+    expect(report.right, lessThan(sos.left));
+    expect(sos.right, lessThanOrEqualTo(390));
+    expect(report.center.dy, closeTo(sos.center.dy, 0.01));
+    // Leaving is a standstill action and keeps out of that row.
+    expect(leave.bottom, lessThanOrEqualTo(report.top));
 
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pump();
@@ -2984,11 +2986,11 @@ void main() {
     await tester.tap(button);
     await tester.pump();
     expect(calls, 1, reason: 'a gloved double tap must not send two');
-    expect(find.text('SENT'), findsNothing, reason: 'it has not gone yet');
+    expect(find.text('Sent'), findsNothing, reason: 'it has not gone yet');
 
     sending.complete();
     await tester.pump();
-    expect(find.text('SENT'), findsOneWidget);
+    expect(find.text('Sent'), findsOneWidget);
 
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pump();
@@ -3036,7 +3038,7 @@ void main() {
         ),
         findsOneWidget,
       );
-      expect(find.text('SENT'), findsNothing);
+      expect(find.text('Sent'), findsNothing);
 
       // Whatever else goes wrong, the rider is told rather than shown "sent".
       ScaffoldMessenger.of(tester.element(button)).clearSnackBars();
@@ -3047,7 +3049,7 @@ void main() {
         find.text('Alert not sent. Try again in a moment.'),
         findsOneWidget,
       );
-      expect(find.text('SENT'), findsNothing);
+      expect(find.text('Sent'), findsNothing);
 
       // And the button is still there to try again with.
       ScaffoldMessenger.of(tester.element(button)).clearSnackBars();
@@ -3543,7 +3545,7 @@ void main() {
       await dispose(tester);
     });
 
-    testWidgets('stack under REPORT in portrait and sit beside it in landscape', (
+    testWidgets('stand between REPORT and SOS, in the row of targets', (
       tester,
     ) async {
       for (final size in const [
@@ -3566,50 +3568,17 @@ void main() {
         final sos = tester.getRect(
           find.byKey(const Key('emergency-alert-button')),
         );
-        final leave = tester.getRect(
-          find.byKey(const Key('leave-ride-button')),
-        );
-        final landscape = size.width > size.height;
-
-        // A target for a gloved hand, and never off the screen.
-        expect(tell.left, greaterThanOrEqualTo(0), reason: '$size');
-        expect(tell.right, lessThanOrEqualTo(size.width), reason: '$size');
-        expect(tell.bottom, lessThanOrEqualTo(size.height), reason: '$size');
-        for (final other in [report, sos, leave]) {
-          expect(tell.overlaps(other.deflate(0.5)), isFalse, reason: '$size');
+        for (final target in [report, tell, sos]) {
+          expect(target.height, greaterThanOrEqualTo(64), reason: '$size');
+          expect(target.width, greaterThanOrEqualTo(80), reason: '$size');
+          expect(target.center.dy, closeTo(report.center.dy, 0.01));
+          expect(target.left, greaterThanOrEqualTo(0), reason: '$size');
+          expect(target.right, lessThanOrEqualTo(size.width), reason: '$size');
+          expect(target.bottom, lessThanOrEqualTo(size.height));
         }
-        if (landscape) {
-          expect(tell.width, LeaderBroadcastButton.width, reason: '$size');
-          expect(tell.height, LeaderBroadcastButton.height, reason: '$size');
-          // Beside REPORT, on the same baseline, touching neither it nor
-          // SOS/LEAVE.
-          expect(
-            tell.left,
-            greaterThanOrEqualTo(report.right + 8 - 0.01),
-            reason: '$size',
-          );
-          expect(tell.bottom, closeTo(report.bottom, 0.01), reason: '$size');
-          // Landscape keeps the whole cluster left of the rider anchor (#533).
-          final riderX =
-              size.width * navigationCameraLandscapeRiderFractionLeftTraffic;
-          expect(tell.right, lessThan(riderX - 19), reason: '$size');
-        } else {
-          // Portrait stacks the two as one column the height of SOS over LEAVE
-          // (#848): REPORT level with SOS, TELL GROUP level with LEAVE, each
-          // 96 wide and 56 high.
-          expect(tell.width, LeaderBroadcastButton.stackedWidth);
-          expect(tell.height, LeaderBroadcastButton.stackedHeight);
-          expect(report.width, 96, reason: '$size');
-          expect(report.height, 56, reason: '$size');
-          expect(tell.left, closeTo(report.left, 0.01), reason: '$size');
-          expect(
-            tell.top,
-            greaterThanOrEqualTo(report.bottom + 8 - 0.01),
-            reason: '$size',
-          );
-          expect(report.top, closeTo(sos.top, 0.01), reason: '$size');
-          expect(tell.bottom, closeTo(leave.bottom, 0.01), reason: '$size');
-        }
+        // A gap between each, so a glove that lands wide lands on nothing.
+        expect(tell.left, greaterThanOrEqualTo(report.right + 7.99));
+        expect(sos.left, greaterThanOrEqualTo(tell.right + 7.99));
         await dispose(tester);
       }
     });
@@ -3633,7 +3602,7 @@ void main() {
       await tester.pump(const Duration(milliseconds: 50));
 
       expect(
-        tester.widget<InkWell>(button).onTap,
+        tester.widget<RideDockTarget>(button).onPressed,
         isNull,
         reason: 'the control is off while its list is open',
       );
@@ -3923,10 +3892,9 @@ void main() {
 
     expect(find.text('Enter destination'), findsOneWidget);
     expect(find.text('Import GPX'), findsOneWidget);
-    expect(find.text('ROUTE-ONLY OFFLINE MAP'), findsOneWidget);
+    expect(find.text('Route-only offline map'), findsOneWidget);
     expect(find.byIcon(Icons.warning_amber_rounded), findsOneWidget);
     expect(find.byKey(const Key('leader-tec-gap')), findsOneWidget);
-    expect(find.text('TEC'), findsOneWidget);
     expect(find.textContaining('Alex is clearly off course'), findsOneWidget);
     expect(find.textContaining('2.0 mi'), findsOneWidget);
     expect(find.textContaining('0.1 mi'), findsOneWidget);
@@ -3959,7 +3927,7 @@ void main() {
       await tester.pump(const Duration(milliseconds: 100));
     }
 
-    expect(find.byTooltip('Navigate or export route'), findsOneWidget);
+    expect(find.text('Choose a route'), findsNothing);
     expect(routeStore.savedRoutes, hasLength(1));
     expect(publishedRoutes.whereType<ImportedRoute>(), hasLength(1));
     expect(find.textContaining('basemap configured'), findsNothing);
@@ -4331,7 +4299,7 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    expect(find.text('Previous ride route'), findsOneWidget);
+    expect(find.text('Choose a route'), findsNothing);
 
     rebuild(() => activeStore = newRideStore);
     await tester.pumpAndSettle();
@@ -4540,6 +4508,7 @@ void main() {
           mapStyleString:
               '{"version":8,"sources":{},"layers":[{"id":"background","type":"background"}]}',
           navigationPosition: navigation,
+          rideStarted: true,
         ),
       ),
     );
@@ -4560,9 +4529,9 @@ void main() {
     );
     expect(progressRect.bottom, lessThanOrEqualTo(bandRect.bottom));
     expect(
-      progressRect.width,
-      closeTo(bandRect.width, 1),
-      reason: 'a strip across the band, not a card floating beside the road',
+      progressRect.left,
+      closeTo(bandRect.left, 16),
+      reason: 'it leads the dock, not a card floating beside the road',
     );
     expect(
       progressRect.top,
@@ -4573,6 +4542,69 @@ void main() {
     await tester.pumpAndSettle();
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pump();
+  });
+
+  testWidgets('a ride that has not started has no trip line on its map', (
+    tester,
+  ) async {
+    final directory = Directory.systemTemp.createTempSync('map-lobby-test');
+    addTearDown(() => directory.deleteSync(recursive: true));
+    final cache = OfflineTileCache(
+      rootDirectory: directory,
+      configuration: const BasemapConfiguration(),
+      httpClient: MockClient((_) async => http.Response('', 404)),
+    );
+    addTearDown(cache.dispose);
+    final route = ImportedRoute(
+      id: 'lobby-route',
+      name: 'Lobby route',
+      importedAt: DateTime.utc(2026, 12, 28),
+      sourceFileName: 'route.gpx',
+      paths: const [
+        RoutePath(
+          kind: RoutePathKind.track,
+          points: [
+            GeoPoint(latitude: 53, longitude: -1.02),
+            GeoPoint(latitude: 53, longitude: -1.00),
+          ],
+        ),
+      ],
+      waypoints: const [],
+    );
+    final navigation = ValueNotifier<MapNavigationPosition?>(
+      MapNavigationPosition(
+        point: const GeoPoint(latitude: 53, longitude: -1.01),
+        recordedAt: DateTime.utc(2026, 12, 28, 11),
+        speedMetersPerSecond: 10,
+        headingDegrees: 90,
+      ),
+    );
+    addTearDown(navigation.dispose);
+    for (final started in const [false, true]) {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: RideMapFeature(
+            key: ValueKey(started),
+            mapStyleString:
+                '{"version":8,"sources":{},"layers":[{"id":"background","type":"background"}]}',
+            navigationPosition: navigation,
+            routeStore: InMemoryRouteStore(route),
+            offlineTileCache: cache,
+            rideStarted: started,
+          ),
+        ),
+      );
+      for (var frame = 0; frame < 8; frame += 1) {
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+      expect(find.byType(RideMapScreen), findsOneWidget);
+      expect(
+        find.byKey(const Key('route-progress-panel')),
+        started ? findsOneWidget : findsNothing,
+      );
+    }
+    await tester.pumpAndSettle();
+    await tester.pumpWidget(const SizedBox.shrink());
   });
 
   testWidgets(
@@ -4661,7 +4693,7 @@ void main() {
       await tester.pump();
 
       expect(find.byKey(const Key('junction-marker-overlay')), findsNothing);
-      expect(find.byType(AppBar), findsOneWidget);
+      expect(find.byKey(const Key('map-layer-actions')), findsOneWidget);
 
       tester.view.physicalSize = const Size(390, 844);
       marker.value = const MapJunctionMarkerOverlay(
@@ -4685,13 +4717,17 @@ void main() {
       final emergencyBounds = tester.getRect(
         find.byKey(const Key('emergency-alert-button')),
       );
-      expect(emergencyBounds.bottom, lessThan(portraitBounds.top));
+      expect(
+        emergencyBounds.top,
+        greaterThanOrEqualTo(portraitBounds.bottom),
+        reason: 'the card stands on the dock and never covers SOS',
+      );
 
       marker.value = null;
       await tester.pump();
 
       expect(find.byKey(const Key('junction-marker-overlay')), findsNothing);
-      expect(find.byType(AppBar), findsOneWidget);
+      expect(find.byKey(const Key('map-layer-actions')), findsOneWidget);
 
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pump();
@@ -4811,6 +4847,7 @@ void main() {
             routeImporter: RouteImporter(source: const _NoFileSource()),
             offlineTileCache: cache,
             navigationPosition: navigation,
+            distanceUnit: DistanceUnit.miles,
             overlayMarkers: riders,
             groupRiderCount: 1,
             riderTrails: traces,
@@ -4825,21 +4862,33 @@ void main() {
       expect(find.byKey(const Key('ride-menu-button')), findsOneWidget);
       expect(find.byKey(const Key('group-mini-map')), findsOneWidget);
       expect(find.byKey(const Key('route-progress-panel')), findsOneWidget);
+      // Two corners: everything the rider reads or presses in one left-hand
+      // column, and the group overview at the far end of the map.
+      const size = Size(844, 390);
+      final landscapeDock = tester.getRect(find.byKey(const Key('ride-dock')));
       final landscapeProgress = tester.getRect(
         find.byKey(const Key('route-progress-panel-position')),
       );
       final landscapeMiniMap = tester.getRect(
         find.byKey(const Key('group-mini-map')),
       );
-      expect(landscapeProgress.left, closeTo(10, 1));
-      expect(landscapeProgress.bottom, lessThan(landscapeMiniMap.top));
-      expect(landscapeMiniMap.left, closeTo(10, 1));
-      expect(landscapeMiniMap.bottom, closeTo(390 - 10, 1));
+      expect(landscapeDock.left, closeTo(10, 1));
+      expect(landscapeDock.bottom, closeTo(size.height - 10, 1));
+      expect(landscapeDock.contains(landscapeProgress.center), isTrue);
+      expect(landscapeMiniMap.right, closeTo(size.width - 10, 1));
+      expect(landscapeMiniMap.bottom, closeTo(size.height - 10, 1));
       expect(find.byKey(const Key('ride-clock')), findsOneWidget);
-      expect(find.text('3 RIDERS'), findsOneWidget);
+      expect(find.text('3 riders'), findsOneWidget);
       expect(find.byKey(const Key('mini-map-you-legend')), findsOneWidget);
       expect(find.byKey(const Key('mini-map-north-indicator')), findsOneWidget);
-      expect(find.byKey(const Key('mini-map-scale')), findsOneWidget);
+      final scale = tester.widget<Text>(
+        find.descendant(
+          of: find.byKey(const Key('mini-map-scale')),
+          matching: find.byType(Text),
+        ),
+      );
+      expect(scale.data, matches(r'^[\d.]+ (yd|mi)$'));
+      expect(scale.style?.fontSize, greaterThanOrEqualTo(10));
       expect(
         find.byKey(const Key('navigation-guidance-banner')),
         findsOneWidget,
@@ -4847,13 +4896,15 @@ void main() {
       final landscapeGuidance = tester.getRect(
         find.byKey(const Key('navigation-guidance-banner')),
       );
-      expect(landscapeGuidance.right, closeTo(844 - 10, 1));
-      expect(landscapeGuidance.bottom, closeTo(390 - 10, 1));
-      expect(landscapeGuidance.width, greaterThanOrEqualTo(300));
+      expect(landscapeGuidance.left, closeTo(10, 1));
+      expect(landscapeGuidance.top, closeTo(10, 1));
+      expect(landscapeGuidance.bottom, lessThanOrEqualTo(landscapeDock.top));
       expect(
-        landscapeGuidance.top,
-        greaterThan(390 * navigationCameraRestRiderFractionLandscape + 20),
-        reason: 'the wider card must remain below the rider and road ahead',
+        landscapeGuidance.right,
+        lessThan(
+          size.width * navigationCameraLandscapeRiderFractionLeftTraffic - 19,
+        ),
+        reason: 'the card must stay beside the rider, not over the road ahead',
       );
       expect(find.textContaining('3rd exit, right'), findsOneWidget);
       // The symbol beside it is a drawn roundabout, so the visible wording does
@@ -4898,38 +4949,17 @@ void main() {
       final portraitProgress = tester.getRect(
         find.byKey(const Key('route-progress-panel-position')),
       );
-      expect(portraitMiniMap.width, 150);
-      // The 104 pixel canvas plus the rider-count caption, which is now in the
-      // layout rather than hung below the box on a negative offset (#133) - so
-      // this rect is the whole footprint an overlap test has to respect.
-      expect(portraitMiniMap.height, 128);
-      expect(
-        tester.getRect(find.byKey(const Key('group-mini-map-canvas'))).height,
-        104,
-      );
-      // The portrait mini-map is part of the bottom band (#848): it shares the
-      // row of targets, hard against the trailing edge, rather than floating
-      // over the road ahead where it covered the map and the rider's own bike.
       final portraitSize =
           tester.view.physicalSize / tester.view.devicePixelRatio;
-      final portraitBand = tester.getRect(find.byKey(portraitBottomChromeKey));
-      final portraitActionRow = tester.getRect(
-        find.byKey(const Key('map-portrait-action-row')),
-      );
-      expect(portraitMiniMap.top, greaterThan(portraitSize.height / 2));
+      final portraitDock = tester.getRect(find.byKey(const Key('ride-dock')));
+      // Standing on the trailing end of the dock, beside the rider's own marker
+      // rather than over it or over the road ahead (#848).
+      expect(portraitMiniMap.width, 132);
       expect(portraitMiniMap.right, closeTo(portraitSize.width - 12, 1));
-      expect(portraitMiniMap.bottom, closeTo(portraitBand.bottom, 1));
-      expect(portraitMiniMap.top, greaterThanOrEqualTo(portraitBand.top));
-      expect(portraitMiniMap.top, greaterThanOrEqualTo(portraitActionRow.top));
-      // The ETA is the strip across the top of the same band.
-      expect(portraitProgress.left, closeTo(12, 1));
-      expect(portraitProgress.right, closeTo(portraitSize.width - 12, 1));
-      expect(portraitProgress.top, greaterThanOrEqualTo(portraitBand.top));
-      expect(portraitProgress.bottom, lessThanOrEqualTo(portraitMiniMap.top));
-      // Portrait has one clock in the persistent top row, above the cards.
-      final portraitClock = find.byKey(const Key('ride-clock'));
-      expect(portraitClock, findsOneWidget);
-      expect(tester.getRect(portraitClock).top, closeTo(12, 1));
+      expect(portraitMiniMap.bottom, lessThanOrEqualTo(portraitDock.top));
+      expect(portraitMiniMap.top, greaterThan(portraitSize.height / 2));
+      expect(portraitDock.contains(portraitProgress.center), isTrue);
+      // Portrait has the phone's own clock at the top of the screen.
       riders.value = [
         ...riders.value,
         const MapOverlayMarker(
@@ -4940,7 +4970,7 @@ void main() {
       ];
       await tester.pump();
       expect(find.byKey(const Key('group-mini-map')), findsOneWidget);
-      expect(find.text('4 RIDERS'), findsOneWidget);
+      expect(find.text('4 riders'), findsOneWidget);
       tester.view.physicalSize = const Size(844, 390);
       await tester.pump();
       final layer = tester.widget<PolylineLayer>(find.byType(PolylineLayer));
@@ -5102,6 +5132,104 @@ void main() {
     await tester.tap(find.text('Mechanical'));
     await tester.pumpAndSettle();
     expect(sentIssues, ['mechanical']);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump();
+  });
+
+  testWidgets('a second press of SOS takes it back, and the group is told', (
+    tester,
+  ) async {
+    // SOS used to stay "SENT" for the rest of the ride, so a gloved hand that
+    // caught it had no way to say so and the group turned round for nothing.
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final directory = Directory.systemTemp.createTempSync('sos-stand-down');
+    addTearDown(() => directory.deleteSync(recursive: true));
+    final cache = OfflineTileCache(
+      rootDirectory: directory,
+      configuration: const BasemapConfiguration(),
+      httpClient: MockClient((_) async => http.Response('', 404)),
+    );
+    // Moving, so nothing opens unasked.
+    final navigation = ValueNotifier<MapNavigationPosition?>(
+      MapNavigationPosition(
+        point: const GeoPoint(latitude: 53, longitude: -1.01),
+        recordedAt: DateTime.utc(2026, 7, 26, 12),
+        speedMetersPerSecond: 13,
+        headingDegrees: 90,
+        accuracyMeters: 5,
+      ),
+    );
+    addTearDown(navigation.dispose);
+    var alerts = 0;
+    var failNext = true;
+    final sent = <QuickMessage>[];
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: ThemeData.dark(useMaterial3: true),
+        home: RideMapScreen(
+          routeStore: InMemoryRouteStore(
+            _testRoute(id: 'stand-down', name: 'Stand down'),
+          ),
+          routeImporter: RouteImporter(source: const _NoFileSource()),
+          offlineTileCache: cache,
+          navigationPosition: navigation,
+          onEmergencyAlert: () async => alerts += 1,
+          onEmergencyIssue: (message) async {
+            if (failNext) {
+              failNext = false;
+              throw StateError('no signal');
+            }
+            sent.add(message);
+          },
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final sos = find.byKey(const Key('emergency-alert-button'));
+
+    for (final size in const [Size(393, 852), Size(844, 390)]) {
+      tester.view.physicalSize = size;
+      await tester.pumpAndSettle();
+      if (alerts == 0) await tester.tap(sos);
+      await tester.pumpAndSettle();
+      expect(find.text('SOS sent'), findsOneWidget);
+      expect(find.byKey(const Key('emergency-stand-down')), findsNothing);
+      // The rider is told it went, and not by covering what they pressed.
+      final message = tester.getRect(
+        find.descendant(
+          of: find.byType(SnackBar),
+          matching: find.byType(Material),
+        ),
+      );
+      final dock = tester.getRect(find.byKey(const Key('ride-dock')));
+      expect(message.overlaps(dock), isFalse, reason: '$size');
+    }
+
+    // The second press asks. It never sends a second alert by itself.
+    await tester.tap(sos);
+    await tester.pumpAndSettle();
+    expect(alerts, 1);
+    await tester.tap(find.byKey(const Key('emergency-stand-down')));
+    await tester.pumpAndSettle();
+    // It did not go, so the button must not claim that the group stood down.
+    expect(sent, isEmpty);
+    expect(find.text('SOS sent'), findsOneWidget);
+
+    await tester.tap(sos);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('emergency-stand-down')));
+    await tester.pumpAndSettle();
+    expect(sent, [QuickMessage.resolved]);
+    expect(find.text('SOS'), findsOneWidget);
+    expect(alerts, 1);
+
+    // And SOS is an SOS again.
+    await tester.tap(sos);
+    await tester.pumpAndSettle();
+    expect(alerts, 2);
 
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pump();
@@ -5301,7 +5429,7 @@ void main() {
     // Pausing/resuming and ending the ride are leader actions that live in
     // the ride menu (see active_ride_shell.dart), not on the map itself -
     // this only covers the paused-state banner the map still shows.
-    expect(find.text('GROUP RIDE PAUSED'), findsOneWidget);
+    expect(find.text('Group ride paused'), findsOneWidget);
     await tester.tap(find.byKey(const Key('leave-ride-button')));
     await tester.pump();
     expect(leaves, 1);
@@ -5310,7 +5438,48 @@ void main() {
     await tester.pump();
   });
 
-  testWidgets('the maximum overlay set clears the upper band and itself', (
+  testWidgets('the map without a native view still credits its data', (
+    tester,
+  ) async {
+    // MapLibre brings its own credit button; the renderer that stands in for it
+    // had none, so a map that fell back lost the credit its licence asks for.
+    final directory = Directory.systemTemp.createTempSync('map-credit-test');
+    addTearDown(() => directory.deleteSync(recursive: true));
+    const credit = 'Tiles © Example, data © OpenStreetMap contributors';
+    await tester.pumpWidget(
+      MaterialApp(
+        home: RideMapScreen(
+          routeStore: InMemoryRouteStore(),
+          routeImporter: RouteImporter(source: const _NoFileSource()),
+          offlineTileCache: OfflineTileCache(
+            rootDirectory: directory,
+            configuration: const BasemapConfiguration(
+              urlTemplate: 'https://tiles.example/{z}/{x}/{y}.png',
+              attribution: credit,
+            ),
+            httpClient: MockClient((_) async => http.Response('', 404)),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 200));
+
+    expect(find.byType(FlutterMap), findsOneWidget);
+    final button = find.byKey(const Key('map-credit-button'));
+    expect(tester.getSize(button), const Size(48, 48));
+    await tester.tap(button);
+    await tester.pumpAndSettle();
+    expect(find.text(credit), findsOneWidget);
+    await tester.tap(find.text('Done'));
+    await tester.pumpAndSettle();
+    expect(find.text(credit), findsNothing);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump();
+  });
+
+  testWidgets('the maximum overlay set clears the road ahead and itself', (
     tester,
   ) async {
     tester.view.devicePixelRatio = 1;
@@ -5418,10 +5587,11 @@ void main() {
 
       final size = tester.view.physicalSize / tester.view.devicePixelRatio;
       expect(find.byType(AppBar), findsNothing);
-      expect(find.text('GROUP RIDE PAUSED'), findsOneWidget);
+      expect(find.text('Group ride paused'), findsOneWidget);
 
       final rects = <String, Rect>{
-        'ride-paused-banner': tester.getRect(find.text('GROUP RIDE PAUSED')),
+        if (!landscape)
+          'ride-paused-banner': tester.getRect(find.text('Group ride paused')),
       };
       for (final key in overlayKeys) {
         final finder = find.byKey(Key(key));
@@ -5429,13 +5599,21 @@ void main() {
         rects[key] = tester.getRect(finder);
       }
 
-      // The small menu remains glove-sized. Portrait deliberately moves it
-      // below the aligned ETA/mini-map row; landscape keeps it top-leading.
+      final dock = tester.getRect(find.byKey(const Key('ride-dock')));
       final rideMenu = rects['ride-menu-button']!;
-      expect(rideMenu.top, lessThan(size.height / 3));
-      expect(rideMenu.width, lessThanOrEqualTo(48));
-      expect(rideMenu.height, lessThanOrEqualTo(48));
-      expect(rideMenu.left, lessThanOrEqualTo(size.width * 0.1));
+      if (landscape) {
+        // Held sideways a turn card with lanes leaves room for one alert and the
+        // rest scroll. The most urgent is nearest the dock, so what gives way is
+        // the banner about a ride that is standing still. The test font wraps
+        // the alert onto lines a phone does not, so what is asserted is the room.
+        final alert = rects.remove('leader-off-course-alert')!;
+        final turnBottom = rects['navigation-guidance-banner']!.bottom;
+        expect(alert.bottom, closeTo(dock.top - 8, 0.5));
+        expect(alert.bottom - turnBottom, greaterThanOrEqualTo(64));
+      }
+      expect(dock.contains(rideMenu.center), isTrue);
+      expect(rideMenu.height, greaterThanOrEqualTo(48));
+      expect(rideMenu.width, greaterThanOrEqualTo(48));
 
       for (final entry in rects.entries) {
         expect(entry.value.left, greaterThanOrEqualTo(0));
@@ -5462,191 +5640,77 @@ void main() {
         }
       }
 
+      // Whatever has something to say is one shape: as wide as the dock, and the
+      // same step above the thing below it.
+      if (!landscape) {
+        final notices = [
+          for (final element in find.byType(HudNotice).evaluate())
+            tester.getRect(find.byElementPredicate((e) => e == element)),
+        ]..sort((a, b) => b.top.compareTo(a.top));
+        expect(notices.length, greaterThanOrEqualTo(2));
+        var below = dock.top;
+        for (final notice in notices) {
+          expect(notice.left, closeTo(dock.left, 0.5));
+          expect(notice.right, closeTo(dock.right, 0.5));
+          expect(notice.height, greaterThanOrEqualTo(56));
+          expect(below - notice.bottom, closeTo(8, 0.5));
+          below = notice.top;
+        }
+      }
+
+      final turn = rects['navigation-guidance-banner']!;
+      final report = rects['report-sighting-button']!;
+      final sos = rects['emergency-alert-button']!;
+      final speed = rects['posted-speed-limit-position']!;
+      final miniMap = rects['group-mini-map']!;
+
+      // One row of targets, REPORT leading and SOS closing it, in either
+      // orientation. LEAVE is a standstill action and is never in that row.
+      expect(report.center.dy, closeTo(sos.center.dy, 0.01));
+      expect(sos.left, greaterThanOrEqualTo(report.right + 7.99));
+      for (final target in [report, sos]) {
+        expect(target.height, greaterThanOrEqualTo(landscape ? 64 : 72));
+        expect(target.width, greaterThanOrEqualTo(80));
+        expect(dock.contains(target.center), isTrue);
+      }
+      final leave = rects['leave-ride-button']!;
+      expect(leave.height, greaterThanOrEqualTo(48));
+
       if (landscape) {
-        // Landscape divides the screen around the traffic-side rider anchor:
-        // status and actions are left, guidance is bottom-right, and nothing
-        // crosses the rider or the road immediately ahead of it (#533).
+        // Everything read or pressed is one column on the left. The rider and
+        // the road immediately ahead of them are clear of it (#533).
         final riderX =
             size.width * navigationCameraLandscapeRiderFractionLeftTraffic;
-        for (final key in const [
-          'ride-paused-banner',
-          'route-progress-panel-position',
-          'leader-off-course-alert',
-          'leader-tec-gap',
-          'group-mini-map',
-          'ride-menu-button',
-          'emergency-alert-button',
-          'leave-ride-button',
-          'report-sighting-button',
-        ]) {
-          expect(
-            rects[key]!.right,
-            lessThan(riderX - 19),
-            reason: '$key crosses the rider anchor in $size',
-          );
+        for (final column in [turn, dock]) {
+          expect(column.left, closeTo(10, 1));
+          expect(column.right, lessThan(riderX - 19));
         }
-        for (final key in const [
-          'posted-speed-limit-position',
-          'ride-compass-position',
-        ]) {
-          expect(
-            rects[key]!.left,
-            greaterThan(riderX + 19),
-            reason: '$key crosses the rider anchor in $size',
-          );
-        }
-
-        // ETA stacks above the group overview in the bottom-left column, just
-        // as it does on CarPlay. Speed remains where it was at top-right.
-        final progress = rects['route-progress-panel-position']!;
-        final miniMap = rects['group-mini-map']!;
-        final speedLimit = rects['posted-speed-limit-position']!;
-        expect(progress.left, closeTo(10, 1));
-        expect(progress.bottom, lessThanOrEqualTo(miniMap.top));
-        expect(miniMap.left, closeTo(10, 1));
-        expect(miniMap.bottom, closeTo(size.height - 10, 1));
-        expect(speedLimit.right, closeTo(size.width - 10, 1));
-        expect(speedLimit.top, closeTo(10, 1));
-        final compass = rects['ride-compass-position']!;
-        expect(compass.right, closeTo(speedLimit.left - 8, 1));
-        expect(compass.top, closeTo(speedLimit.top, 1));
-        expect(compass.width, closeTo(58, 0.1));
-
-        // The turn banner owns a wider bottom-right corner below the rider; the
-        // safety actions use a vertical stack beside the mini-map.
-        final guidance = rects['navigation-guidance-banner']!;
-        expect(guidance.right, closeTo(size.width - 10, 1));
-        expect(guidance.bottom, closeTo(size.height - 10, 1));
-        expect(guidance.width, greaterThanOrEqualTo(270));
-        final cameraPlan = NavigationCameraPlanner.plan(
-          speedMetersPerSecond: navigationCameraFramingTopSpeedMetersPerSecond,
-          landscape: true,
-          viewportHeightPixels: size.height,
-          viewportWidthPixels: size.width,
-          bottomChromeFraction: (guidance.height + 10) / size.height,
-        );
-        expect(
-          cameraPlan.riderViewportFraction * size.height + 19,
-          lessThanOrEqualTo(guidance.top),
-          reason: 'the camera must lift the rider above the wider card',
-        );
-        expect(rects['leader-tec-gap']!.bottom, lessThanOrEqualTo(miniMap.top));
-        expect(
-          rects['emergency-alert-button']!.left,
-          greaterThanOrEqualTo(miniMap.right + 10),
-        );
-        final sos = rects['emergency-alert-button']!;
-        final leave = rects['leave-ride-button']!;
-        final report = rects['report-sighting-button']!;
-        expect(sos.bottom, lessThanOrEqualTo(leave.top));
-        expect(leave.bottom, lessThanOrEqualTo(report.top));
-        expect(sos.left, closeTo(leave.left, 1));
-        expect(leave.left, closeTo(report.left, 1));
+        expect(turn.top, closeTo(10, 1));
+        expect(dock.bottom, closeTo(size.height - 10, 1));
+        // The speed and the group are the far corners.
+        expect(speed.right, closeTo(size.width - 10, 1));
+        expect(speed.top, closeTo(10, 1));
+        expect(speed.left, greaterThan(riderX + 19));
+        expect(miniMap.right, closeTo(size.width - 10, 1));
+        expect(leave.right, closeTo(size.width - 10, 1));
+        expect(leave.bottom, closeTo(size.height - 10, 1));
+        expect(miniMap.bottom, lessThanOrEqualTo(leave.top));
       } else {
-        // SOS above LEAVE (#133), not shoulder to shoulder: a mis-hit reaching
-        // for SOS used to land on LEAVE and drop the rider out of the ride.
-        final sos = rects['emergency-alert-button']!;
-        final leave = rects['leave-ride-button']!;
-        final report = rects['report-sighting-button']!;
-        expect(
-          sos.bottom,
-          lessThanOrEqualTo(leave.top),
-          reason: 'SOS must sit above LEAVE, not beside it, in $size',
-        );
-        expect(
-          sos.left,
-          closeTo(leave.left, 1),
-          reason: 'the safety stack must be one column in $size',
-        );
-        // REPORT keeps its place beside the pair (#125) rather than adding a run.
-        expect(report.left, greaterThanOrEqualTo(sos.right));
-        expect(report.top, greaterThanOrEqualTo(sos.top));
-        expect(report.bottom, lessThanOrEqualTo(leave.bottom + 1));
-        // Every target stays glove-sized: stacking must not have shrunk one to
-        // buy the height back.
-        for (final target in [sos, leave, report]) {
-          expect(target.height, greaterThanOrEqualTo(48));
-          expect(target.width, greaterThanOrEqualTo(48));
-        }
-        // Speed and compass own the top-right corner rather than the bottom
-        // target run. They stay above ETA/the mini-map and clear of the hand
-        // reaching for the safety stack.
-        final speedLimit = rects['posted-speed-limit-position']!;
-        final compass = rects['ride-compass-position']!;
-        expect(speedLimit.right, closeTo(size.width - 12, 1));
-        expect(speedLimit.top, closeTo(12, 1));
-        expect(compass.right, closeTo(speedLimit.left - 8, 1));
-        expect(compass.top, closeTo(speedLimit.top, 1));
-        expect(compass.width, closeTo(58, 0.1));
-
-        // The turn banner is the last surface above the targets (#133), so all
-        // the map above it is map. Nothing status-like may come between them.
-        final guidance = rects['navigation-guidance-banner']!;
-        expect(
-          guidance.bottom,
-          lessThanOrEqualTo(sos.top),
-          reason:
-              'the turn banner must sit directly above the targets in $size',
-        );
-        const targetKeys = {
-          'emergency-alert-button',
-          'leave-ride-button',
-          'report-sighting-button',
-          'posted-speed-limit-position',
-          'ride-compass-position',
-        };
-        for (final entry in rects.entries) {
-          if (entry.key == 'ride-menu-button' ||
-              entry.key == 'group-mini-map' ||
-              entry.key == 'route-progress-panel-position' ||
-              targetKeys.contains(entry.key) ||
-              entry.key == 'navigation-guidance-banner') {
-            continue;
-          }
-          expect(
-            entry.value.bottom,
-            lessThanOrEqualTo(guidance.top),
-            reason:
-                '${entry.key} sits between the turn banner and the targets '
-                'in $size',
-          );
-        }
-
-        // Menu, clock and speed/compass are the whole top row. The ETA strip
-        // and the group overview are in the bottom band with the targets
-        // (#848): nothing navigational is left over the road ahead.
-        final progress = rects['route-progress-panel-position']!;
-        final miniMap = rects['group-mini-map']!;
-        final band = tester.getRect(find.byKey(portraitBottomChromeKey));
-        expect(progress.left, closeTo(12, 1));
-        expect(progress.right, closeTo(size.width - 12, 1));
-        expect(progress.top, greaterThanOrEqualTo(band.top));
-        expect(progress.bottom, lessThanOrEqualTo(guidance.top));
+        // The turn and the speed across the top, everything else at the bottom.
+        expect(turn.left, closeTo(12, 1));
+        expect(turn.top, closeTo(8, 1));
+        expect(speed.top, closeTo(8, 1));
+        expect(speed.right, closeTo(size.width - 12, 1));
+        expect(speed.left, greaterThanOrEqualTo(turn.right));
+        expect(dock.left, closeTo(12, 1));
+        expect(dock.right, closeTo(size.width - 12, 1));
+        expect(dock.bottom, closeTo(size.height - 12, 1));
         expect(miniMap.right, closeTo(size.width - 12, 1));
-        expect(miniMap.top, greaterThanOrEqualTo(guidance.bottom));
-        expect(miniMap.bottom, lessThanOrEqualTo(band.bottom + 0.5));
-        expect(miniMap.left, greaterThanOrEqualTo(report.right));
-        expect(rideMenu.top, closeTo(12, 1));
-        final clock = tester.getRect(find.byKey(const Key('ride-clock')));
-        expect(clock.top, closeTo(12, 1));
-        for (final top in [rideMenu, clock, speedLimit]) {
-          expect(
-            top.bottom,
-            lessThan(band.top),
-            reason: 'the top row stays above the band in $size',
-          );
-        }
-
-        // Portrait chrome is one measured band whose height the camera reads to
-        // clamp its forward bias (#105). This is the absolute worst case - every
-        // surface live at once - and the number that must not creep up. The same
-        // scenario measured 0.809 before #125, 0.704 after it, and 0.573 once the
-        // group overview left the band (#133). It is 0.674 now that the ETA strip
-        // and the overview are back in it (#848): they sat over the road ahead
-        // before, and the band is what pays for getting them off it. Measured
-        // with the block test font, so it is the pessimistic figure; the ordinary
-        // riding case is asserted in its own test below.
-        expect(_bottomChromeFraction(tester, size), lessThan(0.70));
+        expect(miniMap.bottom, lessThanOrEqualTo(dock.top));
+        expect(leave.bottom, lessThanOrEqualTo(report.top));
+        // The dock is what the camera reads to clamp its forward bias (#105),
+        // and it is the same height however many alerts stand on it.
+        expect(_bottomChromeFraction(tester, size), lessThan(0.32));
       }
     }
 
@@ -5673,21 +5737,16 @@ void main() {
 
     await verifyLayout(landscape: false);
 
-    // Once a manual pan earns the portrait Follow me control, it belongs above
-    // the turn pane rather than covering the rider marker or road ahead.
+    // Once a manual pan earns the portrait Follow me control, it stands on the
+    // bottom surfaces rather than covering the road ahead.
     await tester.dragFrom(const Offset(190, 200), const Offset(0, 90));
     await tester.pumpAndSettle();
     final follow = tester.getRect(
       find.byKey(const Key('navigation-follow-button')),
     );
-    final guidance = tester.getRect(
-      find.byKey(const Key('navigation-guidance-banner')),
-    );
-    expect(
-      follow.bottom,
-      lessThanOrEqualTo(guidance.top),
-      reason: 'Follow me must be directly above the turn directions pane',
-    );
+    final dock = tester.getRect(find.byKey(const Key('ride-dock')));
+    expect(follow.bottom, lessThanOrEqualTo(dock.top));
+    expect(follow.height, greaterThanOrEqualTo(48));
     await tester.tap(find.byKey(const Key('navigation-follow-button')));
     await tester.pumpAndSettle();
 
@@ -5836,7 +5895,7 @@ void main() {
     expect(find.byKey(const Key('ride-completion-suggestion')), findsOneWidget);
   });
 
-  testWidgets('the arrival band stays inside the cap with the suggestion up', (
+  testWidgets('the arrival question leaves most of the map in view', (
     tester,
   ) async {
     // #380 moved the arrival question out of a modal and into the band, and the
@@ -5930,12 +5989,14 @@ void main() {
     await tester.pump(const Duration(milliseconds: 200));
     await tester.pumpAndSettle();
 
-    expect(find.byKey(const Key('ride-completion-suggestion')), findsOneWidget);
+    final suggestion = tester.getRect(
+      find.byKey(const Key('ride-completion-suggestion')),
+    );
+    final dock = tester.getRect(find.byKey(const Key('ride-dock')));
     final size = tester.view.physicalSize / tester.view.devicePixelRatio;
-    // 0.438 measured, against the 0.60 cap. The modal it replaces covered the
-    // whole viewport, so this is the number that matters: the arrival question
-    // now costs a rider less than half the screen instead of all of it.
-    expect(_bottomChromeFraction(tester, size), lessThan(0.60));
+    expect(suggestion.bottom, lessThanOrEqualTo(dock.top));
+    // The modal it replaced covered the whole viewport.
+    expect((size.height - suggestion.top) / size.height, lessThan(0.60));
 
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pump();
@@ -6034,8 +6095,8 @@ void main() {
     final size = tester.view.physicalSize / tester.view.devicePixelRatio;
     expect(find.byKey(const Key('navigation-guidance-banner')), findsOneWidget);
     final bottomChromeFraction = _bottomChromeFraction(tester, size);
-    // 0.38 before the ETA strip joined the band (#848), 0.442 with it.
-    expect(bottomChromeFraction, lessThan(0.46));
+    // 0.442 while the turn banner and the action stack shared the band.
+    expect(bottomChromeFraction, lessThan(0.32));
 
     // The camera zooms with speed, and the map was mounted at 13 m/s (#936).
     final townZoom = NavigationSpeedZoom.offsetFor(13);
@@ -6050,21 +6111,12 @@ void main() {
     // Positive bias means the camera is aimed up the road rather than behind the
     // rider, and the marker sits below the centre of the frame where #105 wants
     // it. The band no longer pushes it past the middle.
-    //
-    // Judged on the band a rider actually sees. The development basemap's badge
-    // is 44 pixels of band nobody ever has, and with the ETA strip in the band
-    // (#848) it is the difference between the marker sitting a pixel above the
-    // centre in this test and below it on a phone.
-    final riderBandFraction = _bottomChromeFractionWithoutDevelopmentBadge(
-      tester,
-      size,
-    );
     final riderPlan = NavigationCameraPlanner.plan(
       speedMetersPerSecond: 13,
       landscape: false,
       viewportHeightPixels: size.height,
       latitudeDegrees: 53,
-      bottomChromeFraction: riderBandFraction,
+      bottomChromeFraction: bottomChromeFraction,
     );
     expect(riderPlan.forwardBiasPixels, greaterThan(0));
     expect(riderPlan.riderViewportFraction, greaterThan(0.5));
@@ -6082,11 +6134,10 @@ void main() {
     expect(projectedViewport!.riderHorizontalViewportFraction, 0.5);
     expect(projectedViewport!.mapStyleUrl, isEmpty);
     expect(projectedViewport!.mapStyleJson, MapStyleRepository.fallbackStyle);
-    // The band still has to beat the one #125 started from: 431 pixels. The 342
-    // and 296 pixel bands that followed it were that small because the ETA and
-    // the group overview were floating over the road ahead (#848), which is the
-    // trade this change reverses - the road is clear and the band carries them.
-    for (final previousBand in [431.0]) {
+    // The band has to beat every one that came before it: 431 pixels when #125
+    // started, then 342 and 296 with the ETA floating over the road ahead, and
+    // 373 with it back in the band (#848).
+    for (final previousBand in [431.0, 373.0, 342.0, 296.0]) {
       final previous = NavigationCameraPlanner.plan(
         speedMetersPerSecond: 13,
         landscape: false,
@@ -6333,14 +6384,13 @@ void main() {
   );
 
   // #619. Reported from ride 723888: "the sos and other buttons somehow end up
-  // aligned to the middle of the screen" in landscape. The layout decides where
-  // the safety cluster goes by asking whether a mini-map exists, and the solo
-  // mini-map was `SizedBox.shrink()` — an invisible widget that answered yes.
-  // Every solo ride therefore reserved 240pt of corner for nothing and exiled
-  // SOS/LEAVE/REPORT to the middle of the map.
-  group('the landscape safety cluster anchors to what is actually drawn', () {
-    Future<Rect> clusterRect(
-      WidgetTester tester, {
+  // aligned to the middle of the screen" in landscape. The layout used to place
+  // them beside the group mini-map, and moved them when there was not one. They
+  // have a column of their own now, so who is riding cannot move them.
+  testWidgets('landscape targets do not move with the size of the group', (
+    tester,
+  ) async {
+    Future<Map<String, Rect>> targetRects({
       required List<MapOverlayMarker> riders,
       required int groupRiderCount,
     }) async {
@@ -6382,49 +6432,36 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      final rect = tester.getRect(
-        find.byKey(const Key('map-landscape-action-position')),
+      final rects = {
+        for (final key in const [
+          'emergency-alert-button',
+          'report-sighting-button',
+        ])
+          key: tester.getRect(find.byKey(Key(key))),
+      };
+      expect(
+        find.byKey(const Key('group-mini-map')),
+        riders.isEmpty ? findsNothing : findsOneWidget,
       );
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pump();
-      return rect;
+      return rects;
     }
 
-    testWidgets('a solo ride keeps SOS, LEAVE and REPORT in the corner', (
-      tester,
-    ) async {
-      final rect = await clusterRect(
-        tester,
-        riders: const [],
-        groupRiderCount: 1,
-      );
-      expect(
-        rect.left,
-        lessThan(120),
-        reason:
-            'no mini-map is drawn on a solo ride, so nothing may push the '
-            'safety cluster off its corner — mid-screen is where the road is',
-      );
-    });
-
-    testWidgets('a group ride sits the cluster beside the real mini-map', (
-      tester,
-    ) async {
-      final rect = await clusterRect(
-        tester,
-        riders: const [
-          MapOverlayMarker(
-            id: 'rider-alex',
-            point: GeoPoint(latitude: 51.47, longitude: -2.58),
-            label: 'Alex',
-          ),
-        ],
-        groupRiderCount: 2,
-      );
-      // The mini-map is genuinely there (two riders), so #533's layout holds:
-      // the cluster clears it to the right rather than stacking on top of it.
-      expect(rect.left, greaterThan(230));
-    });
+    final solo = await targetRects(riders: const [], groupRiderCount: 1);
+    final group = await targetRects(
+      riders: const [
+        MapOverlayMarker(
+          id: 'rider-alex',
+          point: GeoPoint(latitude: 51.47, longitude: -2.58),
+          label: 'Alex',
+        ),
+      ],
+      groupRiderCount: 2,
+    );
+    expect(group, solo);
+    expect(solo['report-sighting-button']!.left, lessThan(40));
+    expect(solo['emergency-alert-button']!.right, lessThan(874 / 2));
   });
 
   // #615. Ride 723888's rider followed a route for 48 minutes and could not
@@ -6581,7 +6618,7 @@ void main() {
     expect(find.byKey(const Key('emergency-alert-button')), findsOneWidget);
     expect(find.byKey(const Key('leave-ride-button')), findsOneWidget);
     expect(find.byKey(const Key('report-sighting-button')), findsOneWidget);
-    expect(find.text('GROUP RIDE PAUSED'), findsOneWidget);
+    expect(find.text('Group ride paused'), findsOneWidget);
 
     await tester.tap(find.byKey(const Key('leave-ride-button')));
     await tester.pump();
@@ -6614,7 +6651,7 @@ void main() {
     expect(find.byKey(const Key('emergency-alert-button')), findsOneWidget);
     expect(find.byKey(const Key('leave-ride-button')), findsOneWidget);
     expect(find.byKey(const Key('ride-menu-button')), findsOneWidget);
-    expect(find.text('GROUP RIDE PAUSED'), findsOneWidget);
+    expect(find.text('Group ride paused'), findsOneWidget);
     expect(find.byKey(const Key('navigation-guidance-banner')), findsNothing);
     // Not a nag: a route-less ride is a mode, not a state to prompt about.
     expect(find.text('Choose a route'), findsNothing);
@@ -6955,55 +6992,22 @@ void main() {
 
       final orientation = landscape ? 'landscape' : 'portrait';
       final idle = measure();
-      expect(find.text('ALERT'), findsOneWidget);
+      expect(find.text('SOS'), findsOneWidget);
 
       // The arrangement itself, which is the property the `Wrap` gave up: one
       // shape per orientation, and the same shape in every state.
       //
-      // Portrait stacks SOS over LEAVE with REPORT alongside. Landscape stacks
-      // all three vertically to keep the map clear across its lower edge.
+      // REPORT then SOS in one row, with LEAVE never between or beside them.
       void expectArrangement(Map<String, Rect> rects, String state) {
         final sos = rects['emergency-alert-button']!;
         final leave = rects['leave-ride-button']!;
         final report = rects['report-sighting-button']!;
-        if (landscape) {
-          expect(
-            sos.bottom,
-            lessThanOrEqualTo(leave.top),
-            reason: 'ALERT must sit above LEAVE in landscape/$state',
-          );
-          expect(
-            leave.bottom,
-            lessThanOrEqualTo(report.top),
-            reason: 'LEAVE must sit above REPORT in landscape/$state',
-          );
-          expect(
-            leave.left,
-            closeTo(sos.left, 0.01),
-            reason: 'landscape controls must share one left edge in $state',
-          );
-          expect(
-            report.left,
-            closeTo(sos.left, 0.01),
-            reason: 'REPORT must stay in the landscape stack in $state',
-          );
-        } else {
-          expect(
-            sos.bottom,
-            lessThanOrEqualTo(leave.top),
-            reason: 'SOS must stay above LEAVE in portrait/$state',
-          );
-          expect(
-            report.left,
-            greaterThanOrEqualTo(sos.right),
-            reason: 'REPORT must stay beside the pair in portrait/$state',
-          );
-          expect(
-            report.bottom,
-            closeTo(leave.bottom, 0.01),
-            reason: 'REPORT must share the run in portrait/$state',
-          );
-        }
+        final where = '$orientation/$state';
+        expect(sos.left, greaterThan(report.right), reason: where);
+        expect(sos.top, closeTo(report.top, 0.01), reason: where);
+        expect(sos.bottom, closeTo(report.bottom, 0.01), reason: where);
+        expect(leave.overlaps(sos.inflate(7.99)), isFalse, reason: where);
+        expect(leave.overlaps(report.inflate(7.99)), isFalse, reason: where);
         // Glove-sized in every state and both orientations, whatever the labels
         // had to give up to fit (#142).
         for (final entry in rects.entries) {
@@ -7026,7 +7030,7 @@ void main() {
       );
       expect(
         tester
-            .widget<FloatingActionButton>(
+            .widget<RideDockTarget>(
               find.byKey(const Key('emergency-alert-button')),
             )
             .onPressed,
@@ -7036,7 +7040,7 @@ void main() {
 
       sending.complete();
       await tester.pumpAndSettle();
-      expect(find.text('ALERT SENT'), findsOneWidget);
+      expect(find.text('SOS sent'), findsOneWidget);
       expect(
         measure(),
         idle,
@@ -7107,7 +7111,7 @@ void main() {
 
     await tester.pumpWidget(screen(paused: true));
     await tester.pumpAndSettle();
-    expect(find.text('GROUP RIDE PAUSED'), findsOneWidget);
+    expect(find.text('Group ride paused'), findsOneWidget);
     expect(
       {
         for (final key in const [
@@ -7418,7 +7422,7 @@ void main() {
 
     await tester.tap(find.byKey(const Key('emergency-alert-button')));
     await tester.pumpAndSettle();
-    expect(find.text('ALERT SENT'), findsOneWidget);
+    expect(find.text('SOS sent'), findsOneWidget);
     final sent = tester.getRect(
       find.byKey(const Key('emergency-alert-button')),
     );
@@ -7436,7 +7440,7 @@ void main() {
     ];
     await tester.pumpAndSettle();
 
-    expect(find.text('ALERT SEEN'), findsOneWidget);
+    expect(find.text('SOS seen'), findsOneWidget);
     expect(
       tester.getRect(find.byKey(const Key('emergency-alert-button'))),
       sent,
@@ -7540,7 +7544,8 @@ void main() {
     expect(find.text('Cal says the route is blocked'), findsOneWidget);
     expect(
       tester.widget<Text>(find.byKey(const Key('quick-message-detail'))).data,
-      endsWith('+2 more'),
+      // First, so a long message cannot push the count off the end.
+      startsWith('+2 more'),
     );
   });
 
@@ -7719,11 +7724,9 @@ void main() {
           reason: 'the alert crosses the centre column in $orientation',
         );
       } else {
-        // The absolute worst case for #105's forward bias: every persistent
-        // surface plus an unacknowledged alert. Reported in the PR; acknowledging
-        // is one target away and hands the space straight back.
-        // 0.65 before the ETA strip and the overview joined the band (#848).
-        expect(_bottomChromeFraction(tester, size), lessThan(0.70));
+        // The camera frames the rider above the dock, so an alert standing on it
+        // must not change what the camera measures (#105).
+        expect(_bottomChromeFraction(tester, size), lessThan(0.32));
       }
 
       await tester.pumpWidget(const SizedBox.shrink());
@@ -7738,7 +7741,7 @@ void main() {
   // actions on top of this AppBar, in the same corner of the same safe area,
   // from a different widget tree. Both were drawn; only the later one could be
   // tapped, so the layer menu sat under the settings button.
-  group('the top band has one owner', () {
+  group('Free Roam has one bar', () {
     Future<void> pumpWithChrome(
       WidgetTester tester, {
       required bool hosted,
@@ -7809,51 +7812,43 @@ void main() {
       await tester.pumpAndSettle();
     }
 
-    testWidgets('every control in the corner is separately hittable', (
-      tester,
-    ) async {
-      await pumpWithChrome(tester, hosted: true);
+    testWidgets('every control in the bar is separately hittable, and at the '
+        'bottom where a thumb is', (tester) async {
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      for (final size in const [Size(390, 844), Size(844, 390)]) {
+        tester.view.physicalSize = size;
+        await pumpWithChrome(tester, hosted: true);
 
-      final rects = <String, Rect>{
-        'layer menu': tester.getRect(
-          find.byKey(const Key('map-layer-actions')),
-        ),
-        'emergency info': tester.getRect(
-          find.byKey(const Key('host-emergency')),
-        ),
-        'settings': tester.getRect(find.byKey(const Key('host-settings'))),
-        'search field': tester.getRect(find.text('Where to?')),
-      };
-      for (final a in rects.entries) {
-        for (final b in rects.entries) {
-          if (a.key == b.key) continue;
+        final rects = <String, Rect>{
+          'search field': tester.getRect(find.text('Where to?')),
+          'emergency info': tester.getRect(
+            find.byKey(const Key('host-emergency')),
+          ),
+          'settings': tester.getRect(find.byKey(const Key('host-settings'))),
+          'menu': tester.getRect(find.byKey(const Key('map-layer-actions'))),
+        };
+        // Reading order, menu last: an unlabelled menu in the middle of the row
+        // was reported as the menu having been removed (#606).
+        final entries = rects.entries.toList(growable: false);
+        for (var index = 1; index < entries.length; index += 1) {
           expect(
-            a.value.overlaps(b.value),
-            isFalse,
-            reason: '${a.key} ${a.value} overlaps ${b.key} ${b.value}',
+            entries[index].value.left,
+            greaterThanOrEqualTo(entries[index - 1].value.right),
+            reason: '${entries[index].key} in $size',
           );
         }
-      }
-    });
-
-    testWidgets('the layer menu is the last thing in the row (#606)', (
-      tester,
-    ) async {
-      await pumpWithChrome(tester, hosted: true);
-
-      // Not whether it is there — #572 settled that. Where it is. With a host
-      // sharing the row every one of the map's own icons is gated off, so a
-      // menu built before the host's actions comes out *first*: an unlabelled
-      // `...` between the search field and Join. That was reported from build
-      // 67 as the menu having been removed, which is what an unfindable
-      // control is (#306).
-      final menu = tester.getCenter(find.byKey(const Key('map-layer-actions')));
-      for (final host in ['host-emergency', 'host-settings']) {
-        expect(
-          menu.dx,
-          greaterThan(tester.getCenter(find.byKey(Key(host))).dx),
-          reason: 'the menu belongs after $host, at the end of the row',
-        );
+        for (final entry in entries) {
+          expect(
+            entry.value.top,
+            greaterThan(size.height * 0.75),
+            reason: '${entry.key} is out of reach in $size',
+          );
+        }
+        expect(find.text('Menu'), findsOneWidget, reason: '#306');
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pump();
       }
     });
 
@@ -7865,12 +7860,10 @@ void main() {
       await tester.tap(find.byKey(const Key('map-layer-actions')));
       await tester.pumpAndSettle();
 
-      expect(find.text('Motorcycle discovery layers'), findsOneWidget);
+      expect(find.text('Map layers'), findsOneWidget);
     });
 
-    testWidgets('host secondary actions use the existing top overflow', (
-      tester,
-    ) async {
+    testWidgets('host secondary actions are in the menu', (tester) async {
       var opened = 0;
       await pumpWithChrome(tester, hosted: true, onMore: () => opened += 1);
 
@@ -7906,7 +7899,7 @@ void main() {
       expect(opened, 1);
     });
 
-    testWidgets('Ride library is direct in the top overflow', (tester) async {
+    testWidgets('Ride library is direct in the menu', (tester) async {
       var opened = 0;
       await pumpWithChrome(
         tester,
@@ -7924,38 +7917,40 @@ void main() {
       expect(opened, 1);
     });
 
-    testWidgets('free-roam navigation keeps More at the top in both layouts', (
-      tester,
-    ) async {
-      tester.view.devicePixelRatio = 1;
-      addTearDown(tester.view.resetPhysicalSize);
-      addTearDown(tester.view.resetDevicePixelRatio);
-      var opened = 0;
+    testWidgets(
+      'free-roam navigation keeps the menu in the dock in both layouts',
+      (tester) async {
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+        var opened = 0;
 
-      for (final size in const [Size(390, 844), Size(844, 390)]) {
-        tester.view.physicalSize = size;
-        await pumpWithChrome(
-          tester,
-          hosted: true,
-          navigating: true,
-          onMore: () => opened += 1,
-        );
+        for (final size in const [Size(390, 844), Size(844, 390)]) {
+          tester.view.physicalSize = size;
+          await pumpWithChrome(
+            tester,
+            hosted: true,
+            navigating: true,
+            onMore: () => opened += 1,
+          );
 
-        expect(find.byType(AppBar), findsNothing, reason: '$size');
-        final menu = find.byKey(const Key('ride-menu-button'));
-        expect(menu, findsOneWidget, reason: '$size');
-        expect(find.byTooltip('More'), findsOneWidget, reason: '$size');
-        final rect = tester.getRect(menu);
-        final inset = size.width > size.height ? 10.0 : 12.0;
-        expect(rect.left, closeTo(inset, 1), reason: '$size');
-        expect(rect.top, closeTo(inset, 1), reason: '$size');
+          expect(find.byType(AppBar), findsNothing, reason: '$size');
+          final menu = find.byKey(const Key('ride-menu-button'));
+          expect(menu, findsOneWidget, reason: '$size');
+          final dock = tester.getRect(find.byKey(const Key('ride-dock')));
+          final rect = tester.getRect(menu);
+          expect(dock.contains(rect.center), isTrue, reason: '$size');
+          expect(rect.shortestSide, greaterThanOrEqualTo(48), reason: '$size');
 
-        await tester.tap(menu);
-        await tester.pump();
-      }
+          await tester.tap(menu);
+          await tester.pumpAndSettle();
+          await tester.tap(find.byKey(const Key('home-more-actions')));
+          await tester.pumpAndSettle();
+        }
 
-      expect(opened, 2);
-    });
+        expect(opened, 2);
+      },
+    );
 
     testWidgets(
       'navigation retains the flat Settings action in both layouts (#306)',
@@ -8010,19 +8005,16 @@ void main() {
     testWidgets('a map with no host still owns its own title and actions', (
       tester,
     ) async {
-      // Asserted on a *started* ride since #579. The rule this protects — the
-      // host-chrome mechanism does not leak into a map that supplied none — is
-      // unchanged. What changed is what an unstarted editable map puts in the
-      // title: it now renders the same destination field free roam does,
-      // rather than a plain title plus an `add_road` button, which is the
-      // colocation #579 asked for. The unstarted case is asserted in "the way
-      // to a destination is in one place" below.
+      // The host-chrome mechanism does not leak into a map that supplied none:
+      // it gets a menu of its own, in words, and no search field.
       await pumpWithChrome(tester, hosted: false, started: true);
 
-      expect(find.text('Navigation'), findsOneWidget);
-      expect(find.byKey(const Key('map-destination-search')), findsNothing);
-      expect(find.byTooltip('Import GPX route'), findsOneWidget);
-      expect(find.byTooltip('Fit route'), findsOneWidget);
+      expect(find.text('Map menu'), findsOneWidget);
+      expect(find.text('Where to?'), findsNothing);
+      await tester.tap(find.byKey(const Key('map-layer-actions')));
+      await tester.pumpAndSettle();
+      expect(find.text('Import GPX route'), findsOneWidget);
+      expect(find.text('Map layers'), findsOneWidget);
     });
   });
 
@@ -8077,10 +8069,14 @@ void main() {
         'roam does', (tester) async {
       await pumpMap(tester, started: false);
 
-      expect(find.byKey(const Key('map-destination-search')), findsOneWidget);
-      expect(find.text('Where to?'), findsOneWidget);
-      // The icon button was the same control in a different place.
-      expect(find.byTooltip('Plan a destination'), findsNothing);
+      // One question on the screen, and one more way to it in the menu.
+      expect(
+        find.byKey(const Key('plan-destination-empty-button')),
+        findsOneWidget,
+      );
+      await tester.tap(find.byKey(const Key('map-layer-actions')));
+      await tester.pumpAndSettle();
+      expect(find.text('Plan a destination'), findsOneWidget);
     });
 
     testWidgets('free roam keeps its own field rather than getting two', (
@@ -8094,7 +8090,7 @@ void main() {
       );
 
       expect(find.text('Host field'), findsOneWidget);
-      expect(find.byKey(const Key('map-destination-search')), findsNothing);
+      expect(find.text('Where to?'), findsNothing);
     });
 
     testWidgets('a circular-route request opens the map planner once', (
@@ -8209,11 +8205,12 @@ void main() {
         circularRideRequestToken: Object(),
       );
 
+      await tester.ensureVisible(
+        find.byKey(const Key('circular-direction-NW')),
+      );
+      await tester.pumpAndSettle();
       await tester.tap(find.byKey(const Key('circular-direction-NW')));
       await tester.enterText(find.byKey(const Key('circular-distance')), '100');
-      await tester.ensureVisible(
-        find.byKey(const Key('generate-circular-ride')),
-      );
       await tester.tap(find.byKey(const Key('generate-circular-ride')));
       await tester.pumpAndSettle();
 
@@ -8411,10 +8408,8 @@ void main() {
       );
     });
 
-    testWidgets('a chosen route keeps its name in the title', (tester) async {
-      // The field replaces the title only while there is nothing to name.
-      // Once a route is loaded its name is the more useful thing to show, and
-      // this is the only place it appears on this surface.
+    testWidgets('a chosen route is named in the menu', (tester) async {
+      // Nothing else on a map that is not being navigated says which it is.
       SharedPreferences.setMockInitialValues({});
       final directory = Directory.systemTemp.createTempSync('named-route');
       addTearDown(() => directory.deleteSync(recursive: true));
@@ -8442,18 +8437,20 @@ void main() {
       );
       await tester.pumpAndSettle();
 
+      await tester.tap(find.byKey(const Key('map-layer-actions')));
+      await tester.pumpAndSettle();
       expect(find.text('Sunday loop'), findsOneWidget);
-      expect(find.byKey(const Key('map-destination-search')), findsNothing);
+      expect(find.text('Show the whole route'), findsOneWidget);
     });
 
-    testWidgets('a started ride shows the route, not a search field', (
+    testWidgets('a started ride is not asked where it is going', (
       tester,
     ) async {
       // The riding chrome is settled and is not what this changes.
       await pumpMap(tester, started: true);
 
-      expect(find.byKey(const Key('map-destination-search')), findsNothing);
-      expect(find.text('Navigation'), findsOneWidget);
+      expect(find.text('Where to?'), findsNothing);
+      expect(find.text('Choose a route'), findsNothing);
     });
 
     testWidgets('a follower is not offered a way to change the route', (
@@ -8461,8 +8458,11 @@ void main() {
     ) async {
       await pumpMap(tester, started: false, authority: RouteAuthority.follower);
 
-      expect(find.byKey(const Key('map-destination-search')), findsNothing);
-      expect(find.byTooltip('Plan a destination'), findsNothing);
+      await tester.tap(find.byKey(const Key('map-layer-actions')));
+      await tester.pumpAndSettle();
+      expect(find.text('Plan a destination'), findsNothing);
+      expect(find.text('Import GPX route'), findsNothing);
+      expect(find.text('Remove route'), findsNothing);
     });
   });
 
@@ -8515,8 +8515,6 @@ void main() {
       );
 
       expect(find.byKey(const Key('ride-clock-position')), findsOneWidget);
-      // The destination field gives way to the route once you are going.
-      expect(find.byKey(const Key('map-destination-search')), findsNothing);
       expect(find.text('Choose a route'), findsNothing);
     });
 
@@ -8524,7 +8522,11 @@ void main() {
       await pumpMap(tester, started: false, navigating: false);
 
       expect(find.byKey(const Key('ride-clock-position')), findsNothing);
-      expect(find.byKey(const Key('map-destination-search')), findsOneWidget);
+      expect(find.byKey(const Key('ride-dock')), findsNothing);
+      expect(
+        find.byKey(const Key('plan-destination-empty-button')),
+        findsOneWidget,
+      );
     });
 
     testWidgets('omitting it follows the ride, as every caller meant before', (
@@ -8799,11 +8801,6 @@ void main() {
         find.byKey(const Key('plan-destination-empty-button')),
         findsOneWidget,
       );
-      // Was `byTooltip('Plan a destination')` until #579. The intent is
-      // unchanged — this surface offers a way to a destination rather than
-      // telling a solo rider to wait for a leader — but the affordance moved
-      // into the title slot so it sits where free roam's does.
-      expect(find.byKey(const Key('map-destination-search')), findsOneWidget);
     });
 
     testWidgets('a follower is still told the leader owns the group route', (
@@ -8889,7 +8886,7 @@ void main() {
           )
           .onTap!();
       await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const Key('route-via-biker-cafe-nearby')));
+      await tester.tap(find.byKey(const Key('place-navigate')));
       await tester.pumpAndSettle();
       return routing;
     }
@@ -9106,22 +9103,6 @@ RideQuickMessageAlert _quickMessageAlert({
 double _bottomChromeFraction(WidgetTester tester, Size size) =>
     (tester.getRect(find.byKey(portraitBottomChromeKey)).height + 12) /
     size.height;
-
-/// [_bottomChromeFraction] without the development basemap's badge, which no
-/// rider ever sees: the band as a phone with a configured map draws it.
-double _bottomChromeFractionWithoutDevelopmentBadge(
-  WidgetTester tester,
-  Size size,
-) {
-  final badge = find.byKey(const Key('basemap-status-badge'));
-  final badgeBand = badge.evaluate().isEmpty
-      ? 0.0
-      : tester.getSize(badge).height + 8;
-  return (tester.getRect(find.byKey(portraitBottomChromeKey)).height +
-          12 -
-          badgeBand) /
-      size.height;
-}
 
 class _NoFileSource implements GpxImportSource {
   const _NoFileSource();

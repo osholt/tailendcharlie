@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../app/tec_theme.dart';
 import '../../controllers/test_control_controller.dart';
 import '../../services/test_control_configuration.dart';
 
@@ -42,21 +43,32 @@ class TestControlSection extends StatelessWidget {
             margin: const EdgeInsets.only(top: 20),
             padding: const EdgeInsets.all(16),
             decoration: BoxDecoration(
-              color: const Color(0xFF3A2F16),
-              borderRadius: BorderRadius.circular(14),
-              border: Border.all(color: const Color(0xFFE0B341)),
+              color: TecColors.surface2,
+              borderRadius: BorderRadius.circular(TecRadius.card),
             ),
-            child: Text(
-              'Field test control is switched on but no access token is set, so '
-              'nothing is being served and nothing can reach this phone.\n\n'
-              'Set a token of at least '
-              '${TestControlController.minimumTokenLength} characters in the iOS '
-              'Settings app under Tail End Charlie → Field test control, or turn '
-              'the switch off.',
-              style: theme.textTheme.bodyMedium?.copyWith(
-                color: const Color(0xFFF6E6BE),
-                height: 1.45,
-              ),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Icon(
+                  Icons.warning_amber_rounded,
+                  color: TecColors.caution,
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Text(
+                    'Field test control is switched on but no access token is set, so '
+                    'nothing is being served and nothing can reach this phone.\n\n'
+                    'Set a token of at least '
+                    '${TestControlController.minimumTokenLength} characters in the iOS '
+                    'Settings app under Tail End Charlie → Field test control, or turn '
+                    'the switch off.',
+                    style: theme.textTheme.bodyMedium?.copyWith(
+                      color: TecColors.text,
+                      height: 1.45,
+                    ),
+                  ),
+                ),
+              ],
             ),
           );
         }
@@ -66,9 +78,8 @@ class TestControlSection extends StatelessWidget {
           margin: const EdgeInsets.only(top: 20),
           padding: const EdgeInsets.all(16),
           decoration: BoxDecoration(
-            color: const Color(0xFF4A1520),
-            borderRadius: BorderRadius.circular(14),
-            border: Border.all(color: const Color(0xFFFF7F98)),
+            color: TecColors.surface2,
+            borderRadius: BorderRadius.circular(TecRadius.card),
           ),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -77,14 +88,14 @@ class TestControlSection extends StatelessWidget {
                 children: [
                   const Icon(
                     Icons.warning_amber_rounded,
-                    color: Color(0xFFFFD3DB),
+                    color: TecColors.dangerText,
                   ),
                   const SizedBox(width: 10),
                   Expanded(
                     child: Text(
                       'Another machine can control this app',
                       style: theme.textTheme.titleMedium?.copyWith(
-                        color: const Color(0xFFFFF5F6),
+                        color: TecColors.dangerText,
                       ),
                     ),
                   ),
@@ -100,7 +111,7 @@ class TestControlSection extends StatelessWidget {
                 'Turn this off in the iOS Settings app under Tail End Charlie '
                 '→ Field test control.',
                 style: theme.textTheme.bodyMedium?.copyWith(
-                  color: const Color(0xFFFFD3DB),
+                  color: TecColors.text,
                   height: 1.45,
                 ),
               ),
@@ -115,7 +126,7 @@ class TestControlSection extends StatelessWidget {
                 '${TestControlConfiguration.defaultIdleTimeout.inMinutes} minutes '
                 'of no activity.',
                 style: theme.textTheme.bodySmall?.copyWith(
-                  color: const Color(0xFFE9A8B6),
+                  color: TecColors.textMuted,
                 ),
               ),
             ],

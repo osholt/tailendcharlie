@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../app/tec_theme.dart';
 import '../../controllers/foreground_location_controller.dart';
 import '../../controllers/situational_awareness_controller.dart';
 import '../../domain/hazard.dart';
@@ -79,7 +80,7 @@ class SituationalAwarenessScreen extends StatelessWidget {
               ],
               const SizedBox(height: 20),
               _SectionHeader(
-                title: 'ROAD ALERTS',
+                title: 'Road alerts',
                 action: FilledButton.icon(
                   key: const Key('report-hazard-button'),
                   onPressed: controller.busy
@@ -120,7 +121,7 @@ class SituationalAwarenessScreen extends StatelessWidget {
               ],
               if (controller.routeAlerts.isNotEmpty) ...[
                 const SizedBox(height: 20),
-                const _SectionHeader(title: 'RIDERS NEEDING ATTENTION'),
+                const _SectionHeader(title: 'Riders needing attention'),
                 const SizedBox(height: 10),
                 ...controller.routeAlerts.map((alert) {
                   return Padding(
@@ -309,7 +310,7 @@ class ForegroundLocationCard extends StatelessWidget {
                     const SizedBox(height: 3),
                     Text(
                       status.message,
-                      style: const TextStyle(color: Color(0xFF9CA7B5)),
+                      style: const TextStyle(color: TecColors.textMuted),
                     ),
                   ],
                 ),
@@ -586,7 +587,7 @@ class _RouteStatusCard extends StatelessWidget {
                     urgent.isEmpty
                         ? 'Check the rider shown below.'
                         : 'The ride coordinator may need to respond.',
-                    style: const TextStyle(color: Color(0xFF9CA7B5)),
+                    style: const TextStyle(color: TecColors.textMuted),
                   ),
                 if (rejoinGuidance case final guidance?) ...[
                   const SizedBox(height: 8),
@@ -620,13 +621,7 @@ class _SectionHeader extends StatelessWidget {
   Widget build(BuildContext context) => Row(
     children: [
       Expanded(
-        child: Text(
-          title,
-          style: Theme.of(context).textTheme.labelLarge?.copyWith(
-            color: const Color(0xFF8D98A7),
-            letterSpacing: 1.1,
-          ),
-        ),
+        child: Text(title, style: Theme.of(context).textTheme.titleMedium),
       ),
       ?action,
     ],
@@ -661,7 +656,10 @@ class _EmptyCard extends StatelessWidget {
                   style: const TextStyle(fontWeight: FontWeight.w700),
                 ),
                 const SizedBox(height: 3),
-                Text(detail, style: const TextStyle(color: Color(0xFF9CA7B5))),
+                Text(
+                  detail,
+                  style: const TextStyle(color: TecColors.textMuted),
+                ),
               ],
             ),
           ),

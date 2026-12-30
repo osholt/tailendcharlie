@@ -1,0 +1,135 @@
+{
+  "source": "Valhalla motorcycle navigation steps for the Ronda to Grazalema route in Andalucía, right-hand traffic confirmed for Spain",
+  "maneuvers": [
+    {
+      "type": "turn",
+      "modifier": "left",
+      "name": "Avenida de Andalucía",
+      "latitude": 36.747771,
+      "longitude": -5.162333,
+      "drivingSide": "right",
+      "trafficSideConfirmed": true
+    },
+    {
+      "type": "turn",
+      "modifier": "right",
+      "name": "Avenida Victoria",
+      "latitude": 36.747063,
+      "longitude": -5.163763,
+      "drivingSide": "right",
+      "trafficSideConfirmed": true
+    },
+    {
+      "type": "turn",
+      "modifier": "right",
+      "name": "Calle Sevilla",
+      "latitude": 36.747539,
+      "longitude": -5.167998,
+      "drivingSide": "right",
+      "trafficSideConfirmed": true
+    },
+    {
+      "type": "roundabout",
+      "modifier": "right",
+      "exitNumber": 1,
+      "latitude": 36.754506,
+      "longitude": -5.172367,
+      "drivingSide": "right",
+      "trafficSideConfirmed": true,
+      "bearingBeforeDegrees": 258.6
+    },
+    {
+      "type": "exit roundabout",
+      "modifier": "right",
+      "latitude": 36.754515,
+      "longitude": -5.172389,
+      "drivingSide": "right",
+      "trafficSideConfirmed": true,
+      "bearingAfterDegrees": 342.5
+    },
+    {
+      "type": "roundabout",
+      "modifier": "sharp left",
+      "exitNumber": 2,
+      "latitude": 36.755304,
+      "longitude": -5.17233,
+      "drivingSide": "right",
+      "trafficSideConfirmed": true,
+      "bearingBeforeDegrees": 21.5
+    },
+    {
+      "type": "exit roundabout",
+      "modifier": "sharp left",
+      "latitude": 36.755534,
+      "longitude": -5.172647,
+      "drivingSide": "right",
+      "trafficSideConfirmed": true,
+      "bearingAfterDegrees": 237.9
+    },
+    {
+      "type": "turn",
+      "modifier": "slight right",
+      "name": "Carretera de Algodonales a Ronda",
+      "ref": "A-374",
+      "latitude": 36.755012,
+      "longitude": -5.175214,
+      "drivingSide": "right",
+      "trafficSideConfirmed": true
+    },
+    {
+      "type": "turn",
+      "modifier": "slight left",
+      "latitude": 36.786539,
+      "longitude": -5.261664,
+      "drivingSide": "right",
+      "trafficSideConfirmed": true
+    },
+    {
+      "type": "on ramp",
+      "modifier": "left",
+      "name": "Carretera de Arcos de la Frontera a Ronda por Grazalema",
+      "ref": "A-372",
+      "latitude": 36.786697,
+      "longitude": -5.261981,
+      "drivingSide": "right",
+      "trafficSideConfirmed": true
+    },
+    {
+      "type": "turn",
+      "modifier": "left",
+      "name": "Carretera de Arcos de la Frontera a Ronda por Grazalema",
+      "ref": "A-372",
+      "latitude": 36.789408,
+      "longitude": -5.27476,
+      "drivingSide": "right",
+      "trafficSideConfirmed": true
+    },
+    {
+      "type": "turn",
+      "modifier": "right",
+      "ref": "A-372",
+      "latitude": 36.752721,
+      "longitude": -5.349682,
+      "drivingSide": "right",
+      "trafficSideConfirmed": true
+    },
+    {
+      "type": "turn",
+      "modifier": "right",
+      "name": "Calle Doctor Mateos Gago",
+      "latitude": 36.75911,
+      "longitude": -5.36649,
+      "drivingSide": "right",
+      "trafficSideConfirmed": true
+    },
+    {
+      "type": "turn",
+      "modifier": "slight right",
+      "name": "Calle José María Jiménez",
+      "latitude": 36.758733,
+      "longitude": -5.3664,
+      "drivingSide": "right",
+      "trafficSideConfirmed": true
+    }
+  ]
+}

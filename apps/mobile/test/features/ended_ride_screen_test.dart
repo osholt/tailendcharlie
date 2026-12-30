@@ -124,28 +124,30 @@ void main() {
 
     expect(find.byKey(const Key('reopen-ended-ride-button')), findsNothing);
     // The way out is still there; only the resume is withheld.
-    expect(find.byKey(const Key('leave-ended-ride-button')), findsOneWidget);
+    expect(
+      find.byKey(const Key('leave-ended-ride-screen-button')),
+      findsOneWidget,
+    );
   });
 
   // #207: this screen replaces the whole app, so without an exit of its own the
   // only way off it was to file the ride and stop relay recovery.
-  testWidgets('offers two exits that give nothing up', (tester) async {
+  testWidgets('offers a single clean exit that gives nothing up', (
+    tester,
+  ) async {
     await pumpScreen(tester);
 
-    for (final exit in [
-      const Key('leave-ended-ride-button'),
-      const Key('leave-ended-ride-screen-button'),
-    ]) {
-      controller.reopenEndedRide();
-      expect(controller.endedRideSetAside, isFalse);
+    expect(find.byKey(const Key('leave-ended-ride-button')), findsNothing);
+    const exit = Key('leave-ended-ride-screen-button');
+    controller.reopenEndedRide();
+    expect(controller.endedRideSetAside, isFalse);
 
-      await tester.tap(find.byKey(exit));
-      await tester.pump();
+    await tester.tap(find.byKey(exit));
+    await tester.pump();
 
-      expect(controller.endedRideSetAside, isTrue, reason: '$exit');
-      expect(controller.hasActiveRide, isTrue);
-      expect(controller.rideEnded, isTrue);
-    }
+    expect(controller.endedRideSetAside, isTrue, reason: '$exit');
+    expect(controller.hasActiveRide, isTrue);
+    expect(controller.rideEnded, isTrue);
   });
 
   // #849: the group's alerts, listed where a rider lands when the ride is over,
@@ -387,6 +389,8 @@ void main() {
       now = now.add(const Duration(minutes: 5));
 
       await pumpWithEvidence(tester);
+      await tester.tap(find.byKey(const Key('sync-relay-details')));
+      await tester.pumpAndSettle();
 
       expect(find.byKey(const Key('bluetooth-verdict-card')), findsOneWidget);
       expect(
@@ -408,6 +412,8 @@ void main() {
       );
 
       await pumpWithEvidence(tester);
+      await tester.tap(find.byKey(const Key('sync-relay-details')));
+      await tester.pumpAndSettle();
 
       expect(
         verdictText(tester),
@@ -430,6 +436,8 @@ void main() {
       );
 
       await pumpWithEvidence(tester);
+      await tester.tap(find.byKey(const Key('sync-relay-details')));
+      await tester.pumpAndSettle();
 
       expect(verdictText(tester), contains('Bluetooth peer-to-peer worked'));
       expect(verdictText(tester), contains('live positions'));

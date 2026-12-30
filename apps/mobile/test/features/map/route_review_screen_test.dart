@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:ride_relay/app/tec_theme.dart';
 import 'package:ride_relay/domain/distance_unit.dart';
 import 'package:ride_relay/domain/imported_route.dart';
 import 'package:ride_relay/features/map/route_review_screen.dart';
@@ -60,6 +61,64 @@ void main() {
     expect(find.text('80 mi north-west circular ride'), findsOneWidget);
   });
 
+  testWidgets('a ride with no markers is told nothing about them', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        home: RouteReviewScreen(
+          route: _route(0.02),
+          distanceUnit: DistanceUnit.miles,
+          basemapConfiguration: const BasemapConfiguration(),
+        ),
+      ),
+    );
+    await tester.pump();
+    expect(find.textContaining('likely marker'), findsNothing);
+    expect(find.textContaining('geometry'), findsNothing);
+    expect(find.textContaining('°/km'), findsNothing);
+  });
+
+  testWidgets('held sideways the map and the details are side by side', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    for (final (size, axis) in [
+      (const Size(844, 390), Axis.horizontal),
+      (const Size(390, 844), Axis.vertical),
+    ]) {
+      tester.view.physicalSize = size;
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: tecTheme(),
+          home: RouteReviewScreen(
+            route: _route(0.02),
+            distanceUnit: DistanceUnit.miles,
+            basemapConfiguration: const BasemapConfiguration(),
+          ),
+        ),
+      );
+      await tester.pump();
+      expect(
+        tester
+            .widget<Flex>(find.byKey(const Key('route-review-body')))
+            .direction,
+        axis,
+      );
+      expect(
+        tester.getSize(find.byType(FlutterMap)).height,
+        greaterThan(size.height / 4),
+      );
+      expect(
+        find.byKey(const Key('confirm-reviewed-route')).hitTestable(),
+        findsOneWidget,
+      );
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    }
+  });
+
   testWidgets('Another replaces the route without closing the review', (
     tester,
   ) async {
@@ -86,7 +145,7 @@ void main() {
     expect(find.text('Creating…'), findsOneWidget);
     expect(
       tester
-          .widget<TextButton>(find.byKey(const Key('confirm-reviewed-route')))
+          .widget<FilledButton>(find.byKey(const Key('confirm-reviewed-route')))
           .onPressed,
       isNull,
     );
@@ -147,7 +206,13 @@ void main() {
 
     final confirm = find.byKey(const Key('confirm-reviewed-route'));
     expect(confirm, findsOneWidget);
-    expect(tester.getTopLeft(confirm).dy, lessThan(120));
+    // Pinned to the bottom of the screen, outside the list.
+    final screen = tester.view.physicalSize / tester.view.devicePixelRatio;
+    expect(tester.getRect(confirm).bottom, lessThanOrEqualTo(screen.height));
+    expect(
+      find.ancestor(of: confirm, matching: find.byType(Scrollable)),
+      findsNothing,
+    );
     expect(find.text('Route points (102)'), findsOneWidget);
     expect(
       find.byKey(const Key('route-review-waypoint-0')),
@@ -685,6 +750,80 @@ void main() {
         findsNothing,
       );
     });
+  });
+
+  group('route review polish', () {
+    testWidgets(
+      'surfaces distance, duration and twistiness above the fold, pads right '
+      'edge of map bounds, and removes redundant bottom Cancel button',
+      (tester) async {
+        RouteReviewAction? action;
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: tecTheme(),
+            home: Builder(
+              builder: (context) => Scaffold(
+                body: TextButton(
+                  onPressed: () async {
+                    action = await RouteReviewScreen.show(
+                      context,
+                      route: _route(0.05),
+                      distanceUnit: DistanceUnit.miles,
+                      basemapConfiguration: const BasemapConfiguration(),
+                      distanceMeters: 24500,
+                      duration: const Duration(minutes: 35),
+                    );
+                  },
+                  child: const Text('open'),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.tap(find.text('open'));
+        await tester.pumpAndSettle();
+
+        final strip = find.byKey(const Key('route-review-summary-strip'));
+        expect(strip, findsOneWidget);
+        expect(
+          find.descendant(of: strip, matching: find.text('15.2 mi')),
+          findsOneWidget,
+        );
+        expect(
+          find.descendant(of: strip, matching: find.text('35 min')),
+          findsOneWidget,
+        );
+        // One big button at the bottom, under the figures it depends on.
+        final confirm = tester.getRect(
+          find.byKey(const Key('confirm-reviewed-route')),
+        );
+        final screen = tester.view.physicalSize / tester.view.devicePixelRatio;
+        expect(confirm.height, greaterThanOrEqualTo(56));
+        expect(confirm.top, greaterThan(screen.height * 0.75));
+        // Right-edge bounds padding clears the floating - zoom button.
+        expect(
+          routeReviewMapFitPadding.right,
+          greaterThan(routeReviewMapFitPadding.left),
+        );
+        final map = tester.widget<FlutterMap>(
+          find.byKey(const Key('route-review-map')),
+        );
+        expect(
+          map.options.initialCameraFit,
+          isA<CameraFit>().having(
+            (fit) => (fit as dynamic).padding,
+            'padding',
+            routeReviewMapFitPadding,
+          ),
+        );
+
+        // Redundant bottom Cancel text button is gone; AppBar X cancels cleanly.
+        expect(find.text('Cancel — keep current route'), findsNothing);
+        await tester.tap(find.byKey(const Key('cancel-reviewed-route')));
+        await tester.pumpAndSettle();
+        expect(action, RouteReviewAction.cancel);
+      },
+    );
   });
 }
 

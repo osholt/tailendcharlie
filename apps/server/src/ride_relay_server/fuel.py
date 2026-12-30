@@ -5,8 +5,8 @@ The decision record is `docs/fuel-and-charging-data-decision.md`. In short:
 - Phones never call a government API. The relay fetches each source on its own
   cadence, holds the result in memory, and answers a bounded bounding box.
 - The UK source is the statutory Fuel Finder API, which needs registered OAuth
-  client credentials. The French source is the prix-carburants open feed,
-  which needs none and is off until enabled.
+  client credentials. France (prix-carburants), Spain (MITECO) and Italy (MIMIT)
+  use open feeds, each off until enabled.
 - Nothing here is a bulk export: a response is a reduced record (position,
   name, brand, the grades the app uses and their timestamps) for at most a few
   hundred stations in a small box.
@@ -21,7 +21,9 @@ fits the small relay host.
 from __future__ import annotations
 
 import asyncio
+import csv
 import io
+import json
 import logging
 import math
 import zipfile
@@ -46,6 +48,8 @@ APP_GRADES = ("e10", "e5", "diesel", "dieselPremium")
 
 UK_SOURCE_ID = "uk-fuel-finder"
 FR_SOURCE_ID = "fr-prix-carburants"
+ES_SOURCE_ID = "es-miteco"
+IT_SOURCE_ID = "it-mimit"
 
 UK_ATTRIBUTION = (
     "Contains public sector information licensed under the Open Government "
@@ -56,6 +60,16 @@ UK_REPORT_ERROR_URL = (
 )
 FR_ATTRIBUTION = "Prix des carburants en France, Licence Ouverte / Etalab 2.0."
 FR_REPORT_ERROR_URL = "https://www.prix-carburants.gouv.fr/"
+ES_ATTRIBUTION = (
+    "Ministerio para la Transición Ecológica y el Reto Demográfico (MITECO) "
+    "— Geoportal de Hidrocarburos."
+)
+ES_REPORT_ERROR_URL = "https://geoportalgasolineras.es/"
+
+IT_ATTRIBUTION = (
+    "Ministero delle Imprese e del Made in Italy (MIMIT) — Osservaprezzi Carburanti, IODL 2.0."
+)
+IT_REPORT_ERROR_URL = "https://carburanti.mise.gov.it/"
 
 _UK_TOKEN_PATH = "/api/v1/oauth/generate_access_token"  # noqa: S105 - a URL path
 _UK_STATIONS_PATH = "/api/v1/pfs"
@@ -496,7 +510,11 @@ def _last_sunday(year: int, month: int) -> datetime:
 
 
 def paris_local_to_utc(local: datetime) -> datetime:
-    """French local time to UTC under the EU summer-time rule.
+    return _central_european_to_utc(local)
+
+
+def _central_european_to_utc(local: datetime) -> datetime:
+    """Paris, Rome and mainland Madrid local time to UTC under the EU summer-time rule.
 
     Summer time runs from 01:00 UTC on the last Sunday of March to 01:00 UTC on
     the last Sunday of October (Directive 2000/84/EC). Computed here rather than
@@ -667,6 +685,244 @@ class PrixCarburantsSource:
         return data
 
 
+_ES_GRADES = {
+    "e10": "Precio Gasolina 95 E10",
+    "e5": "Precio Gasolina 95 E5",
+    "diesel": "Precio Gasoleo A",
+    "dieselPremium": "Precio Gasoleo Premium",
+}
+
+
+def _spanish_decimal(value: object) -> object:
+    return value.replace(",", ".") if isinstance(value, str) else value
+
+
+def parse_miteco(body: object, *, maximum_stations: int) -> dict[str, FuelStation]:
+    """Parse Spain's national service-station snapshot.
+
+    Fecha is the feed publication time in Europe/Madrid, including for Canary
+    Island rows. MITECO supplies no individual price-change time. The app's
+    E5 key describes ethanol content, not octane: use 95 E5, or 98 E5 only
+    when the station lists no 95 E5. Never substitute a malformed 95 price.
+    """
+    if not isinstance(body, Mapping) or not isinstance(body.get("ListaEESSPrecio"), list):
+        raise FuelPriceError("MITECO returned an unexpected response shape")
+    if body.get("ResultadoConsulta", "OK") != "OK":
+        raise FuelPriceError("MITECO reported an unsuccessful query")
+    try:
+        local = datetime.strptime(str(body.get("Fecha")), "%d/%m/%Y %H:%M:%S")
+        published = _central_european_to_utc(local)
+    except (ValueError, OverflowError) as error:
+        raise FuelPriceError("MITECO returned an invalid publication time") from error
+
+    stations: dict[str, FuelStation] = {}
+    for row in body["ListaEESSPrecio"]:
+        if not isinstance(row, Mapping):
+            continue
+        station_id = _text(row.get("IDEESS"), 32)
+        # Generous national bounds include the Canaries, Balearics, Ceuta and
+        # Melilla and reject placeholder zeros and interchanged coordinates.
+        lat = _coordinate(_spanish_decimal(row.get("Latitud")), 27, 44)
+        lon = _coordinate(_spanish_decimal(row.get("Longitud (WGS84)")), -19, 5)
+        if station_id is None or lat is None or lon is None:
+            continue
+        prices = {}
+        for grade, key in _ES_GRADES.items():
+            raw = row.get(key)
+            if grade == "e5" and (raw is None or (isinstance(raw, str) and not raw.strip())):
+                raw = row.get("Precio Gasolina 98 E5")
+            value = _plausible_price(_spanish_decimal(raw), scale=100.0)
+            if value is not None:
+                prices[grade] = FuelPrice(minor_per_litre=value, reported_at=published)
+        if not prices:
+            continue
+        key = f"es:{station_id}"
+        stations[key] = FuelStation(
+            id=key,
+            source=ES_SOURCE_ID,
+            latitude=lat,
+            longitude=lon,
+            name=_text(row.get("Dirección")),
+            brand=_text(row.get("Rótulo")),
+            prices=prices,
+        )
+        if len(stations) > maximum_stations:
+            raise FuelPriceError("MITECO feed held more stations than the relay holds")
+    return stations
+
+
+class MitecoSource:
+    """Spain's public Geoportal de Hidrocarburos REST feed."""
+
+    source_id = ES_SOURCE_ID
+    name = "MITECO"
+    attribution = ES_ATTRIBUTION
+    currency = "EUR"
+    report_error_url = ES_REPORT_ERROR_URL
+
+    def __init__(self, settings: Settings, *, client: httpx.AsyncClient, clock: Clock = _now):
+        self.configured = settings.fuel_es_enabled
+        self._url = settings.fuel_es_url
+        self._maximum_bytes = settings.fuel_es_maximum_source_bytes
+        self._maximum_stations = settings.fuel_price_maximum_stations_per_source
+        self._client = client
+        self._clock = clock
+
+    async def refresh(self, snapshot: SourceSnapshot) -> SourceSnapshot:
+        data = bytearray()
+        try:
+            async with self._client.stream(
+                "GET", self._url, headers={"accept": "application/json"}
+            ) as response:
+                if response.status_code != 200:
+                    raise FuelPriceError(f"MITECO answered {response.status_code}")
+                async for chunk in response.aiter_bytes(chunk_size=65536):
+                    if len(data) + len(chunk) > self._maximum_bytes:
+                        raise FuelPriceError("MITECO feed exceeded the relay's size limit")
+                    data.extend(chunk)
+        except httpx.HTTPError as error:
+            raise FuelPriceError("MITECO could not be reached") from error
+        try:
+            body = json.loads(data)
+        except (ValueError, RecursionError) as error:
+            raise FuelPriceError("MITECO returned malformed JSON") from error
+        stations = parse_miteco(body, maximum_stations=self._maximum_stations)
+        if not stations:
+            raise FuelPriceError("MITECO feed held no priced stations")
+        return SourceSnapshot(stations=stations, checked_at=self._clock())
+
+
+_IT_GRADES = {
+    "benzina": "e5",
+    "gasolio": "diesel",
+    "blue diesel": "dieselPremium",
+    "gasolio special": "dieselPremium",
+    "hi-q diesel": "dieselPremium",
+    "excellium diesel": "dieselPremium",
+    "gasolio alpino": "dieselPremium",
+}
+
+
+def _mimit_rows(data: bytes, required: set[str]) -> Iterator[dict[str, str]]:
+    """The export switched from semicolons to pipes. Read the header, not fixed offsets."""
+    try:
+        with io.TextIOWrapper(io.BytesIO(data), encoding="utf-8-sig", newline="") as stream:
+            if not stream.readline().startswith("Estrazione del "):
+                raise FuelPriceError("MIMIT export banner missing")
+            header = stream.readline()
+            delimiter = "|" if "|" in header else ";"
+            fields = [column.strip() for column in header.split(delimiter)]
+            if not required.issubset(fields) or len(set(fields)) != len(fields):
+                raise FuelPriceError("MIMIT export has unexpected columns")
+            for values in csv.reader(stream, delimiter=delimiter):
+                if len(values) == len(fields):
+                    yield dict(zip(fields, (v.strip() for v in values), strict=True))
+    except (UnicodeError, csv.Error) as error:
+        raise FuelPriceError("MIMIT returned malformed CSV") from error
+
+
+def parse_mimit(
+    stations_csv: bytes, prices_csv: bytes, *, maximum_stations: int
+) -> dict[str, FuelStation]:
+    """Join active stations to at most one valid offer per app grade."""
+    stations: dict[str, FuelStation] = {}
+    columns = {"idImpianto", "Bandiera", "Nome Impianto", "Latitudine", "Longitudine"}
+    for row in _mimit_rows(stations_csv, columns):
+        code = row["idImpianto"]
+        # Include Sicily, Sardinia and the Pelagie, reject swapped axes and zeroes.
+        lat = _coordinate(row["Latitudine"].replace(",", "."), 35, 48)
+        lon = _coordinate(row["Longitudine"].replace(",", "."), 6, 19)
+        if not code.isdecimal() or len(code) > 32 or lat is None or lon is None:
+            continue
+        stations[code] = FuelStation(
+            id=f"it:{code}",
+            source=IT_SOURCE_ID,
+            latitude=lat,
+            longitude=lon,
+            brand=_text(row["Bandiera"]),
+            name=_text(row["Nome Impianto"]),
+        )
+        if len(stations) > maximum_stations:
+            raise FuelPriceError("MIMIT feed held more stations than the relay holds")
+
+    # Prefer self-service, then the newest report within the same service type.
+    offers: dict[str, dict[str, tuple[str, datetime, float]]] = {}
+    columns = {"idImpianto", "descCarburante", "prezzo", "isSelf", "dtComu"}
+    for row in _mimit_rows(prices_csv, columns):
+        code = row["idImpianto"]
+        grade = _IT_GRADES.get(row["descCarburante"].casefold())
+        service = row["isSelf"]
+        if code not in stations or grade is None or service not in {"0", "1"}:
+            continue
+        price = _plausible_price(row["prezzo"].replace(",", "."), scale=100.0)
+        if price is None:
+            continue
+        try:
+            reported = _central_european_to_utc(
+                datetime.strptime(row["dtComu"], "%d/%m/%Y %H:%M:%S")
+            )
+        except (ValueError, OverflowError):
+            continue
+        by_grade = offers.setdefault(code, {})
+        if grade not in by_grade or (service, reported) > by_grade[grade][:2]:
+            by_grade[grade] = (service, reported, price)
+
+    return {
+        stations[code].id: replace(
+            stations[code],
+            prices={
+                grade: FuelPrice(minor_per_litre=price, reported_at=reported)
+                for grade, (_, reported, price) in by_grade.items()
+            },
+        )
+        for code, by_grade in offers.items()
+    }
+
+
+class MimitSource:
+    """Italy's daily Osservaprezzi Carburanti station and price exports."""
+
+    source_id = IT_SOURCE_ID
+    name = "MIMIT"
+    attribution = IT_ATTRIBUTION
+    currency = "EUR"
+    report_error_url = IT_REPORT_ERROR_URL
+
+    def __init__(self, settings: Settings, *, client: httpx.AsyncClient, clock: Clock = _now):
+        self.configured = settings.fuel_it_enabled
+        self._stations_url = settings.fuel_it_stations_url
+        self._prices_url = settings.fuel_it_prices_url
+        self._maximum_bytes = settings.fuel_price_maximum_source_bytes
+        self._maximum_stations = settings.fuel_it_maximum_stations
+        self._client = client
+        self._clock = clock
+
+    async def _download(self, url: str) -> bytes:
+        data = bytearray()
+        try:
+            # The export host can close a reused connection between the two files.
+            async with self._client.stream("GET", url, headers={"Connection": "close"}) as response:
+                if response.status_code != 200:
+                    raise FuelPriceError(f"MIMIT answered {response.status_code}")
+                async for chunk in response.aiter_bytes(chunk_size=65536):
+                    if len(data) + len(chunk) > self._maximum_bytes:
+                        raise FuelPriceError("MIMIT feed exceeded the relay's size limit")
+                    data.extend(chunk)
+        except httpx.HTTPError as error:
+            raise FuelPriceError("MIMIT could not be reached") from error
+        return bytes(data)
+
+    async def refresh(self, snapshot: SourceSnapshot) -> SourceSnapshot:
+        stations_csv = await self._download(self._stations_url)
+        prices_csv = await self._download(self._prices_url)
+        stations = await asyncio.to_thread(
+            parse_mimit, stations_csv, prices_csv, maximum_stations=self._maximum_stations
+        )
+        if not stations:
+            raise FuelPriceError("MIMIT feed held no priced stations")
+        return SourceSnapshot(stations=stations, checked_at=self._clock())
+
+
 class _Grid:
     """Stations bucketed by a quarter-degree cell, so a viewport reads a few cells."""
 
@@ -728,11 +984,16 @@ class FuelPriceService:
             sources = [
                 FuelFinderSource(settings, client=self._client, clock=clock, sleep=sleep),
                 PrixCarburantsSource(settings, client=self._client, clock=clock),
+                MitecoSource(settings, client=self._client, clock=clock),
+                MimitSource(settings, client=self._client, clock=clock),
             ]
         self._owns_client = client is None and self._client is not None
         self._sources = sources
         self._refresh_seconds = settings.fuel_price_refresh_seconds
-        self._retry_seconds = min(300, settings.fuel_price_refresh_seconds)
+        self._source_intervals = {
+            ES_SOURCE_ID: settings.fuel_es_refresh_seconds,
+            IT_SOURCE_ID: settings.fuel_it_refresh_seconds,
+        }
         self._maximum_stations = settings.fuel_price_maximum_stations_per_response
         self._clock = clock
         self._sleep = sleep
@@ -773,19 +1034,19 @@ class FuelPriceService:
         self._task = asyncio.create_task(self._run(), name="fuel-price-refresh")
 
     async def _run(self) -> None:
-        while True:
-            succeeded = True
+        async with asyncio.TaskGroup() as group:
             for source in self._configured_sources:
-                try:
-                    refreshed = await self.refresh_once(source)
-                except Exception:
-                    # Anything a source did not anticipate is logged and retried,
-                    # never allowed to end the loop: a dead refresh task would
-                    # leave every price ageing with nothing said on the relay.
-                    logger.exception("Fuel price source %s failed", source.source_id)
-                    refreshed = False
-                succeeded = refreshed and succeeded
-            await self._sleep(self._refresh_seconds if succeeded else self._retry_seconds)
+                group.create_task(self._run_source(source), name=f"refresh-{source.source_id}")
+
+    async def _run_source(self, source: FuelPriceSource) -> None:
+        seconds = self._source_intervals.get(source.source_id, self._refresh_seconds)
+        while True:
+            try:
+                await self.refresh_once(source)
+            except Exception:
+                # A source failure must not stop this or another feed refreshing.
+                logger.exception("Fuel price source %s failed", source.source_id)
+            await self._sleep(seconds)
 
     async def close(self) -> None:
         if self._task is not None:

@@ -83,4 +83,44 @@ void main() {
       ['near'],
     );
   });
+
+  test('instant local search matches names, aliases and addresses and ranks '
+      'closer matches first', () {
+    const catalogue = BikerPlaceCatalogue(
+      places: [
+        BikerPlace(
+          id: 'far-cafe',
+          name: 'Ponderosa Grill',
+          address: 'Highlands',
+          point: GeoPoint(latitude: 57.4, longitude: -4.2),
+          source: 'Test',
+        ),
+        BikerPlace(
+          id: 'near-cafe',
+          name: 'Ponderosa Café',
+          address: 'Horseshoe Pass, Llangollen',
+          point: GeoPoint(latitude: 53.0252, longitude: -3.1951),
+          source: 'Test',
+          aliases: ['Horseshoe Cafe'],
+        ),
+        BikerPlace(
+          id: 'address-only',
+          name: 'Valley Diner',
+          address: 'Ponderosa Lane, Wiltshire',
+          point: GeoPoint(latitude: 51.4, longitude: -2.1),
+          source: 'Test',
+        ),
+      ],
+    );
+
+    final hits = catalogue.search(
+      'ponderosa',
+      near: const GeoPoint(latitude: 51.4, longitude: -2.1),
+    );
+    // Name matches rank ahead of address-only matches; closer name match wins.
+    expect(hits.map((p) => p.id), ['near-cafe', 'far-cafe', 'address-only']);
+
+    // Alias matching works too.
+    expect(catalogue.search('horseshoe cafe').map((p) => p.id), ['near-cafe']);
+  });
 }

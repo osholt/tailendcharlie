@@ -32,6 +32,21 @@ class AndroidAutoChannelContractTest {
     }
 
     @Test
+    fun `cockpit actions use the channel and event names the phone knows`() {
+        assertTrue(dartBridgeSource().contains("'${AndroidAutoCockpitChannel.CHANNEL}'"))
+        val events = File("../../lib/services/android_auto_navigation_projection.dart").readText()
+            .substringAfter("enum AndroidAutoNavigationHostEventType {").substringBefore("}")
+        for (
+            name in listOf(
+                AndroidAutoCockpitAction.SKIP_NEXT_STOP,
+                AndroidAutoCockpitAction.REJOIN_ROUTE,
+            )
+        ) {
+            assertTrue("no Dart event named $name", events.contains("$name,"))
+        }
+    }
+
+    @Test
     fun `search results are read with the keys the phone writes`() {
         val results = ProjectedRideChannel.parseDestinations(
             mapOf(

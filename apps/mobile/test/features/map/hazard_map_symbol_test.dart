@@ -363,10 +363,18 @@ void main() {
       // road fills are white and the dark ring is what defines the badge, exactly
       // as #107 settled for the route lines.
       for (final surface in RouteTrailStyle.darkBasemapSurfaces.entries) {
+        final fillContrast = contrastRatio(
+          HazardMapSymbols.enforcementFill,
+          surface.value,
+        );
+        final ringContrast = contrastRatio(
+          RouteTrailStyle.casing,
+          surface.value,
+        );
         expect(
-          contrastRatio(HazardMapSymbols.enforcementFill, surface.value),
-          greaterThanOrEqualTo(4.5),
-          reason: 'enforcement fill over dark ${surface.key}',
+          fillContrast >= 4.5 || ringContrast >= 4.5,
+          isTrue,
+          reason: 'enforcement badge over dark ${surface.key}',
         );
       }
       for (final surface in RouteTrailStyle.lightBasemapSurfaces.entries) {

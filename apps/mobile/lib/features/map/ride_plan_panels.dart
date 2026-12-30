@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../app/tec_theme.dart';
 import '../../domain/ride_coordination_mode.dart';
 import '../../domain/ride_plan.dart';
 
@@ -59,9 +60,10 @@ class RidePlanItinerary extends StatelessWidget {
   Widget build(BuildContext context) {
     final start = plan.start;
     final destination = plan.destination;
-    const muted = TextStyle(color: Color(0xFF98A3B1));
+    const muted = TextStyle(color: TecColors.textMuted);
     return Card(
       key: const Key('ride-plan-itinerary'),
+      color: TecColors.surface1,
       child: Padding(
         padding: const EdgeInsets.symmetric(vertical: 4),
         child: Column(
@@ -181,7 +183,7 @@ class RidePlanItinerary extends StatelessWidget {
               ),
             ),
             Padding(
-              padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
+              padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
               child: Align(
                 alignment: Alignment.centerLeft,
                 child: OutlinedButton.icon(
@@ -203,7 +205,7 @@ class RidePlanItinerary extends StatelessWidget {
                   'start, a stop, the destination, the route options or the '
                   'line re-plans it on roads between the places listed here.',
                   key: Key('ride-plan-original-line-note'),
-                  style: TextStyle(color: Color(0xFFFFD89A), fontSize: 12),
+                  style: TextStyle(color: TecColors.textMuted, fontSize: 13),
                 ),
               )
             else if (plan.derivedFromGeometry)
@@ -213,7 +215,7 @@ class RidePlanItinerary extends StatelessWidget {
                   'This route came from a recording or a file. Changing it '
                   're-plans it on roads between the places listed here.',
                   key: Key('ride-plan-derived-note'),
-                  style: TextStyle(color: Color(0xFFFFD89A), fontSize: 12),
+                  style: TextStyle(color: TecColors.textMuted, fontSize: 13),
                 ),
               ),
           ],
@@ -268,7 +270,7 @@ class RidePlanPartySelector extends StatelessWidget {
             ? 'Others join with a code once the ride is created. Choose how '
                   'the group will handle junctions.'
             : 'Navigation for just you. You can ride with others later.',
-        style: const TextStyle(color: Color(0xFF98A3B1), fontSize: 13),
+        style: const TextStyle(color: TecColors.textMuted, fontSize: 13),
       ),
       if (mode.isGroup)
         RadioGroup<RideCoordinationMode>(

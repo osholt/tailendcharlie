@@ -170,7 +170,7 @@ class Settings(BaseSettings):
     )
     # Fuel prices (#951, docs/fuel-and-charging-data-decision.md). The UK source
     # is the statutory Fuel Finder API, which needs registered client
-    # credentials; without both it is off. France's open feed needs none and is
+    # credentials; without both it is off. France, Spain and Italy use open feeds, each
     # off until enabled. The app shows prices only while `fuel-prices-v1` is
     # advertised, which follows these settings.
     # Fixed HTTPS endpoint or the exact co-hosted Docker service; empty disables capability.
@@ -202,6 +202,25 @@ class Settings(BaseSettings):
     fuel_finder_base_url: str = "https://www.fuel-finder.service.gov.uk"
     fuel_prices_france_enabled: bool = False
     fuel_prices_france_url: str = "https://donnees.roulez-eco.fr/opendata/instantane"
+    fuel_es_enabled: bool = False
+    fuel_es_url: str = (
+        "https://sedeaplicaciones.minetur.gob.es/ServiciosRESTCarburantes/"
+        "PreciosCarburantes/EstacionesTerrestres/"
+    )
+    fuel_es_refresh_seconds: int = Field(default=1800, ge=60, le=86400)
+    # MITECO returns the whole national inventory as uncompressed JSON after
+    # HTTP decoding. Give it a separate ceiling from the French ZIP and UK pages.
+    fuel_es_maximum_source_bytes: int = Field(
+        default=24 * 1024 * 1024, ge=256 * 1024, le=32 * 1024 * 1024
+    )
+    fuel_it_enabled: bool = False
+    fuel_it_stations_url: str = (
+        "https://www.mimit.gov.it/images/exportCSV/anagrafica_impianti_attivi.csv"
+    )
+    fuel_it_prices_url: str = "https://www.mimit.gov.it/images/exportCSV/prezzo_alle_8.csv"
+    fuel_it_refresh_seconds: int = Field(default=3600, ge=60, le=86400)
+    # MIMIT lists about 24,000 active stations, above the other feeds' ceiling.
+    fuel_it_maximum_stations: int = Field(default=30_000, ge=100, le=50_000)
     # Fuel Finder's Fair Use policy: a service showing prices to the public calls
     # the API on average at least every five minutes, so riders never see prices
     # that differ materially from the source. Four leaves room for a slow pass;
@@ -290,7 +309,13 @@ class Settings(BaseSettings):
             return None
         return value
 
-    @field_validator("fuel_finder_base_url", "fuel_prices_france_url")
+    @field_validator(
+        "fuel_finder_base_url",
+        "fuel_prices_france_url",
+        "fuel_es_url",
+        "fuel_it_stations_url",
+        "fuel_it_prices_url",
+    )
     @classmethod
     def validate_fuel_source_url(cls, value: str) -> str:
         """Fuel price sources are fetched with credentials or trusted as data: HTTPS only."""

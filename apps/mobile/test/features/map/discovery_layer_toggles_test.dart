@@ -69,7 +69,7 @@ void main() {
     expect(find.textContaining('the saved layer choices'), findsOneWidget);
     expect(
       tester
-          .widget<CheckboxListTile>(
+          .widget<SwitchListTile>(
             find.byKey(const Key('biker-cafes-layer-toggle')),
           )
           .onChanged,

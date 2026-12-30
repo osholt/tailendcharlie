@@ -17,6 +17,8 @@ import androidx.car.app.navigation.model.Step
 import androidx.car.app.navigation.model.TravelEstimate
 import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
+import io.flutter.embedding.engine.FlutterEngineCache
+import io.flutter.plugin.common.MethodChannel
 import java.time.Instant
 import java.time.ZoneId
 import java.time.ZonedDateTime
@@ -209,8 +211,14 @@ internal class AndroidAutoNavigationScreen(
      */
     private fun actionStrip(snapshot: ProjectedRideSnapshot?): ActionStrip {
         val builder = ActionStrip.Builder()
-        // Where to? first, because going somewhere is what a rider reaches for.
-        if (snapshot?.canPlanRoute == true) {
+        val cockpitActions = AndroidAutoCockpitAction.offered(snapshot?.androidAutoNavigation)
+        cockpitActions.forEach { builder.addAction(cockpitAction(it)) }
+        // Where to? leads otherwise, because going somewhere is what a rider
+        // reaches for. It gives way when the strip is full: the host refuses a
+        // fifth action, and refuses it by throwing.
+        val others = cockpitActions.size + GROUP_ACTIONS +
+            (if (snapshot?.rideStart != null || snapshot?.canFreeRoam == true) 1 else 0)
+        if (snapshot?.canPlanRoute == true && others < MAX_STRIP_ACTIONS) {
             builder.addAction(
                 Action.Builder()
                     .setTitle("Where to?")
@@ -275,6 +283,26 @@ internal class AndroidAutoNavigationScreen(
         return builder.build()
     }
 
+    private fun cockpitAction(action: AndroidAutoCockpitAction): Action =
+        Action.Builder()
+            .setTitle(action.title)
+            .setOnClickListener {
+                // The strip can be a moment behind the phone. A press meant for
+                // one stop must not skip the one after it.
+                val current = AndroidAutoSnapshotStore.latest?.androidAutoNavigation
+                if (action !in AndroidAutoCockpitAction.offered(current)) {
+                    toast("The route has changed. Check it and try again.")
+                } else {
+                    AndroidAutoCockpitChannel.send(action, current) { error ->
+                        toast(error ?: action.confirmation)
+                    }
+                }
+            }
+            .build()
+
+    private fun toast(message: String) =
+        CarToast.makeText(carContext, message, CarToast.LENGTH_LONG).show()
+
     private fun groupSummary(snapshot: ProjectedRideSnapshot?): String {
         if (snapshot == null) return "Group"
         val attention = snapshot.riders.count(ProjectedRider::needsAttention)
@@ -322,6 +350,106 @@ internal class AndroidAutoNavigationScreen(
         right = right.toFloat(),
         bottom = bottom.toFloat(),
     )
+
+    private companion object {
+        /** `ActionsConstraints.ACTIONS_CONSTRAINTS_NAVIGATION`. */
+        const val MAX_STRIP_ACTIONS = 4
+        const val GROUP_ACTIONS = 1
+    }
+}
+
+/** What the rider can do about the route in one press while it is guiding. */
+internal data class AndroidAutoCockpitAction(
+    val eventType: String,
+    val title: String,
+    val confirmation: String,
+    /** The stop a skip was offered for, so a stale press can be told apart. */
+    val stopName: String? = null,
+) {
+    companion object {
+        /** `AndroidAutoNavigationHostEventType` names, checked by a contract test. */
+        const val SKIP_NEXT_STOP = "skipNextStopRequested"
+        const val REJOIN_ROUTE = "rejoinRouteRequested"
+
+        fun offered(
+            projection: AndroidAutoNavigationProjectionV2?,
+        ): List<AndroidAutoCockpitAction> {
+            if (projection?.shouldOwnNavigation != true) return emptyList()
+            val actions = projection.actions
+            return buildList {
+                if (actions.canRejoinRoute) {
+                    add(
+                        AndroidAutoCockpitAction(
+                            eventType = REJOIN_ROUTE,
+                            title = "Rejoin",
+                            confirmation = "Directions back to the route are ready.",
+                        ),
+                    )
+                }
+                if (actions.canSkipNextStop) {
+                    add(
+                        AndroidAutoCockpitAction(
+                            eventType = SKIP_NEXT_STOP,
+                            title = "Skip stop",
+                            confirmation = actions.nextStopName
+                                ?.let { "Skipped stop: $it" } ?: "Stop skipped",
+                            stopName = actions.nextStopName,
+                        ),
+                    )
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Sends a cockpit action to Dart as an `AndroidAutoNavigationHostEvent`.
+ *
+ * A `MethodChannel` is only a name on the engine's messenger, so this one sends
+ * on the channel [ProjectedRideChannel] listens on without touching its handler.
+ */
+internal object AndroidAutoCockpitChannel {
+    const val CHANNEL = "me.osholt.ride_relay/carplay"
+
+    fun send(
+        action: AndroidAutoCockpitAction,
+        projection: AndroidAutoNavigationProjectionV2?,
+        onDone: (String?) -> Unit,
+    ) {
+        val messenger = FlutterEngineCache.getInstance()
+            .get(RideRelayEngine.ENGINE_ID)?.dartExecutor?.binaryMessenger
+        if (messenger == null) {
+            onDone("When safely parked, open Tail End Charlie on your phone.")
+            return
+        }
+        MethodChannel(messenger, CHANNEL).invokeMethod(
+            ProjectedRideChannel.METHOD_NAVIGATION_EVENT,
+            arguments(action, projection),
+            object : MethodChannel.Result {
+                // A reply that is not the phone's own answer is not a yes.
+                override fun success(result: Any?) =
+                    onDone(ProjectedRideChannel.okError(result ?: emptyMap<String, Any?>()))
+
+                override fun error(code: String, message: String?, details: Any?) =
+                    onDone(message ?: code)
+
+                override fun notImplemented() =
+                    onDone("When safely parked, update Tail End Charlie on your phone.")
+            },
+        )
+    }
+
+    internal fun arguments(
+        action: AndroidAutoCockpitAction,
+        projection: AndroidAutoNavigationProjectionV2?,
+    ): Map<String, Any?> = buildMap {
+        put("type", action.eventType)
+        projection?.route?.let {
+            put("navigationSessionId", it.navigationSessionId)
+            put("routeId", it.id)
+        }
+        projection?.let { put("projectionSequence", it.sequence) }
+    }
 }
 
 /**

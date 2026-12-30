@@ -262,7 +262,8 @@ def structural_checks(failures: list[str]) -> None:
         "apps/mobile/ios/Runner/AppDelegate.swift",
         [
             "CarPlayCommandCompletion",
-            "deadline: .now() + 8",
+            "timeout: TimeInterval = 8",
+            "deadline: .now() + timeout",
             "applicationProtectedDataDidBecomeAvailable",
             'invokeMethod("requestState"',
         ],

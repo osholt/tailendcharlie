@@ -525,6 +525,19 @@ class RunnerTests: XCTestCase {
     )
   }
 
+  @MainActor
+  func testCarPlayTimeoutSurvivesReleaseOfLastCaller() {
+    let completed = expectation(description: "timeout delivered")
+    completed.assertForOverFulfill = true
+    CarPlayCommandCompletion { success, error in
+      XCTAssertTrue(Thread.isMainThread)
+      XCTAssertFalse(success)
+      XCTAssertEqual(error, "timed out")
+      completed.fulfill()
+    }.resolve(success: false, error: "timed out")
+    wait(for: [completed], timeout: 1)
+  }
+
   func testCarPlayCommandCompletionResolvesExactlyOnce() {
     let completed = expectation(description: "command completed")
     completed.assertForOverFulfill = true

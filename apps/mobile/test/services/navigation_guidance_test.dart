@@ -54,6 +54,54 @@ void main() {
     }
   });
 
+  test(
+    'a loop announces the first turn at departure and arrival on return',
+    () {
+      const start = GeoPoint(latitude: 0, longitude: 0);
+      const turn = GeoPoint(latitude: 0, longitude: .01);
+      final route = ImportedRoute(
+        id: 'loop',
+        name: 'Loop',
+        importedAt: DateTime.utc(2026),
+        sourceFileName: 'circular-planner',
+        paths: const [
+          RoutePath(
+            kind: RoutePathKind.track,
+            points: [
+              start,
+              turn,
+              GeoPoint(latitude: .01, longitude: .01),
+              GeoPoint(latitude: .01, longitude: 0),
+              start,
+            ],
+          ),
+        ],
+        waypoints: const [],
+        maneuvers: const [
+          RouteManeuver(position: start, type: 'depart'),
+          RouteManeuver(position: turn, type: 'turn', modifier: 'left'),
+          RouteManeuver(position: start, type: 'arrive'),
+        ],
+      );
+      for (final progress in [0.0, 10.0]) {
+        final guidance = planner.plan(
+          route: route,
+          position: GeoPoint(latitude: 0, longitude: progress / 111195),
+          progressMeters: progress,
+        );
+        expect(guidance?.maneuver.type, 'turn');
+        expect(guidance?.distanceMeters, closeTo(1112 - progress, 1));
+      }
+      final returning = planner.plan(
+        route: route,
+        position: const GeoPoint(latitude: .00009, longitude: 0),
+        progressMeters: 4438,
+      );
+      expect(returning?.maneuver.type, 'arrive');
+      expect(returning?.distanceMeters, closeTo(10, 1));
+    },
+  );
+
   test('selects the next useful maneuver by monotonic route progress', () {
     final route = _route();
 

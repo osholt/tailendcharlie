@@ -14,22 +14,39 @@ without requiring several phones or physical travel.
    in portrait and landscape, so the map keeps over four fifths of the screen.
 4. Use **Map** to watch the ride or **Ride Lab** to control it.
 
-Two routes are bundled, each with its own offline navigation decisions and a
+Five routes are bundled, each with its own offline navigation decisions and a
 side of the road confirmed by hand:
 
-- **Castle Combe to Tetbury, Cotswolds** (UK, left-hand traffic, 24.5 km). A
-  public-road route from a B-road junction near Castle Combe to Tetbury town
-  centre, with ten decision points (nine turns and an end of road) to drop a
-  bike at. It begins and ends at public places, not at anyone's home or ride
-  start. Road geometry is from OpenStreetMap (ODbL), routed through the public
-  OSRM server on 10 October 2026; that server reports right-hand traffic for UK
-  roads, so the side is stated in the bundled file instead of being read from
-  the response. A UK-configured phone keeps miles.
-- **Argentat to Saint-Privat, France** (right-hand traffic, 17.9 km). A 466-point
-  excerpt of the supplied Day 3 route to Puy Mary along the D 980, ending at
-  the right-hand roundabout at Saint-Privat. A UK-configured phone switches its
-  automatic ride distances to kilometres on it, and the simulator covers French
-  roundabout guidance without a routing request.
+- **Castle Combe to Tetbury, Cotswolds** (UK, left-hand traffic, miles, mph,
+  24.5 km). A public-road route from a B-road junction near Castle Combe to
+  Tetbury town centre, with ten decision points (nine turns and an end of
+  road) to drop a bike at. It begins and ends at public places, not at
+  anyone's home or ride start. Road geometry is from OpenStreetMap (ODbL),
+  routed through the public OSRM server on 10 October 2026; that server
+  reports right-hand traffic for UK roads, so the side is stated in the
+  bundled file instead of being read from the response. A UK-configured phone
+  keeps miles. This route checks left-hand traffic with imperial units.
+- **Argentat to Saint-Privat, France** (right-hand traffic, kilometres, km/h,
+  17.9 km). A 466-point excerpt of the supplied Day 3 route to Puy Mary along
+  the D 980, ending at the right-hand roundabout at Saint-Privat. A
+  UK-configured phone switches its automatic ride distances to kilometres on
+  it, and the simulator covers French roundabout guidance without a routing
+  request. Camera and police alerts stay off: France is `prohibited`.
+- **Ronda to Grazalema, Spain** (right-hand traffic, kilometres, km/h,
+  31.8 km). Andalusian mountain roads along the A-374 and A-372, starting
+  through Spanish right-hand *glorietas*, including multi-lane layouts. A
+  UK-configured phone switches to kilometres and right-hand roundabout
+  guidance. Camera alerts, if enabled, are limited to published fixed and
+  section sites (`fixedCamerasOnly`).
+- **Baden-Baden to Mummelsee, Germany** (right-hand traffic, kilometres,
+  km/h, 27.3 km). The Black Forest B 500 Schwarzwaldhochstraße. A
+  UK-configured phone switches to kilometres and right-hand traffic. Camera
+  and police alerts stay off: Germany is `prohibited` under StVO § 23(1c).
+- **Boulder to Nederland, USA** (right-hand traffic, miles, mph, 26.9 km).
+  Boulder Canyon along CO 119 in the Colorado Rockies. A UK-configured phone
+  keeps miles, switches speed display to mph, and draws the MUTCD
+  rectangular speed-limit sign. Camera alerts stay off pending
+  state-by-state review.
 
 The choice is offered from **Try a simulated ride**, from the **Ride Lab** tab
 (which starts a clean simulation on the new route) and from the map's **Load

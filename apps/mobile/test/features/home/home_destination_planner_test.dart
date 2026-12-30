@@ -1,4 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:ride_relay/domain/distance_unit.dart';
 import 'package:ride_relay/domain/imported_route.dart';
 import 'package:ride_relay/features/home/home_screen.dart';
@@ -12,6 +13,7 @@ import '../../services/route_verification_fixtures.dart';
 /// neither checked nor re-planned. The routes here are recorded responses for
 /// the approach to a canal-side wharf, where both routers take a gated track.
 void main() {
+  setUp(() => SharedPreferences.setMockInitialValues({}));
   const start = GeoPoint(latitude: 51.747143, longitude: -2.986532);
   const wharf = GeoPoint(latitude: 51.752096, longitude: -2.9971343);
 

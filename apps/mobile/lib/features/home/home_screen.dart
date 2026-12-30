@@ -28,6 +28,7 @@ import '../../data/ride_diagnostics_log_store.dart';
 import '../../domain/completed_ride.dart';
 import '../../domain/imported_route.dart' show GeoPoint, ImportedRoute;
 import '../../domain/map_style_mode.dart';
+import '../../services/bike_profile_store.dart';
 import '../../services/road_routing.dart';
 import '../../services/verified_road_routing.dart';
 import 'home_destination_search.dart';
@@ -44,6 +45,7 @@ import '../../domain/ride_plan.dart';
 import '../../internet/plan_directory.dart';
 import '../../services/build_identity.dart';
 import '../../services/basemap_configuration.dart';
+import '../../services/android_auto_navigation_projection.dart';
 import '../../services/carplay_bridge.dart';
 import '../../services/carplay_route_preview.dart';
 import '../../services/gpx_import_source.dart';
@@ -51,8 +53,14 @@ import '../../services/ride_plan_router.dart';
 import '../../services/route_importer.dart';
 import '../../services/stored_route_library.dart';
 import '../../services/route_preferences_memory.dart';
+import '../../app/tec_theme.dart';
+import '../map/host_map_bar.dart';
 import '../map/ride_map_feature.dart'
-    show HostMapChrome, HostMapMenuAction, rideMapToolbarHeight;
+    show
+        RideMapCockpitBridge,
+        HostMapChrome,
+        HostMapMenuAction,
+        HostMapMenuGroup;
 import '../map/route_review_screen.dart';
 import '../map/stored_route_picker.dart';
 import '../ride/previous_rides_screen.dart';
@@ -209,6 +217,7 @@ class HomeScreen extends StatefulWidget {
     required http.Client client,
     required RoutingConfiguration configuration,
   }) => DestinationRoutePlanner(
+    loadBikeProfile: BikeProfileStore.load,
     searchService: buildDestinationSearchService(
       client: client,
       configuration: configuration,
@@ -248,19 +257,29 @@ class _HomeScreenState extends State<HomeScreen> {
       !widget.controller.busy &&
       !_planningDestination &&
       widget.onRetryRestoration == null;
+  final _cockpit = RideMapCockpitBridge();
   late final CarPlayBridge _carPlayBridge;
   String? _carPlayMapStyleJson;
 
   @override
   void initState() {
     super.initState();
+    _cockpit.addListener(_publishHomeCarPlayState);
     _carPlayBridge = CarPlayBridge(
+      onSkipNextStopRequested: _cockpit.skipNextStop,
+      onRejoinRouteRequested: _cockpit.rejoinRoute,
       onDestinationSearch: _searchCarPlayDestinations,
       onDestinationSelected: _planCarPlayDestination,
       onDestinationPreviewRequested: _previewCarPlayDestination,
       onDestinationPreviewCommitted: _commitCarPlayDestinationPreview,
       onDestinationPreviewCancelled: _cancelCarPlayDestinationPreview,
       onFreeRoamRequested: _startCarPlayFreeRoam,
+      onNavigationCancelRequested: _endProjectedDirections,
+      onAndroidAutoNavigationHostEvent: (event) async {
+        if (event.type == AndroidAutoNavigationHostEventType.stopped) {
+          await _endProjectedDirections();
+        }
+      },
       onStateRequested: () async => _publishHomeCarPlayState(),
     );
     _position.addListener(_publishHomeCarPlayState);
@@ -469,6 +488,7 @@ class _HomeScreenState extends State<HomeScreen> {
     _position.removeListener(_observeAutomaticUnits);
     _fuelPreference?.removeListener(_onFuelPreferenceChanged);
     widget.updateGate?.removeListener(_onUpdateGateChanged);
+    _cockpit.dispose();
     unawaited(_carPlayBridge.dispose());
     _position.dispose();
     _routingClient.close();
@@ -546,11 +566,26 @@ class _HomeScreenState extends State<HomeScreen> {
             widget.mapStyleMode.dayStyle == DayMapStyle.restrained,
       );
 
+  bool _directionsSuppressed = false;
+
+  Future<void> _endProjectedDirections() async {
+    if (!mounted || _directionsSuppressed) return;
+    _directionsSuppressed = true;
+    _publishHomeCarPlayState();
+  }
+
   void _publishHomeCarPlayState() {
     if (!mounted) return;
     final position = _position.value;
     unawaited(
       _carPlayBridge.publish(
+        canSkipNextStop: _cockpit.value.canSkipNextStop,
+        nextStopName: _cockpit.value.nextStopName,
+        offRoute: _cockpit.value.offRoute,
+        canRejoinRoute: _cockpit.value.canRejoinRoute,
+        route: _cockpit.connector ?? _cockpit.route ?? _routeOnMap,
+        navigationEnabled: !_directionsSuppressed,
+        navigationGuidance: _directionsSuppressed ? null : _cockpit.guidance,
         session: null,
         riderLocations: const [],
         routeAlerts: const [],
@@ -756,6 +791,7 @@ class _HomeScreenState extends State<HomeScreen> {
         fit: StackFit.expand,
         children: [
           HomeMapBackdrop(
+            cockpitBridge: _cockpit,
             mapStyleMode: widget.mapStyleMode,
             speedLimitDisplay: widget.speedLimitDisplay,
             speedAdaptiveZoom: widget.speedAdaptiveZoom,
@@ -796,20 +832,18 @@ class _HomeScreenState extends State<HomeScreen> {
                 unawaited(_showSavedNavigation(ride)),
             onRouteChanged: (route) {
               setState(() {
+                if (_routeOnMap?.id != route?.id) _directionsSuppressed = false;
                 _routeOnMap = route;
                 _mapRouteResolved = true;
               });
+              _publishHomeCarPlayState();
               _scheduleHeatmapConsentAsk();
             },
             onPersonalNavigationChanged: (rideId) =>
                 _personalNavigationRideId = rideId,
-            // The search field and these two actions used to be painted on
-            // top of the map's own AppBar, in the same corner of the same
-            // safe area, from this widget tree rather than the map's. Both
-            // were drawn and only these could be tapped, so the map's layer
-            // menu was buried under the settings button (#572) and the icons
-            // read as overlapping junk (#573). The map draws them now, in one
-            // row, with one hit test.
+            // The map draws these, in one row with one hit test. Painted over
+            // it from this widget tree they buried the map's own controls
+            // (#572, #573).
             hostChrome: HostMapChrome(
               bottomInset: 0,
               menuActions: [
@@ -821,6 +855,7 @@ class _HomeScreenState extends State<HomeScreen> {
                     id: 'home-edit-route',
                     label: 'Edit route',
                     icon: Icons.edit_road_outlined,
+                    group: HostMapMenuGroup.route,
                     onSelected: () =>
                         setState(() => _editRouteRequestToken = Object()),
                   ),
@@ -833,32 +868,32 @@ class _HomeScreenState extends State<HomeScreen> {
                     icon: _fuelSearchPreference.isElectric
                         ? Icons.ev_station_outlined
                         : Icons.local_gas_station_outlined,
+                    group: HostMapMenuGroup.route,
                     onSelected: () =>
                         setState(() => _fuelStopRequestToken = Object()),
                   ),
-                HostMapMenuAction(
-                  id: 'home-create-ride',
-                  // Carries the route on the map into the ride (#847). It
-                  // used to open a form that left the route behind.
-                  label: 'Ride with others',
-                  icon: Icons.groups_2_outlined,
-                  onSelected: _rideEntryEnabled
-                      ? () => unawaited(_rideWithOthers())
-                      : null,
-                ),
+                // The bar's Group tile is this while the map is being browsed.
+                // Following a route there is no bar, and the menu carries it.
+                if (_routeOnMap != null)
+                  HostMapMenuAction(
+                    id: 'home-create-ride',
+                    // Carries the route on the map into the ride (#847). It
+                    // used to open a form that left the route behind.
+                    label: 'Ride with others',
+                    icon: Icons.groups_2_outlined,
+                    group: HostMapMenuGroup.route,
+                    onSelected: _rideEntryEnabled
+                        ? () => unawaited(_rideWithOthers())
+                        : null,
+                  ),
                 HostMapMenuAction(
                   id: 'record-a-route-button',
                   label: 'Record a route',
                   icon: Icons.fiber_manual_record_outlined,
+                  group: HostMapMenuGroup.plan,
                   onSelected: () => unawaited(
                     RouteRecorderScreen.show(context, widget.recordedRoutes),
                   ),
-                ),
-                HostMapMenuAction(
-                  id: 'home-more-settings',
-                  label: 'Settings',
-                  icon: Icons.settings_outlined,
-                  onSelected: () => unawaited(_openSettings()),
                 ),
                 if (widget.controller.rideSetAside &&
                     widget.controller.session != null)
@@ -866,62 +901,42 @@ class _HomeScreenState extends State<HomeScreen> {
                     id: 'home-rejoin-set-aside-ride',
                     label: 'Rejoin ride ${widget.controller.session!.rideCode}',
                     icon: Icons.restore,
+                    group: HostMapMenuGroup.app,
                     onSelected: widget.controller.reopenEndedRide,
                   ),
                 HostMapMenuAction(
                   id: 'start-ride-simulator',
                   label: 'Try a simulated ride',
                   icon: Icons.science_outlined,
+                  group: HostMapMenuGroup.app,
                   onSelected:
                       !widget.controller.busy &&
                           widget.onRetryRestoration == null
                       ? () => unawaited(_startSimulation())
                       : null,
                 ),
+                HostMapMenuAction(
+                  id: 'home-more-settings',
+                  label: 'Settings',
+                  icon: Icons.settings_outlined,
+                  group: HostMapMenuGroup.app,
+                  onSelected: () => unawaited(_openSettings()),
+                ),
               ],
               onOpenRideLibrary: () => unawaited(_openRideLibrary(context)),
               title: HomeSearchBar(
                 onTap: () => unawaited(_searchDestination()),
-                expanded: _searching,
               ),
-              // While a search is open the field takes the whole bar. The
-              // rest step aside rather than competing with it, which is what
-              // makes the search read as the way in rather than one control
-              // among four (#595).
-              actions: _searching
-                  ? const []
-                  : [
-                      // Joining takes a six-digit code, not a destination, so
-                      // it cannot fold into the field the way creating does.
-                      // It sits beside it, and is offered again underneath the
-                      // field once the search is open.
-                      // A word, not a bare icon. #306 was raised because the
-                      // only way to find a feature was an unlabelled glyph,
-                      // and `home_reachability_test.dart` guards it — an
-                      // icon-only version of this failed that suite, which is
-                      // exactly what the suite is for.
-                      TextButton.icon(
-                        key: const Key('home-join-ride'),
-                        style: TextButton.styleFrom(
-                          padding: const EdgeInsets.symmetric(horizontal: 8),
-                          visualDensity: VisualDensity.compact,
-                          textStyle: const TextStyle(
-                            fontSize: 13,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                        onPressed: _rideEntryEnabled
-                            ? () => unawaited(_showJoinSheet(context))
-                            : null,
-                        icon: const Icon(Icons.group_add_outlined, size: 16),
-                        label: const Text('Join'),
-                      ),
-                      IconButton(
-                        tooltip: 'Settings',
-                        onPressed: _openSettings,
-                        icon: const Icon(Icons.settings_outlined),
-                      ),
-                    ],
+              actions: [
+                HostMapTile(
+                  key: const Key('home-group-button'),
+                  icon: Icons.groups_rounded,
+                  label: 'Group',
+                  onPressed: _rideEntryEnabled
+                      ? () => unawaited(_openGroupSheet())
+                      : null,
+                ),
+              ],
             ),
             onMapStyleResolved: (styleJson) {
               _carPlayMapStyleJson = styleJson;
@@ -939,26 +954,11 @@ class _HomeScreenState extends State<HomeScreen> {
           // Notices, and nothing when there are none. Each of these used to sit
           // in the scrolling column of a full-screen panel, which is why the
           // panel existed at all; they are now cards on the map that appear and
-          // go. The search field and the two actions that used to stand here
-          // are now in the map's own AppBar — see `hostChrome` above — so this
-          // layer holds nothing that competes for the top band.
-          //
-          // Clear of the AppBar rather than over it: the map's Scaffold has
-          // already consumed the status bar, so this offset is measured from
-          // the bottom of the toolbar.
+          // go. They have the top of the screen to themselves: the bar is at the
+          // bottom, see `hostChrome` above.
           SafeArea(
             child: Padding(
-              padding: EdgeInsets.only(
-                top:
-                    rideMapToolbarHeight(
-                      landscape:
-                          MediaQuery.orientationOf(context) ==
-                          Orientation.landscape,
-                    ) +
-                    8,
-                left: 12,
-                right: 12,
-              ),
+              padding: const EdgeInsets.fromLTRB(12, 12, 12, 0),
               child: Align(
                 alignment: Alignment.topCenter,
                 child: _HomeNotices(children: _notices(context)),
@@ -1194,6 +1194,55 @@ class _HomeScreenState extends State<HomeScreen> {
   BasemapConfiguration get _planBasemap =>
       widget.enableNativeServices ? _homeBasemap : const BasemapConfiguration();
 
+  /// The two ways to ride with other people, side by side and in words.
+  ///
+  /// Joining had a button of its own on the map and creating was a line in the
+  /// menu, so the half of the group who start rides had to go looking.
+  Future<void> _openGroupSheet() async {
+    final choice = await showModalBottomSheet<_GroupChoice>(
+      context: context,
+      showDragHandle: true,
+      isScrollControlled: true,
+      useSafeArea: true,
+      builder: (context) => SafeArea(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(
+                'Ride with others',
+                style: Theme.of(context).textTheme.headlineSmall,
+              ),
+              const SizedBox(height: 16),
+              FilledButton.icon(
+                key: const Key('home-join-ride'),
+                onPressed: () => Navigator.of(context).pop(_GroupChoice.join),
+                icon: const Icon(Icons.dialpad_rounded),
+                label: const Text('Join with a code'),
+              ),
+              const SizedBox(height: TecSize.gap),
+              OutlinedButton.icon(
+                key: const Key('home-create-ride'),
+                onPressed: () => Navigator.of(context).pop(_GroupChoice.create),
+                icon: const Icon(Icons.group_add_rounded),
+                label: const Text('Start a group ride'),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    if (choice == null || !mounted) return;
+    switch (choice) {
+      case _GroupChoice.join:
+        await _showJoinSheet(context);
+      case _GroupChoice.create:
+        await _rideWithOthers();
+    }
+  }
+
   /// The join form: a six-digit code, a paste, or an invitation to scan.
   ///
   /// It used to create rides too, with a Solo/Group choice, a ride name and a
@@ -1206,7 +1255,6 @@ class _HomeScreenState extends State<HomeScreen> {
       context: context,
       isScrollControlled: true,
       useSafeArea: true,
-      backgroundColor: const Color(0xFF171D25),
       builder: (sheetContext) => _JoinForm(
         controller: widget.controller,
         rideCodePreference: widget.rideCodePreference,
@@ -1297,47 +1345,52 @@ class _HomeScreenState extends State<HomeScreen> {
     if (!mounted) return;
     final open = await showModalBottomSheet<bool>(
       context: context,
+      isScrollControlled: true,
       useSafeArea: true,
       showDragHandle: true,
-      builder: (sheetContext) => SingleChildScrollView(
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Text(
-                'Navigation saved',
-                style: Theme.of(sheetContext).textTheme.headlineSmall,
-              ),
-              const SizedBox(height: 8),
-              Text(
-                '${ride.title} is now in My rides. You can share its summary, '
-                'export the recorded GPX, or make a recap image.',
-              ),
-              const SizedBox(height: 18),
-              FilledButton.icon(
-                key: const Key('open-saved-navigation'),
-                onPressed: () => Navigator.of(sheetContext).pop(true),
-                icon: const Icon(Icons.ios_share),
-                label: const Text('View ride and exports'),
-              ),
-              if (diagnostics != null) ...[
+      builder: (sheetContext) => SafeArea(
+        top: false,
+        child: SingleChildScrollView(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(
+                  'Navigation saved',
+                  style: Theme.of(sheetContext).textTheme.headlineSmall,
+                ),
                 const SizedBox(height: 8),
-                OutlinedButton.icon(
-                  key: const Key('share-saved-navigation-diagnostics'),
-                  onPressed: () => unawaited(
-                    _shareNavigationDiagnostics(sheetContext, diagnostics),
+                Text(
+                  '${ride.title} is now in My rides. You can share its summary, '
+                  'export the recorded GPX, or make a recap image.',
+                ),
+                const SizedBox(height: 18),
+                FilledButton.icon(
+                  key: const Key('open-saved-navigation'),
+                  onPressed: () => Navigator.of(sheetContext).pop(true),
+                  icon: const Icon(Icons.ios_share),
+                  label: const Text('View ride and exports'),
+                ),
+                if (diagnostics != null) ...[
+                  const SizedBox(height: 12),
+                  OutlinedButton.icon(
+                    key: const Key('share-saved-navigation-diagnostics'),
+                    onPressed: () => unawaited(
+                      _shareNavigationDiagnostics(sheetContext, diagnostics),
+                    ),
+                    icon: const Icon(Icons.bug_report_outlined),
+                    label: const Text('Share ride diagnostics'),
                   ),
-                  icon: const Icon(Icons.bug_report_outlined),
-                  label: const Text('Share ride diagnostics'),
+                ],
+                const SizedBox(height: 12),
+                OutlinedButton(
+                  onPressed: () => Navigator.of(sheetContext).pop(false),
+                  child: const Text('Done'),
                 ),
               ],
-              TextButton(
-                onPressed: () => Navigator.of(sheetContext).pop(false),
-                child: const Text('Done'),
-              ),
-            ],
+            ),
           ),
         ),
       ),
@@ -1531,9 +1584,8 @@ class _SetAsideRideBanner extends StatelessWidget {
     margin: const EdgeInsets.only(bottom: 20),
     padding: const EdgeInsets.fromLTRB(16, 12, 12, 12),
     decoration: BoxDecoration(
-      color: const Color(0xFF1D2530),
-      borderRadius: BorderRadius.circular(14),
-      border: Border.all(color: const Color(0xFF3B4654)),
+      color: TecColors.surface2,
+      borderRadius: BorderRadius.circular(TecRadius.card),
     ),
     child: Row(
       children: [
@@ -1551,7 +1603,7 @@ class _SetAsideRideBanner extends StatelessWidget {
               ),
               const Text(
                 'Its summary and recap are still here.',
-                style: TextStyle(color: Color(0xFFABB5C1), fontSize: 12),
+                style: TextStyle(color: TecColors.textMuted, fontSize: 12),
               ),
             ],
           ),
@@ -1590,9 +1642,8 @@ class _PendingSharedRouteBanner extends StatelessWidget {
   Widget build(BuildContext context) => Container(
     padding: const EdgeInsets.fromLTRB(16, 12, 8, 12),
     decoration: BoxDecoration(
-      color: const Color(0xFF1D2530),
-      borderRadius: BorderRadius.circular(14),
-      border: Border.all(color: const Color(0xFF3B4654)),
+      color: TecColors.surface2,
+      borderRadius: BorderRadius.circular(TecRadius.card),
     ),
     child: Row(
       children: [
@@ -1610,7 +1661,7 @@ class _PendingSharedRouteBanner extends StatelessWidget {
               ),
               const Text(
                 'Save it to Ride Library now, or start a ride to use it.',
-                style: TextStyle(color: Color(0xFFABB5C1), fontSize: 12),
+                style: TextStyle(color: TecColors.textMuted, fontSize: 12),
               ),
             ],
           ),
@@ -1764,7 +1815,7 @@ class _JoinFormState extends State<_JoinForm> with WidgetsBindingObserver {
               const SizedBox(height: 8),
               const Text(
                 'Enter the six-digit code shared by the ride lead. You need a connection once to join, then the app keeps using the secure relay.',
-                style: TextStyle(color: Color(0xFFABB5C1)),
+                style: TextStyle(color: TecColors.textMuted),
               ),
               const SizedBox(height: 24),
               TextField(
@@ -2036,6 +2087,9 @@ class _JoinFormState extends State<_JoinForm> with WidgetsBindingObserver {
     _codeController.selection = TextSelection.collapsed(offset: code.length);
   }
 }
+
+/// What a rider chose from the Group sheet.
+enum _GroupChoice { join, create }
 
 /// The notices area: compact cards on the map, and nothing at all when there is
 /// nothing to say (#426).

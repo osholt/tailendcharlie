@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../app/tec_theme.dart';
 import '../../controllers/location_sharing_guard.dart';
 import '../../services/sharing_reminder_notifier.dart';
 
@@ -343,7 +344,7 @@ class LocationSharingCard extends StatelessWidget {
                       paused: paused,
                       unanswered: pauseReason == SharingPauseReason.unanswered,
                     ),
-                    style: const TextStyle(color: Color(0xFF9CA7B5)),
+                    style: const TextStyle(color: TecColors.textMuted),
                   ),
                 ],
               ),

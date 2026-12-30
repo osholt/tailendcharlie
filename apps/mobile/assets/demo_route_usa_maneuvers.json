@@ -1,0 +1,63 @@
+{
+  "source": "Valhalla motorcycle navigation steps for the Boulder to Nederland route along Boulder Canyon CO 119 in Colorado, right-hand traffic confirmed for the United States",
+  "maneuvers": [
+    {
+      "type": "turn",
+      "modifier": "right",
+      "name": "19th Street",
+      "latitude": 40.014994,
+      "longitude": -105.270238,
+      "drivingSide": "right",
+      "trafficSideConfirmed": true
+    },
+    {
+      "type": "turn",
+      "modifier": "right",
+      "name": "Arapahoe Avenue",
+      "latitude": 40.014601,
+      "longitude": -105.270237,
+      "drivingSide": "right",
+      "trafficSideConfirmed": true
+    },
+    {
+      "type": "turn",
+      "modifier": "right",
+      "name": "Broadway",
+      "ref": "CO 93",
+      "latitude": 40.014096,
+      "longitude": -105.278685,
+      "drivingSide": "right",
+      "trafficSideConfirmed": true
+    },
+    {
+      "type": "turn",
+      "modifier": "left",
+      "ref": "CO 119",
+      "latitude": 40.01593,
+      "longitude": -105.279294,
+      "drivingSide": "right",
+      "trafficSideConfirmed": true
+    },
+    {
+      "type": "roundabout",
+      "modifier": "left",
+      "exitNumber": 3,
+      "latitude": 39.962727,
+      "longitude": -105.510231,
+      "drivingSide": "right",
+      "trafficSideConfirmed": true,
+      "bearingBeforeDegrees": 244.7
+    },
+    {
+      "type": "exit roundabout",
+      "modifier": "left",
+      "name": "North Bridge Street",
+      "ref": "CO 119",
+      "latitude": 39.962525,
+      "longitude": -105.510374,
+      "drivingSide": "right",
+      "trafficSideConfirmed": true,
+      "bearingAfterDegrees": 175.1
+    }
+  ]
+}

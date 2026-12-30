@@ -25,10 +25,13 @@ class RouteGeometryEnrichment {
   bool get changed => snappedPathCount > 0;
 }
 
+/// Includes the origin and destination on the public motorcycle router.
+const motorcycleLocationLimit = 10;
+
 class RouteGeometryEnricher {
   const RouteGeometryEnricher({
     required this.routingService,
-    this.maximumViaPoints = 50,
+    this.maximumViaPoints = motorcycleLocationLimit,
   });
 
   final RoadRoutingService routingService;
@@ -57,15 +60,7 @@ class RouteGeometryEnricher {
           route.waypoints,
           maximumViaPoints,
         );
-        final result = await routeThroughWithShaping(
-          routingService,
-          controls.points,
-          shapingPointIndexes: controls.shapingPointIndexes,
-          // A route that recorded what it was planned for is re-snapped for the
-          // same thing, so a shared route does not quietly gain a motorway when
-          // it reaches a second rider's phone (#182).
-          preferences: route.preferences,
-        );
+        final result = await _snap(controls, route.preferences);
         paths.add(
           RoutePath(
             kind: RoutePathKind.track,
@@ -78,9 +73,10 @@ class RouteGeometryEnricher {
         if (result.verification case final verification?) {
           verifications.add(verification);
         }
-      } on Object catch (error) {
+      } on Object {
         paths.add(path);
-        warning ??= 'Could not match every GPX route point to roads: $error';
+        warning ??=
+            'Could not match every GPX route point to roads. Try again later or check the route points.';
       }
     }
 
@@ -88,16 +84,7 @@ class RouteGeometryEnricher {
       attempted = true;
       try {
         final controls = routeShapingControlPlan(route, route.shapingPoints);
-        final result = await routeThroughWithShaping(
-          routingService,
-          controls.points.length <= maximumViaPoints
-              ? controls.points
-              : _sample(controls.points, maximumViaPoints),
-          shapingPointIndexes: controls.points.length <= maximumViaPoints
-              ? controls.shapingPointIndexes
-              : const {},
-          preferences: route.preferences,
-        );
+        final result = await _snap(controls, route.preferences);
         paths.add(
           RoutePath(
             kind: RoutePathKind.track,
@@ -110,8 +97,9 @@ class RouteGeometryEnricher {
         if (result.verification case final verification?) {
           verifications.add(verification);
         }
-      } on Object catch (error) {
-        warning = 'Could not match GPX waypoints to roads: $error';
+      } on Object {
+        warning =
+            'Could not match GPX waypoints to roads. Try again later or check the stops.';
       }
     }
 
@@ -149,17 +137,61 @@ class RouteGeometryEnricher {
       verification: RouteVerification.merge(verifications),
     );
   }
-}
 
-List<GeoPoint> _sample(List<GeoPoint> points, int maximum) {
-  if (maximum < 2) {
-    throw ArgumentError.value(maximum, 'maximum', 'Must be at least two.');
+  /// Explicit stops must survive even when they outnumber the sampling
+  /// budget. Overlap adjacent requests by one location, keeping artificial
+  /// joins silent. Publish the path only after every section succeeds.
+  Future<
+    ({
+      List<GeoPoint> points,
+      List<RouteManeuver> maneuvers,
+      RouteVerification? verification,
+    })
+  >
+  _snap(
+    ({List<GeoPoint> points, Set<int> shapingPointIndexes}) controls,
+    RoutePreferences? preferences,
+  ) async {
+    final points = <GeoPoint>[];
+    final maneuvers = <RouteManeuver>[];
+    final checks = <RouteVerification>[];
+    final last = controls.points.length - 1;
+    final limit = maximumViaPoints.clamp(2, motorcycleLocationLimit);
+    final shaping = controls.shapingPointIndexes;
+    for (var start = 0; start < last; start += limit - 1) {
+      final end = (start + limit - 1).clamp(0, last);
+      final section = await routeThroughWithShaping(
+        routingService,
+        controls.points.sublist(start, end + 1),
+        shapingPointIndexes: {
+          for (var i = start + 1; i < end; i++)
+            if (shaping.contains(i)) i - start,
+        },
+        preferences: preferences,
+      );
+      if (section.points.length < 2) {
+        throw const FormatException('Missing road geometry.');
+      }
+      points.addAll(section.points.skip(start == 0 ? 0 : 1));
+      for (final (index, step) in section.maneuvers.indexed) {
+        if (index == 0 && shaping.contains(start) && step.type == 'depart') {
+          continue;
+        }
+        if (index == section.maneuvers.length - 1 &&
+            shaping.contains(end) &&
+            step.type == 'arrive') {
+          continue;
+        }
+        maneuvers.add(step);
+      }
+      if (section.verification case final check?) checks.add(check);
+    }
+    return (
+      points: List<GeoPoint>.unmodifiable(points),
+      maneuvers: maneuvers,
+      verification: RouteVerification.merge(checks),
+    );
   }
-  if (points.length <= maximum) return List.unmodifiable(points);
-  return List.generate(maximum, (index) {
-    final sourceIndex = (index * (points.length - 1) / (maximum - 1)).round();
-    return points[sourceIndex];
-  }, growable: false);
 }
 
 /// The points to route a GPX route path through, and which of them are only
@@ -186,8 +218,7 @@ List<GeoPoint> _sample(List<GeoPoint> points, int maximum) {
   };
   final kept = <int>{};
   if (stopIndexes.length >= maximum) {
-    final ordered = stopIndexes.toList()..sort();
-    kept.addAll(_evenly(ordered, maximum));
+    kept.addAll(stopIndexes);
   } else {
     kept.addAll(stopIndexes);
     final others = [

@@ -66,8 +66,41 @@ abstract final class DemoRoutes {
     maneuversAsset: 'assets/demo_route_maneuvers.json',
   );
 
+  /// Andalusian mountain roads from Ronda to Grazalema along the A-374 and
+  /// A-372, starting through Spanish right-hand-traffic roundabouts.
+  static const spain = DemoRoute(
+    id: 'spain-ronda-grazalema',
+    title: 'Ronda to Grazalema — Spain',
+    region: 'Spain · right-hand traffic',
+    summary: '31.8 km of Andalusian mountain roads with roundabouts',
+    gpxAsset: 'assets/demo_route_spain.gpx',
+    maneuversAsset: 'assets/demo_route_spain_maneuvers.json',
+  );
+
+  /// The Black Forest B 500 Schwarzwaldhochstraße from Baden-Baden to
+  /// Mummelsee, right-hand traffic in km/h with prohibited enforcement alerts.
+  static const germany = DemoRoute(
+    id: 'germany-black-forest-b500',
+    title: 'Baden-Baden to Mummelsee — Germany',
+    region: 'Germany · right-hand traffic',
+    summary: '27.3 km of the Black Forest B500 mountain road',
+    gpxAsset: 'assets/demo_route_germany.gpx',
+    maneuversAsset: 'assets/demo_route_germany_maneuvers.json',
+  );
+
+  /// Boulder Canyon along CO-119 from Boulder to Nederland in the Colorado
+  /// Rockies, right-hand traffic with miles and MUTCD mph signage.
+  static const usa = DemoRoute(
+    id: 'usa-boulder-nederland',
+    title: 'Boulder to Nederland — USA',
+    region: 'United States · right-hand traffic',
+    summary: '26.9 km of Colorado canyon curves into the Rockies',
+    gpxAsset: 'assets/demo_route_usa.gpx',
+    maneuversAsset: 'assets/demo_route_usa_maneuvers.json',
+  );
+
   /// In the order the chooser lists them.
-  static const all = [cotswolds, france];
+  static const all = [cotswolds, france, spain, germany, usa];
 
   /// What a rider who has never chosen gets: nearest to where this app's
   /// riders ride.

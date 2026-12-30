@@ -45,7 +45,7 @@
     <main class="wrap legal">
       <h1>Privacy Policy</h1>
       <p class="legal-meta">
-        Effective 10 October 2026 &middot; Tail End Charlie is operated by
+        Effective 27 December 2026 &middot; Tail End Charlie is operated by
         <strong>Holt Racing Limited</strong> ("we", "us")
       </p>
 
@@ -196,9 +196,10 @@
           from the search. And any places you save as <strong>Home</strong>,
           <strong>Work</strong> or under a name of your own, with the address or
           coordinates they point to, which you can rename, move or delete from
-          the search. They are not part of a ride, so no other rider and no
-          relay sees them, and they are not written to the diagnostics log or
-          included in an exported ride. Typing in the search narrows this list
+          the search. These personal places stay on your device. They are not
+          part of a ride, so no other rider and no relay sees them, and they
+          are not written to the diagnostics log or included in an exported
+          ride. Typing in the search narrows this list
           on your phone and sends nothing; a search is sent to the search
           provider only when you submit it. When you choose one of these places
           as a start, stop or destination it is used like any other place, so
@@ -350,17 +351,22 @@
       <p>
         The built-in biker café catalogue and its map locations are stored in
         the website and matched locally in your browser. When a search does not
-        match that catalogue, the search text is sent to the public Nominatim
-        service. When you add two or more route points, their coordinates are
-        sent to the public OSRM routing service so it can calculate a
-        road-following route. Sorting cafés by road time also sends the start
-        point and café coordinates to OSRM. If you select motorway, major-road,
-        toll, or ferry avoidance, route coordinates are instead sent to the
-        public Valhalla motorcycle routing service operated by
-        FOSSGIS/OpenStreetMap.de. Loading the map also connects your browser to
-        OpenFreeMap to retrieve map styles and tiles. As with ordinary web
-        requests, these providers receive your IP address and standard
-        connection information.
+        match that catalogue, the submitted search text is sent to the
+        destination-search service the Tail End Charlie relay advertises. That
+        is our self-hosted Photon geocoder when it is available, otherwise the
+        public Nominatim service. When you add two or more route points, their
+        coordinates are sent to the routing service the relay advertises: our
+        self-hosted Valhalla service when it is available, otherwise the public
+        OSRM routing service, so a road-following route can be calculated.
+        Sorting cafés by road time also sends the start point and café
+        coordinates to that routing service. If you select motorway, major-road,
+        toll, or ferry avoidance, route coordinates go to Valhalla, either our
+        self-hosted service or the public FOSSGIS/OpenStreetMap.de motorcycle
+        router when the self-hosted service is not advertised. Loading the map
+        also connects your browser to OpenFreeMap to retrieve map styles and
+        tiles. As with ordinary web requests, these providers receive your IP
+        address and standard connection information. Search text and route
+        coordinates are sent only for the lookup you asked for.
       </p>
       <p>
         The mobile app's <strong>Show mapped speed limit</strong> setting is
@@ -391,6 +397,15 @@
         relay collects prices itself from the UK Government's Fuel Finder
         scheme and, where enabled, France's prix-carburants open data; neither
         receives anything from your phone.
+      </p>
+      <p id="live-ev-chargers">
+        Where the relay offers live EV charger status, the app asks it for
+        charger observations inside the same viewed map area, using the same
+        coarse grid of boxes. The request likewise carries the app's version
+        and platform but no rider, ride or device identifier, and the relay
+        does not store it. Bundled charger locations stay on the phone; only
+        the live status lookup leaves the device, and only while that layer is
+        in view.
       </p>
 
       <h3>Device identifier</h3>
@@ -476,17 +491,22 @@
       <p>
         <strong>Maps, destination search and routing.</strong> By default, the
         app and website ride planner send user-requested destination searches
-        to the OpenStreetMap Foundation's public Nominatim service and route
-        coordinates to the public Project OSRM service, or to the public
+        to the geocoder the relay advertises (self-hosted Photon when
+        available, otherwise the OpenStreetMap Foundation's public Nominatim
+        service) and route coordinates to the advertised Valhalla or OSRM
+        service, falling back to the public Project OSRM service or the public
         FOSSGIS/OpenStreetMap.de Valhalla service when motorway, major-road,
-        toll, or ferry avoidance is selected. If mapped speed limits are enabled
+        toll, or ferry avoidance is selected and the self-hosted router is not
+        advertised. If mapped speed limits are enabled
         in the mobile app, the current and a recent prior foreground
         location point, plus sampled points up to one kilometre ahead on the
         active route or current heading, are also sent to the configured
         Valhalla service for road matching. The website also loads map styles
         and tiles from OpenFreeMap.
-        These are independent third-party services. Nominatim is covered by the
-        OpenStreetMap Foundation's
+        These routing and search services may be operated by us or by
+        independent third parties, depending on what the relay currently
+        advertises. Public Nominatim is covered by the OpenStreetMap
+        Foundation's
         <a href="https://osmfoundation.org/wiki/Privacy_Policy"
           >privacy policy</a
         >.

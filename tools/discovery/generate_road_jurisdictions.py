@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Build the compact offline road-jurisdiction layer used by the mobile app.
 
-The source is Natural Earth's 1:110m Admin 0 countries GeoJSON. Geometry comes
-from the source unchanged; this generator strips the large cartographic
-property set and adds only the road facts the app needs while offline:
+Use Natural Earth 5.1.2 Admin 0 countries GeoJSON at 1:110m (--source) and
+1:10m (--detail-source). The finer layer supplies missing small jurisdictions
+and detached touring islands. Strip the cartographic properties and keep:
 
 * which side of the road traffic uses; and
 * whether rider-facing journey distances conventionally use miles or km.
@@ -24,6 +24,25 @@ NATURAL_EARTH_SOURCE = (
     "https://github.com/nvkelso/natural-earth-vector/"
     "tree/v5.1.2/geojson/ne_110m_admin_0_countries.geojson"
 )
+DETAIL_SOURCE = NATURAL_EARTH_SOURCE.replace("ne_110m_", "ne_10m_")
+SMALL_JURISDICTIONS = {
+    "AD",
+    "BH",
+    "FO",
+    "GG",
+    "GI",
+    "HK",
+    "IM",
+    "JE",
+    "LI",
+    "MC",
+    "MO",
+    "MT",
+    "PR",
+    "SG",
+    "SM",
+    "VA",
+}
 ATTRIBUTION = "Made with Natural Earth (public domain)"
 
 # Sovereign states and territories whose roads use left-hand traffic. Natural
@@ -100,10 +119,32 @@ LEFT_HAND_TRAFFIC = {
     "ZW",
 }
 
-# Rider-facing road distances use miles in these two supported markets. Speed
-# limits remain a road-jurisdiction fact of their own in the app; this set does
-# not reinterpret mapped speed-limit data.
-MILE_DISTANCE_COUNTRIES = {"GB", "US"}
+# Journey distances are independent of the units of a mapped speed limit.
+MILE_DISTANCE_COUNTRIES = {
+    "AG",
+    "AI",
+    "BS",
+    "BZ",
+    "DM",
+    "FK",
+    "GB",
+    "GD",
+    "GG",
+    "IM",
+    "JE",
+    "KN",
+    "KY",
+    "LC",
+    "LR",
+    "MM",
+    "MS",
+    "SH",
+    "TC",
+    "US",
+    "VC",
+    "VG",
+    "WS",
+}
 
 
 def _country_code(properties: Mapping[str, object]) -> str | None:
@@ -116,11 +157,11 @@ def _country_code(properties: Mapping[str, object]) -> str | None:
     return None
 
 
-def build_collection(source: Mapping[str, object], *, generated_at: str) -> dict[str, object]:
+def _features(source: Mapping[str, object]) -> dict[str, dict]:
     raw_features = source.get("features")
     if not isinstance(raw_features, list):
         raise ValueError("Natural Earth source has no feature list")
-    features: list[dict[str, object]] = []
+    features = {}
     for raw in raw_features:
         if not isinstance(raw, Mapping):
             continue
@@ -133,25 +174,144 @@ def build_collection(source: Mapping[str, object], *, generated_at: str) -> dict
         if code is None or geometry_type not in {"Polygon", "MultiPolygon"}:
             continue
         name = properties.get("NAME_EN") or properties.get("NAME") or code
-        features.append(
-            {
-                "type": "Feature",
-                "properties": {
-                    "countryCode": code,
-                    "name": str(name),
-                    "drivingSide": "left" if code in LEFT_HAND_TRAFFIC else "right",
-                    "distanceUnit": "miles" if code in MILE_DISTANCE_COUNTRIES else "kilometres",
-                },
-                "geometry": geometry,
-            }
+        features[code] = {
+            "type": "Feature",
+            "properties": {
+                "countryCode": code,
+                "name": str(name),
+                "drivingSide": "left" if code in LEFT_HAND_TRAFFIC else "right",
+                "distanceUnit": "miles" if code in MILE_DISTANCE_COUNTRIES else "kilometres",
+            },
+            "geometry": geometry,
+        }
+    return features
+
+
+def _parts(feature: dict) -> list:
+    geometry = feature["geometry"]
+    coordinates = geometry["coordinates"]
+    return coordinates if geometry["type"] == "MultiPolygon" else [coordinates]
+
+
+def _longitude_span(polygon: list) -> float:
+    longitudes = [point[0] for point in polygon[0]]
+    return max(longitudes) - min(longitudes)
+
+
+def _supplement_islands(features: dict, detail: dict) -> None:
+    # Keep coarse shared land borders. Replace detached rings, rather than
+    # covering the same island twice. Coarse Sicily clips Palermo, for example.
+    for code in ("ES", "PT", "IT"):
+        if code not in features:
+            continue
+        mainland = max(_parts(features[code]), key=_longitude_span)
+        parts = _parts(detail[code])
+        continent = max(parts, key=_longitude_span)
+        detached = [polygon for polygon in parts if polygon is not continent]
+        if not detached or (
+            code == "ES" and (_longitude_span(continent) < 10 or len(detached) < 13)
+        ):
+            raise ValueError(f"Missing mainland or detached territories for {code}")
+        features[code]["geometry"] = {
+            "type": "MultiPolygon",
+            "coordinates": [mainland, *detached],
+        }
+
+    # Select whole source polygons south of the main islands (Japan) or
+    # continental US. Includes Okinawa and the smaller Hawaiian islands.
+    for code, latitude in (("JP", 30), ("US", 24)):
+        if code not in features:
+            continue
+        retained = [p for p in _parts(features[code]) if max(y for _, y in p[0]) >= latitude]
+        islands = [p for p in _parts(detail[code]) if max(y for _, y in p[0]) < latitude]
+        if not islands:
+            raise ValueError(f"Missing island polygons for {code}")
+        features[code]["geometry"] = {
+            "type": "MultiPolygon",
+            "coordinates": [*retained, *islands],
+        }
+
+
+def _harbour_edges(feature: dict, edges: dict) -> None:
+    # Even 1:10m straight coastline segments can cut across waterfront roads.
+    # Refine the specified Natural Earth vertices along the harbour edge.
+    geometry = feature["geometry"]
+    parts = []
+    for outer, *holes in _parts(feature):
+        ring = []
+        for point in outer:
+            ring.extend(edges.get(tuple(point), [point]))
+        parts.append([ring, *holes])
+    feature["geometry"] = {
+        "type": geometry["type"],
+        "coordinates": parts if geometry["type"] == "MultiPolygon" else parts[0],
+    }
+
+
+def build_collection(
+    source: Mapping[str, object],
+    *,
+    generated_at: str,
+    detail_source: Mapping[str, object] | None = None,
+) -> dict[str, object]:
+    features = _features(source)
+    if detail_source is not None:
+        detail = _features(detail_source)
+        missing = (
+            SMALL_JURISDICTIONS | {"ES"} | ({"IT", "PT", "JP", "US"} & features.keys())
+        ) - detail.keys()
+        if missing or "ES" not in features:
+            raise ValueError("Incomplete Natural Earth country layers")
+        for code in SMALL_JURISDICTIONS:
+            features[code] = detail[code]
+            features[code]["properties"]["priority"] = 1
+
+        _supplement_islands(features, detail)
+        _harbour_edges(
+            features["JE"],
+            {  # St Helier
+                (-2.096995, 49.183661): [
+                    [-2.096995, 49.183661],
+                    [-2.108, 49.178],
+                    [-2.119, 49.18],
+                    [-2.121, 49.19],
+                ],
+            },
         )
-    features.sort(key=lambda feature: str(feature["properties"]["countryCode"]))
+        _harbour_edges(
+            features["HK"],
+            {  # Central and Admiralty
+                (114.157074, 22.281684): [[114.158, 22.288], [114.165, 22.284]],
+            },
+        )
+        if "PT" in features:
+            _harbour_edges(
+                features["PT"],
+                {
+                    # Ponta Delgada (São Miguel) and Horta (Faial).
+                    (-25.615549, 37.740912): [
+                        [-25.615549, 37.740912],
+                        [-25.666, 37.737],
+                        [-25.685, 37.735],
+                    ],
+                    (-28.603017, 38.5515): [
+                        [-28.603017, 38.5515],
+                        [-28.624, 38.538],
+                        [-28.627, 38.53],
+                    ],
+                },
+            )
+
+    # Small surfaces override overlapping low-resolution neighbours. Keep a
+    # stable alphabetical tie-breaker, including for unsupplemented collections.
+    ordered = sorted(features, key=lambda code: (code not in SMALL_JURISDICTIONS, code))
     return {
         "type": "FeatureCollection",
         "properties": {
             "attribution": ATTRIBUTION,
             "source": NATURAL_EARTH_SOURCE,
             "sourceVersion": "5.1.2",
+            **({"detailSource": DETAIL_SOURCE} if detail_source is not None else {}),
             "generatedAt": generated_at,
             "count": len(features),
             "precisionCaveat": (
@@ -159,13 +319,14 @@ def build_collection(source: Mapping[str, object], *, generated_at: str) -> dict
                 "routing geometry and roadside signs remain authoritative."
             ),
         },
-        "features": features,
+        "features": [features[code] for code in ordered],
     }
 
 
 def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--source", type=Path, required=True)
+    parser.add_argument("--detail-source", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
     return parser.parse_args(argv)
 
@@ -176,7 +337,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         source = json.load(handle)
     if not isinstance(source, Mapping):
         raise SystemExit("Natural Earth source is not a GeoJSON object")
-    collection = build_collection(source, generated_at=date.today().isoformat())
+    with args.detail_source.open(encoding="utf-8") as handle:
+        detail_source = json.load(handle)
+    collection = build_collection(
+        source, generated_at=date.today().isoformat(), detail_source=detail_source
+    )
     if len(collection["features"]) < 150:
         raise SystemExit("Natural Earth source produced too few country features")
     args.output.parent.mkdir(parents=True, exist_ok=True)

@@ -10,12 +10,14 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:http/http.dart' as http;
 import 'package:latlong2/latlong.dart';
 import 'package:maplibre_gl/maplibre_gl.dart' as ml;
 import 'package:url_launcher/url_launcher.dart';
+import 'package:uuid/uuid.dart';
 import 'package:vector_map_tiles/vector_map_tiles.dart' as vmt;
 
 import '../../controllers/speed_adaptive_zoom_controller.dart';
@@ -26,16 +28,21 @@ import '../../controllers/global_ride_heatmap_controller.dart';
 import '../../data/json_file_completed_ride_store.dart';
 import '../../data/json_file_recorded_route_store.dart';
 import '../../data/json_file_route_store.dart';
+import '../../data/personal_poi_store.dart';
+import '../../domain/completed_ride.dart';
 import '../../domain/completed_ride_store.dart';
 import '../../domain/distance_unit.dart';
 import '../../domain/riding_display_size.dart';
+import '../../domain/geo_point.dart' as geo;
 import '../../domain/hazard.dart';
 import '../../domain/imported_route.dart';
 import '../../domain/ride_plan.dart';
 import '../../domain/quick_message.dart';
 import '../../domain/recorded_route_store.dart';
 import '../../domain/ride_role.dart';
+import '../../domain/rider_location.dart' show LocationSample;
 import '../../domain/rider_marker_outline.dart';
+import '../../domain/route_alert.dart';
 import '../../domain/route_authority.dart';
 import '../../domain/route_store.dart';
 import '../../internet/plan_directory.dart';
@@ -53,15 +60,21 @@ import '../../services/demo_route_loader.dart';
 import '../../services/discovery_layer_preferences.dart';
 import '../../services/discovery_suggestion_queue.dart';
 import '../../services/enforcement_alert_detector.dart';
-import 'destination_search_field.dart';
-import 'sheet_close_button.dart';
 import 'ride_clock.dart';
+import 'host_map_bar.dart';
+import 'map_menu_sheet.dart';
+import 'hud_notice.dart';
+import 'ride_dock.dart';
+import '../../app/tec_theme.dart';
 import '../../services/enforcement_alert_presentation.dart';
 import '../../services/fixed_speed_camera_catalogue.dart';
 import '../../services/ride_completion_detector.dart';
 import '../../services/gpx_import_source.dart';
 import '../../services/global_ride_heatmap.dart';
 import '../../services/group_pip_bridge.dart';
+import '../../services/auto_ride_recorder_policy.dart';
+import '../../services/completed_ride_filing.dart';
+import '../../services/handlebar_controller.dart';
 import '../../services/imported_track_matcher.dart';
 import '../../services/leader_ride_status.dart';
 import '../../services/tec_gap_trend.dart';
@@ -80,8 +93,12 @@ import '../../services/navigation_camera.dart';
 import '../../services/navigation_speed_zoom.dart';
 import '../../services/navigation_heading.dart';
 import '../../services/offline_tile_cache.dart';
+import '../../services/entitlements/tec_entitlements.dart';
+import '../pro/tec_pro_sheet.dart';
+import '../../services/rain_lock_controller.dart';
 import '../../services/received_quick_message.dart';
 import '../../services/rider_trail_recorder.dart';
+import '../../services/bike_profile_store.dart';
 import '../../services/road_routing.dart';
 import '../../services/route_geometry_enricher.dart';
 import '../../services/route_importer.dart';
@@ -91,9 +108,17 @@ import '../../services/charging.dart';
 import '../../services/charging_data.dart';
 import '../../services/fuel_station_catalogue.dart';
 import '../../services/fuel_stop_finder.dart';
+import '../../services/geo_calculations.dart';
 import '../../services/route_marker_plan.dart';
+import '../../services/route_elevation_curvature.dart';
 import '../../services/route_journey_progress.dart';
 import '../../services/route_progress.dart';
+import '../../services/route_rejoin_planner.dart'
+    show RouteRejoinPlanner, RouteRejoinThresholds, rejoinNavigationRoute;
+import '../../services/route_travel_alignment.dart';
+import '../../services/route_weather_service.dart'
+    show RainRadarLayerService, RainRadarTileConfig;
+import '../../services/solar_times.dart';
 import '../../services/rider_travel_direction.dart';
 import '../../services/route_reshape_planner.dart';
 import '../../services/route_waypoint_editor.dart';
@@ -105,7 +130,12 @@ import '../../services/trail_direction_arrows.dart';
 import 'place_search_sheet.dart';
 import 'circular_ride_sheet.dart';
 import 'discovery_layer_toggles.dart'
-    show chargerLayerColour, fuelStationLayerColour;
+    show
+        LayerLoadFailureNotice,
+        RainRadarLayerPreference,
+        RainRadarLayerToggle,
+        chargerLayerColour,
+        fuelStationLayerColour;
 import 'discovery_layer_visibility.dart';
 import 'fuel_stop_flow.dart';
 import 'fuel_stop_sheet.dart';
@@ -115,9 +145,13 @@ import 'leader_broadcast_sheet.dart';
 import 'map_camera_guard.dart';
 import 'maneuver_list_screen.dart';
 import 'maneuver_symbol.dart';
+import 'map_place_sheet.dart';
 import 'group_mini_map_framing.dart';
 import 'motorcycle_icon.dart';
 import 'navigation_export_sheet.dart';
+import 'place_editor_sheet.dart';
+import 'rain_lock_overlay.dart';
+import 'ride_chrome_mode.dart';
 import 'ride_map_palette.dart';
 import 'route_review_screen.dart';
 import 'route_progress_panel.dart';
@@ -290,6 +324,9 @@ bool motorcycleDiscoveryVisibleAtZoom(double zoom) =>
 /// Supplying them here gives the top band exactly one owner. Nothing about the
 /// host's arrangement is inferred: it says what it wants shown, and the map
 /// composes it with its own actions in one row.
+/// Which unified menu card a host-supplied action belongs to.
+enum HostMapMenuGroup { route, plan, app }
+
 /// A direct action supplied by the map's owning screen. Keeping these in the
 /// same menu removes the former More actions → second menu navigation.
 class HostMapMenuAction {
@@ -298,11 +335,13 @@ class HostMapMenuAction {
     required this.label,
     required this.icon,
     required this.onSelected,
+    this.group = HostMapMenuGroup.app,
   });
   final String id;
   final String label;
   final IconData icon;
   final VoidCallback? onSelected;
+  final HostMapMenuGroup group;
 }
 
 class HostMapChrome {
@@ -321,31 +360,21 @@ class HostMapChrome {
   /// keeps its compass and controls clear of their bottom chrome.
   final double bottomInset;
 
-  /// Stands in for the map's own title — a search field, in free roam.
-  ///
-  /// A host that supplies this is also supplying the rider's way to a
-  /// destination, so the map drops its own `Plan a destination` and
-  /// `Import GPX` buttons rather than crowding a second entry in beside it.
-  /// Both remain in the overflow menu.
+  /// The search field that leads the bar. A host that supplies this is also
+  /// supplying the rider's way to a destination, so the map's menu does not
+  /// offer a second one.
   final Widget title;
 
-  /// Appended after the map's own actions, in the order given.
+  /// Tiles between the search field and Menu, in the order given.
   final List<Widget> actions;
 
-  /// Opens host-owned secondary actions from the map's existing overflow.
+  /// Opens host-owned secondary actions from the map's menu.
   final VoidCallback? onMore;
 
-  /// Opens the Ride Library directly from the map's top-right menu.
+  /// Opens the Ride Library from the map's menu.
   final VoidCallback? onOpenRideLibrary;
   final List<HostMapMenuAction> menuActions;
 }
-
-/// Height of the map's own toolbar, by orientation.
-///
-/// Public because a host that stands content clear of the AppBar has to
-/// measure the band the map actually drew. Two copies of `52` in two files
-/// is how content ends up half under a toolbar.
-double rideMapToolbarHeight({required bool landscape}) => landscape ? 42 : 52;
 
 /// Above this many waypoints on one route, they are the shape of the line
 /// rather than a list of places somebody chose.
@@ -392,15 +421,6 @@ Color groupMiniMapBackgroundColor(Brightness brightness) =>
 @visibleForTesting
 const Key portraitBottomChromeKey = Key('map-portrait-bottom-chrome');
 
-/// The moving portrait menu belongs in the top-leading corner.
-///
-/// Shared with [ActiveRideShell], which owns this button during a real ride.
-/// Keeping it in the first row makes the way to Settings visible in both an
-/// active ride and free-roam navigation; placing it below the ETA card made it
-/// look like part of the trip summary and left some navigation states with no
-/// discoverable escape at all.
-const double portraitRideMenuTopOffset = 12;
-
 /// The largest system text scale the riding chrome follows.
 ///
 /// The Riding display size (Small, Medium, Large) is the rider's control for a
@@ -435,30 +455,11 @@ double rideChromeTextScaleCeiling(RidingDisplaySize size) => math.max(
   ),
 );
 
-/// Turn and TEC panes retain strong contrast while allowing some map context
-/// through them. Progress, actions and the mini-map keep their denser fills.
-@visibleForTesting
-const Color rideMapPrimaryPanelFill = Color(0xD9252E39);
-
-/// Width available to the bottom-trailing landscape guidance card.
+/// The fill of every panel over the map.
 ///
-/// The card sits below the rider badge, so it may extend a little past the
-/// rider's horizontal anchor without covering either the badge or the road
-/// ahead. This keeps full road names readable on notched phones (#533).
+/// Opaque. A map showing through a panel is detail a rider has to look past.
 @visibleForTesting
-double landscapeGuidancePanelWidth({
-  required double viewportWidth,
-  required double safeRight,
-  required bool leftHandTraffic,
-}) {
-  final riderFraction = leftHandTraffic
-      ? navigationCameraLandscapeRiderFractionLeftTraffic
-      : navigationCameraLandscapeRiderFractionRightTraffic;
-  final riderX = viewportWidth * riderFraction;
-  final trailingEdge = viewportWidth - safeRight - 10;
-  final available = trailingEdge - riderX + 64;
-  return available.clamp(220.0, 320.0).toDouble();
-}
+const Color rideMapPrimaryPanelFill = TecColors.surface1;
 
 @visibleForTesting
 Color groupMiniMapGridColor(Brightness brightness) =>
@@ -508,6 +509,7 @@ class RideMapFeature extends StatefulWidget {
     this.ridePaused = false,
     this.rideHasNoLeader = false,
     this.rideStarted = false,
+    this.suppressEmptyRoutePrompt = false,
     this.markerFeaturesEnabled = true,
     this.onLeaveRide,
     this.onOpenRideMenu,
@@ -545,6 +547,15 @@ class RideMapFeature extends StatefulWidget {
     this.speedAdaptiveZoom,
     this.showRouteProgress = true,
     this.showGroupMiniMap = true,
+    this.groupMiniMapPinned = false,
+    this.rideMenuDecorator,
+    this.rainLockController,
+    this.handlebarPreferences,
+    this.onToggleMute,
+    this.cockpitBridge,
+    this.rainRadarService,
+    this.clock,
+    this.onRideMenuShown,
     this.basemapConfiguration = const BasemapConfiguration(),
     this.localMotorcycleStyle = motorcycleIconStyleDefault,
     this.localRiderSymbol = riderSymbolDefault,
@@ -589,6 +600,7 @@ class RideMapFeature extends StatefulWidget {
     bool ridePaused = false,
     bool rideHasNoLeader = false,
     bool rideStarted = false,
+    bool suppressEmptyRoutePrompt = false,
     bool markerFeaturesEnabled = true,
     Future<void> Function()? onLeaveRide,
     Future<void> Function()? onOpenRideMenu,
@@ -622,6 +634,13 @@ class RideMapFeature extends StatefulWidget {
     SpeedAdaptiveZoomController? speedAdaptiveZoom,
     bool showRouteProgress = true,
     bool showGroupMiniMap = true,
+    bool groupMiniMapPinned = false,
+    Widget Function(Widget child)? rideMenuDecorator,
+    RainLockController? rainLockController,
+    HandlebarControllerPreferences? handlebarPreferences,
+    VoidCallback? onToggleMute,
+    RideMapCockpitBridge? cockpitBridge,
+    ValueChanged<bool>? onRideMenuShown,
     bool darkMapStyle = false,
     bool restrainedLightMapStyle = true,
     MotorcycleIconStyle localMotorcycleStyle = motorcycleIconStyleDefault,
@@ -664,6 +683,7 @@ class RideMapFeature extends StatefulWidget {
     ridePaused: ridePaused,
     rideHasNoLeader: rideHasNoLeader,
     rideStarted: rideStarted,
+    suppressEmptyRoutePrompt: suppressEmptyRoutePrompt,
     markerFeaturesEnabled: markerFeaturesEnabled,
     onLeaveRide: onLeaveRide,
     onOpenRideMenu: onOpenRideMenu,
@@ -697,6 +717,13 @@ class RideMapFeature extends StatefulWidget {
     speedAdaptiveZoom: speedAdaptiveZoom,
     showRouteProgress: showRouteProgress,
     showGroupMiniMap: showGroupMiniMap,
+    groupMiniMapPinned: groupMiniMapPinned,
+    rideMenuDecorator: rideMenuDecorator,
+    rainLockController: rainLockController,
+    handlebarPreferences: handlebarPreferences,
+    onToggleMute: onToggleMute,
+    cockpitBridge: cockpitBridge,
+    onRideMenuShown: onRideMenuShown,
     basemapConfiguration: BasemapConfiguration.fromEnvironment().forBrightness(
       dark: darkMapStyle,
       restrainedLightStyle: restrainedLightMapStyle,
@@ -780,6 +807,7 @@ class RideMapFeature extends StatefulWidget {
   final bool ridePaused;
   final bool rideHasNoLeader;
   final bool rideStarted;
+  final bool suppressEmptyRoutePrompt;
   final bool markerFeaturesEnabled;
   final Future<void> Function()? onLeaveRide;
   final Future<void> Function()? onOpenRideMenu;
@@ -844,6 +872,39 @@ class RideMapFeature extends StatefulWidget {
   /// role. Even when true the overview still needs a group to show - a solo ride
   /// has nobody to draw - so this is permission, not a demand.
   final bool showGroupMiniMap;
+
+  /// Whether the overview is on because the rider said so, rather than because
+  /// their role does. Only their own choice keeps it up on the move (#850).
+  final bool groupMiniMapPinned;
+
+  /// Dresses the dock's menu tile, for the sharing dot (#859).
+  final Widget Function(Widget child)? rideMenuDecorator;
+
+  /// Whether wet-glove touches are being ignored. Owned by the host where it has
+  /// to outlive a tab change; without one the map keeps its own.
+  final RainLockController? rainLockController;
+
+  /// What a handlebar controller's buttons do. Without one, the standard layout.
+  final HandlebarControllerPreferences? handlebarPreferences;
+
+  /// Silences or restores spoken guidance, for the handlebar's mute button.
+  final VoidCallback? onToggleMute;
+
+  /// Lets a projected screen offer Skip stop and Rejoin, and press them.
+  final RideMapCockpitBridge? cockpitBridge;
+
+  /// Supplied by tests. Asked for nothing until the rain radar is turned on.
+  final RainRadarLayerService? rainRadarService;
+
+  /// Supplied by tests, for what depends on the time of day.
+  final DateTime Function()? clock;
+
+  /// Told whether this map is currently drawing the way to the ride menu.
+  ///
+  /// The host keeps its own way there for as long as the answer is no: a map
+  /// that is still loading, or failed to, cannot be what a rider depends on to
+  /// leave it (#404).
+  final ValueChanged<bool>? onRideMenuShown;
   final BasemapConfiguration basemapConfiguration;
   final MotorcycleIconStyle localMotorcycleStyle;
   final RiderSymbol localRiderSymbol;
@@ -1002,6 +1063,7 @@ class _RideMapFeatureState extends State<RideMapFeature> {
         rideStarted: widget.rideStarted,
         markerFeaturesEnabled: widget.markerFeaturesEnabled,
         onLeaveRide: widget.onLeaveRide,
+        suppressEmptyRoutePrompt: widget.suppressEmptyRoutePrompt,
         onOpenRideMenu: widget.onOpenRideMenu,
         routeAuthority: widget.routeAuthority,
         navigating: widget.navigating,
@@ -1029,6 +1091,15 @@ class _RideMapFeatureState extends State<RideMapFeature> {
         speedAdaptiveZoom: widget.speedAdaptiveZoom,
         showRouteProgress: widget.showRouteProgress,
         showGroupMiniMap: widget.showGroupMiniMap,
+        groupMiniMapPinned: widget.groupMiniMapPinned,
+        rideMenuDecorator: widget.rideMenuDecorator,
+        rainLockController: widget.rainLockController,
+        handlebarPreferences: widget.handlebarPreferences,
+        onToggleMute: widget.onToggleMute,
+        cockpitBridge: widget.cockpitBridge,
+        rainRadarService: widget.rainRadarService,
+        clock: widget.clock,
+        onRideMenuShown: widget.onRideMenuShown,
         localMotorcycleStyle: widget.localMotorcycleStyle,
         localRiderSymbol: widget.localRiderSymbol,
         localDisplayName: widget.localDisplayName,
@@ -1104,6 +1175,7 @@ class RideMapScreen extends StatefulWidget {
     // embedder says otherwise. RideMapFeature always passes the real lifecycle
     // value, including false during assembly.
     this.rideStarted = true,
+    this.suppressEmptyRoutePrompt = false,
     this.markerFeaturesEnabled = true,
     this.onLeaveRide,
     this.onOpenRideMenu,
@@ -1145,6 +1217,15 @@ class RideMapScreen extends StatefulWidget {
     this.speedAdaptiveZoom,
     this.showRouteProgress = true,
     this.showGroupMiniMap = true,
+    this.groupMiniMapPinned = false,
+    this.rideMenuDecorator,
+    this.rainLockController,
+    this.handlebarPreferences,
+    this.onToggleMute,
+    this.cockpitBridge,
+    this.rainRadarService,
+    this.clock,
+    this.onRideMenuShown,
     this.disposeOfflineTileCache = false,
     this.localMotorcycleStyle = motorcycleIconStyleDefault,
     this.localRiderSymbol = riderSymbolDefault,
@@ -1235,6 +1316,7 @@ class RideMapScreen extends StatefulWidget {
   final bool ridePaused;
   final bool rideHasNoLeader;
   final bool rideStarted;
+  final bool suppressEmptyRoutePrompt;
   final bool markerFeaturesEnabled;
   final Future<void> Function()? onLeaveRide;
   final Future<void> Function()? onOpenRideMenu;
@@ -1333,6 +1415,39 @@ class RideMapScreen extends StatefulWidget {
   /// role. Even when true the overview still needs a group to show - a solo ride
   /// has nobody to draw - so this is permission, not a demand.
   final bool showGroupMiniMap;
+
+  /// Whether the overview is on because the rider said so, rather than because
+  /// their role does. Only their own choice keeps it up on the move (#850).
+  final bool groupMiniMapPinned;
+
+  /// Dresses the dock's menu tile, for the sharing dot (#859).
+  final Widget Function(Widget child)? rideMenuDecorator;
+
+  /// Whether wet-glove touches are being ignored. Owned by the host where it has
+  /// to outlive a tab change; without one the map keeps its own.
+  final RainLockController? rainLockController;
+
+  /// What a handlebar controller's buttons do. Without one, the standard layout.
+  final HandlebarControllerPreferences? handlebarPreferences;
+
+  /// Silences or restores spoken guidance, for the handlebar's mute button.
+  final VoidCallback? onToggleMute;
+
+  /// Lets a projected screen offer Skip stop and Rejoin, and press them.
+  final RideMapCockpitBridge? cockpitBridge;
+
+  /// Supplied by tests. Asked for nothing until the rain radar is turned on.
+  final RainRadarLayerService? rainRadarService;
+
+  /// Supplied by tests, for what depends on the time of day.
+  final DateTime Function()? clock;
+
+  /// Told whether this map is currently drawing the way to the ride menu.
+  ///
+  /// The host keeps its own way there for as long as the answer is no: a map
+  /// that is still loading, or failed to, cannot be what a rider depends on to
+  /// leave it (#404).
+  final ValueChanged<bool>? onRideMenuShown;
   final bool disposeOfflineTileCache;
   final MotorcycleIconStyle localMotorcycleStyle;
   final RiderSymbol localRiderSymbol;
@@ -1353,6 +1468,8 @@ class _RideMapScreenState extends State<RideMapScreen>
   static const _personalHeatmapLayer = 'ride-relay-personal-heatmap-layer';
   static const _globalHeatmapSource = 'ride-relay-global-heatmap';
   static const _globalHeatmapLayer = 'ride-relay-global-heatmap-layer';
+  static const _rainRadarSource = 'ride-relay-rain-radar';
+  static const _rainRadarLayer = 'ride-relay-rain-radar-layer';
   static const _riddenRouteSource = 'ride-relay-route-ridden';
   static const _remainingRouteSource = 'ride-relay-route-remaining';
   static const _riderTrailSource = 'ride-relay-rider-trails';
@@ -1538,7 +1655,19 @@ class _RideMapScreenState extends State<RideMapScreen>
   /// a justification here and at the site before adding another test, or the
   /// route-less ride quietly loses another control.
   ImportedRoute? _route;
+
+  /// The route as it was planned or published, while [_route] is this rider's
+  /// own copy of it with a stop skipped. Null when nothing has been skipped.
+  ImportedRoute? _unskippedRoute;
+
+  /// The leg the rider accepted to reach the planned route: to its start, or,
+  /// with [_isCockpitRejoin], back onto it ahead of them.
   ImportedRoute? _routeStartConnector;
+  Future<void> _stopBypasses = Future.value();
+  bool _rejoiningPlannedRoute = false;
+  bool _offPlannedRoute = false;
+  ImportedRoute? _stopProgressRoute;
+  List<double> _stopProgress = const [];
   Object? _loadError;
   bool _loading = true;
   bool _importing = false;
@@ -1597,18 +1726,73 @@ class _RideMapScreenState extends State<RideMapScreen>
   // out frame so the camera's forward bias is derived from the real geometry
   // rather than from assumed overlay heights.
   final GlobalKey _mapViewportKey = GlobalKey();
-  final GlobalKey _etaOcclusionKey = GlobalKey();
   final GlobalKey _speedOcclusionKey = GlobalKey();
   final GlobalKey _miniMapOcclusionKey = GlobalKey();
   String _lastOcclusionLayout = '';
-  final GlobalKey _bottomChromeKey = GlobalKey();
-  final GlobalKey _landscapeGuidanceKey = GlobalKey();
+  final GlobalKey _dockKey = GlobalKey();
+
+  /// The place kept for the rain lock's pill, and what holds the pill to it.
+  final GlobalKey _rainLockSlotKey = GlobalKey();
+  final LayerLink _rainLockLink = LayerLink();
+  final GlobalKey _sosButtonKey = GlobalKey();
+  final GlobalKey _alertRailKey = GlobalKey();
+  final GlobalKey _landscapeTrailingKey = GlobalKey();
+  final GlobalKey _turnCardKey = GlobalKey();
   double? _smoothedNavigationSpeedMetersPerSecond;
 
   /// Decides when the follow camera's zoom may change with speed (#936). Fed the
   /// raw fix speed, because it filters for itself and more slowly than the
   /// smoothing above.
   final _speedZoomGovernor = NavigationZoomGovernor();
+
+  RainLockController? _ownRainLock;
+  RainLockController get _rainLock =>
+      widget.rainLockController ?? (_ownRainLock ??= RainLockController());
+  HandlebarControllerPreferences? _ownHandlebarPreferences;
+  HandlebarControllerPreferences get _handlebarPreferences =>
+      widget.handlebarPreferences ??
+      (_ownHandlebarPreferences ??= HandlebarControllerPreferences.inMemory());
+
+  /// Records a ride nobody started, for a rider who asked for that in Settings.
+  /// Off unless they did.
+  final _autoRide = AutoRideRecorderStateMachine();
+  String? _autoRideId;
+  DateTime? _autoRideLastFixAt;
+  Timer? _autoRideIdleTimer;
+  Future<void> _autoRideSaves = Future.value();
+
+  /// Worse than this and a fix says little about where the bike has been.
+  static const _autoRideAccuracyMeters = 50.0;
+
+  /// The radar stands still between frames, and RainViewer publishes one every
+  /// ten minutes. The service remembers its answer for that long, so asking more
+  /// often only costs a request after one that failed.
+  static const _rainRadarRefresh = Duration(minutes: 5);
+
+  /// Older than this it no longer says where the rain is.
+  static const _rainRadarMaximumAge = Duration(minutes: 60);
+  static const _rainRadarOpacity = 0.55;
+
+  /// RainViewer draws nothing closer than this, and serves a picture saying so.
+  static const _rainRadarMaximumNativeZoom = 7;
+  late final RainRadarLayerService _rainRadarService;
+  bool _rainRadarVisible = false;
+  RainRadarTileConfig? _rainRadarConfig;
+  final ValueNotifier<String?> _rainRadarStatus = ValueNotifier(null);
+  bool _rainRadarUnavailable = false;
+  Timer? _rainRadarTimer;
+  String? _mapLibreRainRadarUrl;
+  Future<void> _mapLibreRainRadarChain = Future.value();
+
+  /// The bends of [_curvatureRoute], worked out once per route on the phone.
+  RouteCurvatureReport? _curvatureReport;
+  List<geo.GeoPoint> _curvaturePoints = const [];
+  ImportedRoute? _curvatureRoute;
+  ({bool right, int distanceMeters})? _hairpinGlance;
+
+  /// What the trip line last said about arriving.
+  DateTime? _lastArrivalTime;
+
   // The speed readout is its own notifier so a new fix repaints the badge
   // without rebuilding the map: MapLibre keeps its platform view mounted and
   // only calls setState when navigation mode changes.
@@ -1716,6 +1900,11 @@ class _RideMapScreenState extends State<RideMapScreen>
   Timer? _chargingRefresh;
   int _chargingRequest = 0;
   Timer? _fuelPriceDebounce;
+  final RideChromeStateMachine _chromeStateMachine = RideChromeStateMachine();
+  Timer? _chromeTickTimer;
+  PersonalPoiStore? _personalPoiStore;
+  List<PersonalPoi> _personalPois = const [];
+  GeoPoint? _droppedPinPoint;
 
   BasemapConfiguration get _basemap => widget.offlineTileCache.configuration;
 
@@ -1768,8 +1957,10 @@ class _RideMapScreenState extends State<RideMapScreen>
     final reject = await showModalBottomSheet<bool>(
       context: context,
       showDragHandle: true,
+      isScrollControlled: true,
+      useSafeArea: true,
       builder: (sheetContext) => SafeArea(
-        child: Padding(
+        child: SingleChildScrollView(
           padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
           child: Column(
             mainAxisSize: MainAxisSize.min,
@@ -1781,7 +1972,10 @@ class _RideMapScreenState extends State<RideMapScreen>
               ),
               if (point.detail case final detail?) ...[
                 const SizedBox(height: 6),
-                Text(detail, style: const TextStyle(color: Color(0xFF98A3B1))),
+                Text(
+                  detail,
+                  style: const TextStyle(color: TecColors.textMuted),
+                ),
               ],
               if (widget.canEditRoute) ...[
                 const SizedBox(height: 14),
@@ -1813,12 +2007,18 @@ class _RideMapScreenState extends State<RideMapScreen>
           ? route.markerReview.restoring(point.id)
           : route.markerReview.rejecting(point.toReviewPoint()),
     );
-    await widget.routeStore.saveActiveRoute(updated);
+    // A stop this rider skipped is theirs alone, so what is saved and published
+    // is the route that still has it.
+    final shared = _unskippedRoute?.withMarkerReview(updated.markerReview);
+    await widget.routeStore.saveActiveRoute(shared ?? updated);
     if (!mounted) return;
-    setState(() => _route = updated);
+    setState(() {
+      _route = updated;
+      _unskippedRoute = shared;
+    });
     await _syncMapLibreSources();
     widget.onRouteChanged?.call(updated);
-    widget.onRouteCommitted?.call(updated);
+    widget.onRouteCommitted?.call(shared ?? updated);
     _showMessage(
       point.source == MarkerPlanPointSource.manual
           ? '${point.label}: removed from the marker plan.'
@@ -1854,9 +2054,20 @@ class _RideMapScreenState extends State<RideMapScreen>
     _dismissedEnforcementAlertId = widget.dismissedEnforcementAlertId;
     _routeStartConnector = widget.initialRouteStartConnector;
     _routingClient = http.Client();
+    _rainRadarService =
+        widget.rainRadarService ??
+        RainRadarLayerService(client: _routingClient);
+    RainRadarLayerPreference.changes.addListener(_loadRainRadarPreference);
     _suggestionQueue = DiscoverySuggestionQueue.openDefault();
     _suggestionConfiguration =
         DiscoverySuggestionConfiguration.fromEnvironment();
+    unawaited(_openPersonalPoiStore());
+    _chromeStateMachine.update(
+      at: _navigationFix?.recordedAt ?? DateTime.now(),
+      speedMetersPerSecond: _navigationFix?.speedMetersPerSecond,
+      hasRide: widget.hostChrome == null,
+      rideStarted: widget.rideStarted || widget.isNavigating,
+    );
     final routingConfiguration = RoutingConfiguration.fromEnvironment();
     // Preferences the OSRM driving profile cannot express are sent to the same
     // Valhalla motorcycle service the web planner uses, by the same rule, so the
@@ -1887,6 +2098,7 @@ class _RideMapScreenState extends State<RideMapScreen>
             verifier: routeVerifier,
           );
     _defaultDestinationRoutePlanner = DestinationRoutePlanner(
+      loadBikeProfile: BikeProfileStore.load,
       searchService: buildDestinationSearchService(
         client: _routingClient,
         configuration: routingConfiguration,
@@ -1952,9 +2164,12 @@ class _RideMapScreenState extends State<RideMapScreen>
     _watchBasemapViewLoad();
     _markerOverviewVisible =
         widget.junctionMarkerOverlay?.value?.isLocalMarker ?? false;
+    widget.cockpitBridge?._attach(this);
     _loadPersistedRoute();
     unawaited(_openPersonalRideHeatmap());
     unawaited(_loadDiscoveryCatalogue());
+    unawaited(_loadRainRadarPreference());
+    unawaited(_loadRiderSettings());
     _maybeHandleChangeRouteRequest();
     _maybeHandleCircularRideRequest();
     _maybeHandleEditRouteRequest();
@@ -1964,6 +2179,11 @@ class _RideMapScreenState extends State<RideMapScreen>
   @override
   void didUpdateWidget(RideMapScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget.cockpitBridge != widget.cockpitBridge) {
+      oldWidget.cockpitBridge?._detach(this);
+      widget.cockpitBridge?._attach(this);
+    }
+    _refreshCockpit();
     if (oldWidget.changeRouteRequestToken != widget.changeRouteRequestToken) {
       _maybeHandleChangeRouteRequest();
     }
@@ -2027,7 +2247,14 @@ class _RideMapScreenState extends State<RideMapScreen>
       _scheduleMapLibreSync(position: true);
     }
     if (oldWidget.isNavigating != widget.isNavigating ||
-        oldWidget.rideStarted != widget.rideStarted) {
+        oldWidget.rideStarted != widget.rideStarted ||
+        (oldWidget.hostChrome == null) != (widget.hostChrome == null)) {
+      _chromeStateMachine.update(
+        at: _navigationFix?.recordedAt ?? DateTime.now(),
+        speedMetersPerSecond: _navigationFix?.speedMetersPerSecond,
+        hasRide: widget.hostChrome == null,
+        rideStarted: widget.rideStarted || widget.isNavigating,
+      );
       // The discovery layers are drawn only while the rider is not navigating
       // (#846), so the native sources have to follow the change.
       _scheduleMapLibreSync(overlays: true);
@@ -2074,6 +2301,7 @@ class _RideMapScreenState extends State<RideMapScreen>
 
   @override
   void dispose() {
+    widget.cockpitBridge?._detach(this);
     _saveProgressCheckpoint(force: true);
     WidgetsBinding.instance.removeObserver(this);
     _downloadCancellation?.cancel();
@@ -2100,6 +2328,12 @@ class _RideMapScreenState extends State<RideMapScreen>
     _alertSentTimer?.cancel();
     _riderSpeed.dispose();
     _mapBearing.dispose();
+    RainRadarLayerPreference.changes.removeListener(_loadRainRadarPreference);
+    _rainRadarTimer?.cancel();
+    _rainRadarStatus.dispose();
+    _finishAutoRide(announce: false);
+    _ownRainLock?.dispose();
+    _ownHandlebarPreferences?.dispose();
     if (_ownsSpeedLimitDisplay) _speedLimitDisplay.dispose();
     _personalRideHeatmap?.removeListener(_onPersonalRideHeatmapChanged);
     if (_ownsPersonalRideHeatmap) _personalRideHeatmap?.dispose();
@@ -2107,6 +2341,12 @@ class _RideMapScreenState extends State<RideMapScreen>
     _globalHeatmapDebounce?.cancel();
     _fuelPriceDebounce?.cancel();
     _chargingRefresh?.cancel();
+    _chromeTickTimer?.cancel();
+    _chromeTickTimer = null;
+    if (_personalPoiStore != null) {
+      unawaited(_personalPoiStore!.close());
+      _personalPoiStore = null;
+    }
     _fuelPreference?.removeListener(_onFuelPreferenceChanged);
     unawaited(_groupPipBridge.dispose());
     _routingClient.close();
@@ -2119,6 +2359,12 @@ class _RideMapScreenState extends State<RideMapScreen>
     super.didChangeAppLifecycleState(state);
     if (state != AppLifecycleState.resumed) {
       _saveProgressCheckpoint(force: true);
+    }
+    // The system may end the app from here without another word.
+    if (state == AppLifecycleState.paused) {
+      if (_autoRideSnapshot(complete: false) case final ride?) {
+        _saveAutoRide(ride, announce: false);
+      }
     }
     final wasPaused = _mapRenderingPaused;
     _mapRenderingPaused = mapLibreSourceUpdatesShouldPause(state);
@@ -2150,6 +2396,7 @@ class _RideMapScreenState extends State<RideMapScreen>
       // catch-up camera command has a frame on which to run.
       if (mounted) setState(() {});
       _scheduleMapLibreSync(progress: true, position: true, overlays: true);
+      if (_rainRadarVisible) unawaited(_refreshRainRadar());
       _scheduleCameraFramingRefresh();
       if (_navigationMode && _effectivePosition != null) {
         WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -2205,13 +2452,15 @@ class _RideMapScreenState extends State<RideMapScreen>
 
   Future<void> _readPersistedRoute() async {
     try {
-      final route = await widget.routeStore.loadActiveRoute();
+      final planned = await widget.routeStore.loadActiveRoute();
       try {
         _progressPreferences = await SharedPreferences.getInstance();
       } on Object {
         /* Checkpoint storage must not prevent route loading. */
       }
       if (!mounted) return;
+      final skipped = planned == null ? null : _savedSkip(planned);
+      final route = skipped ?? planned;
       if (route != null) {
         final saved = _progressPreferences?.getString(_progressCheckpointKey);
         if (saved != null) {
@@ -2227,6 +2476,7 @@ class _RideMapScreenState extends State<RideMapScreen>
       }
       setState(() {
         _route = route;
+        _unskippedRoute = skipped == null ? null : planned;
         _mainRouteGuidanceFloorMeters = null;
         _setRouteStartConnector(null);
         _rejoinProgressTracker.reset();
@@ -2264,6 +2514,7 @@ class _RideMapScreenState extends State<RideMapScreen>
         _loading = false;
       });
       _updateNavigationGuidance(_effectivePosition);
+      _refreshCockpit();
       widget.onRouteChanged?.call(route);
       unawaited(_publishGroupPipSnapshot());
       if (_navigationMode) {
@@ -2363,6 +2614,51 @@ class _RideMapScreenState extends State<RideMapScreen>
       setState(() => _discoveryLayerFailures = List.unmodifiable(failures));
     }
     _scheduleMapLibreSync(overlays: true);
+    unawaited(_refreshRemoteDiscoveryOverlays());
+  }
+
+  Future<void> _refreshRemoteDiscoveryOverlays() async {
+    final apiOrigin = _suggestionConfiguration.apiOrigin;
+    final anchor = _effectivePosition;
+    if (apiOrigin == null || anchor == null) return;
+    try {
+      final uri = apiOrigin
+          .resolve('/api/v1/discovery/features')
+          .replace(
+            queryParameters: {
+              'include_removals': 'true',
+              'min_lat': (anchor.latitude - 2.0)
+                  .clamp(-90.0, 90.0)
+                  .toStringAsFixed(4),
+              'max_lat': (anchor.latitude + 2.0)
+                  .clamp(-90.0, 90.0)
+                  .toStringAsFixed(4),
+              'min_lon': (anchor.longitude - 2.0)
+                  .clamp(-180.0, 180.0)
+                  .toStringAsFixed(4),
+              'max_lon': (anchor.longitude + 2.0)
+                  .clamp(-180.0, 180.0)
+                  .toStringAsFixed(4),
+            },
+          );
+      final response = await _routingClient
+          .get(uri)
+          .timeout(const Duration(seconds: 6));
+      if (response.statusCode != 200 || !mounted) return;
+      final merged = DiscoveryOverlayMerger.merge(
+        bundled: _discoveryCatalogue,
+        bikerPlaces: _bikerPlaceCatalogue,
+        remoteGeoJson: response.body,
+      );
+      if (!mounted) return;
+      setState(() {
+        _discoveryCatalogue = merged.catalogue;
+        _bikerPlaceCatalogue = merged.bikerPlaces;
+      });
+      _scheduleMapLibreSync(overlays: true);
+    } on Object {
+      // Offline or unreachable relay falls back silently to bundled assets.
+    }
   }
 
   Future<void> _openPersonalRideHeatmap() async {
@@ -2517,30 +2813,14 @@ class _RideMapScreenState extends State<RideMapScreen>
     final hostChrome = widget.hostChrome;
     final overlayLeft = safeInsets.left;
     final overlayRight = safeInsets.right;
-    // The host's own bar, if it stands on this map, is not the map's space. Free
-    // roam keeps a bar of actions at the bottom (#426); the map's bottom rail
-    // was anchored to the system inset alone and so drew its compass and its
-    // controls underneath it (#573, #600). One inset rather than a per-control
-    // offset, because the camera's bottom-chrome fraction (#105) measures this
-    // band too and has to agree with what is drawn in it.
-    final overlayBottom = safeInsets.bottom + (hostChrome?.bottomInset ?? 0);
+    // Free Roam's bar, while it is up, is not the overlays' space (#573, #600).
+    // One inset rather than a per-control offset, because the camera's
+    // bottom-chrome fraction (#105) measures this band too and has to agree with
+    // what is drawn in it.
+    final overlayBottom = _overlayBottomInsetPixels;
     // Only the ride menu reaches the upper band (#125), and it still owes the
     // notch and the status bar their space.
     final overlayTop = safeInsets.top;
-    final compactDensity = landscape ? VisualDensity.compact : null;
-    // Only before the ride starts, only where a route may be built, only when
-    // the host has not brought its own — and only while there is no route yet.
-    //
-    // That last one matters: once a route is loaded its name is the more
-    // useful thing to show, and it is the only place the name appears on this
-    // surface. Free roam is the exception and keeps its field either way,
-    // because the home search does something a loaded route does not make
-    // redundant: it creates or plans a ride around a destination.
-    final showDestinationSearch =
-        hostChrome == null &&
-        !widget.isNavigating &&
-        widget.canEditRoute &&
-        _route == null;
     // The group mini-map owns its own ValueListenableBuilder below. This
     // avoids relying on a parent platform-map rebuild to notice rider updates,
     // which left the portrait mini-map absent in the live simulator.
@@ -2548,17 +2828,22 @@ class _RideMapScreenState extends State<RideMapScreen>
         widget.showGroupMiniMap &&
         widget.overlayMarkers != null &&
         !markerOverviewActive;
-    final groupMiniMapWidth = landscape ? 196.0 : 150.0;
-    final groupMiniMapHeight = landscape ? 116.0 : 104.0;
-    // An active ride supplies its own named destination menu. Free roam has no
-    // ride menu, but its host supplies More — including Settings and the ride
-    // library. The AppBar disappears on the navigation canvas, so one of these
-    // must remain in the same top-leading position or the map becomes a dead end.
-    final showRideMenu =
-        hideChrome &&
-        (widget.onOpenRideMenu != null ||
-            hostChrome?.onMore != null ||
-            hostChrome?.menuActions.isNotEmpty == true);
+    // Portrait stands it on the trailing end of the dock, beside the rider's
+    // marker rather than under it even on a 360 point phone.
+    // Landscape stops short of the rider's own marker on the smallest phone,
+    // and is as wide as Leave and Riders under it. The card is 24 taller than
+    // this for the rider count on its foot.
+    final groupMiniMapWidth = landscape ? 188.0 : 132.0;
+    final groupMiniMapHeight = landscape ? 92.0 : 96.0;
+    // An active ride supplies its own named destination menu, and Free Roam has
+    // the map's. Whatever else is hidden, one of the two is on screen or the map
+    // becomes a dead end.
+    final showRideMenu = hostChrome != null
+        ? !_showHostBar
+        : hideChrome && widget.onOpenRideMenu != null;
+    // A ride that is not on the navigation canvas yet still has the shell's tabs
+    // under it, but the map's own menu needs a way in.
+    final showMapMenuPill = hostChrome == null && !hideChrome;
     // A route can contain manoeuvres before the device has a usable location.
     // The guidance banner is only composed into the band while guidance is
     // actually visible, so nothing reserves space for a banner that is absent.
@@ -2577,504 +2862,328 @@ class _RideMapScreenState extends State<RideMapScreen>
     // "Follow me" is the way into the navigation viewport, and it is on screen
     // whenever the camera is not locked into it (#141). The junction overview owns
     // the whole screen while it is up, so nothing is offered underneath it.
-    final showFollowMe =
-        widget.isNavigating &&
-        !markerOverviewActive &&
-        !_navigationViewportLocked;
-    return Scaffold(
-      appBar: hideChrome
-          ? null
-          : AppBar(
-              toolbarHeight: rideMapToolbarHeight(landscape: landscape),
-              titleSpacing: 12,
-              // Free roam supplies its own search field through `hostChrome`.
-              // A created ride that has not started supplies none, and used to
-              // get a plain title plus an `add_road` icon button — the same
-              // intent as free roam's field, in a different place and a
-              // different shape (#579). It renders the same field here, in the
-              // same slot. What the two do still differs, deliberately: this
-              // one adds a destination to the route in hand, free roam's
-              // creates or plans a ride around one.
-              //
-              // Once the ride starts this reverts to the route name. A search
-              // field is not something to put in front of a moving rider, and
-              // the riding chrome is settled (#533, #125, #133).
-              title:
-                  hostChrome?.title ??
-                  (showDestinationSearch
-                      ? DestinationSearchField(
-                          key: const Key('map-destination-search'),
-                          onTap: _routing ? () {} : _planDestination,
-                        )
-                      : Text(
-                          _route?.name ?? 'Navigation',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: landscape
-                              ? Theme.of(context).textTheme.titleMedium
-                              : null,
-                        )),
-              actions: [
-                // A host that brought its own title brought its own way to a
-                // destination with it — free roam's search field. A second
-                // entry beside it would crowd the field down to nothing on a
-                // phone and say the same thing twice. Both actions stay in the
-                // overflow menu below.
-                if (widget.canEditRoute &&
-                    hostChrome == null &&
-                    !showDestinationSearch)
-                  IconButton(
-                    tooltip: 'Plan a destination',
-                    visualDensity: compactDensity,
-                    onPressed: _routing ? null : _planDestination,
-                    icon: _routing
-                        ? const SizedBox.square(
-                            dimension: 20,
-                            child: CircularProgressIndicator(strokeWidth: 2),
-                          )
-                        : const Icon(Icons.add_road),
-                  ),
-                // Route-derived: importing is the action that creates a
-                // route, so it is offered only while there is none.
-                if (widget.canEditRoute && _route == null && hostChrome == null)
-                  IconButton(
-                    tooltip: 'Import GPX route',
-                    visualDensity: compactDensity,
-                    onPressed: _importing ? null : _importGpx,
-                    icon: _importing
-                        ? const SizedBox.square(
-                            dimension: 20,
-                            child: CircularProgressIndicator(strokeWidth: 2),
-                          )
-                        : const Icon(Icons.upload_file),
-                  ),
-                // Route-derived: there is nothing to hand to another
-                // navigation app or write to a GPX without one. Dropped when a
-                // host is sharing the row, on the same reasoning as Fit route
-                // below — it moves into the overflow menu instead.
-                if (_route != null && hostChrome == null)
-                  IconButton(
-                    tooltip: 'Navigate or export route',
-                    visualDensity: compactDensity,
-                    onPressed: _exporting ? null : _openNavigationExport,
-                    icon: _exporting
-                        ? const SizedBox.square(
-                            dimension: 20,
-                            child: CircularProgressIndicator(strokeWidth: 2),
-                          )
-                        : const Icon(Icons.alt_route),
-                  ),
-                // Route-derived: fitting the whole plan needs a plan. The
-                // rider's own framing is the follow camera's job. A host
-                // sharing this row gets the button dropped rather than
-                // greyed — a permanently disabled control is width the
-                // search field needs (#573).
-                //
-                // Dropped outright when a host shares the row, rather than only
-                // while there is no route. Free roam can hold a route of its own
-                // now (#600), and this button plus the export one beside it
-                // pushed the row past the width of a phone — the host's search
-                // field and labelled Join have already spent it. Both are in
-                // the overflow menu below.
-                if (hostChrome == null)
-                  IconButton(
-                    tooltip: 'Fit route',
-                    visualDensity: compactDensity,
-                    onPressed: _route == null ? null : _showWholeRoute,
-                    icon: const Icon(Icons.fit_screen),
-                  ),
-                // The host's actions before the overflow menu, so the map's
-                // own controls keep their position as the host's set changes.
-                // One row, one widget tree, one hit test.
-                ...?hostChrome?.actions,
-                // The overflow menu last, which on a host-chromed map means
-                // after the host's actions too. It used to come first, and on
-                // Home — where every icon above it is gated off — that left it a
-                // bare `...` between the search field and Join. Nothing covered
-                // it and it worked; it was simply not where a menu is looked for,
-                // which is #306's complaint arriving by a new route (#606).
-                PopupMenuButton<Object>(
-                  tooltip: 'Ride and map',
-                  key: const Key('map-layer-actions'),
-                  iconSize: landscape ? 22 : 24,
-                  padding: landscape
-                      ? EdgeInsets.zero
-                      : const EdgeInsets.all(8),
-                  onSelected: (action) {
-                    if (action is HostMapMenuAction) {
-                      action.onSelected?.call();
-                    } else {
-                      unawaited(_handleMenuAction(action as _MapAction));
-                    }
-                  },
-                  itemBuilder: (context) => <PopupMenuEntry<Object>>[
-                    if (hostChrome?.onOpenRideLibrary != null)
-                      const PopupMenuItem(
-                        key: Key('home-ride-library'),
-                        value: _MapAction.rideLibrary,
-                        child: Text('Ride library'),
+    final showFollowMe = _offersFollowMe && !markerOverviewActive;
+    _reportRideMenuShown(showRideMenu && !_loading && _loadError == null);
+    final interruptInsets = _interruptInsets(
+      landscape: landscape,
+      safeLeft: overlayLeft,
+      safeTop: overlayTop,
+    );
+    return AnnotatedRegion<SystemUiOverlayStyle>(
+      value: _basemap.dark
+          ? SystemUiOverlayStyle.light
+          : SystemUiOverlayStyle.dark,
+      child: Scaffold(
+        body: _loading
+            ? const Center(child: CircularProgressIndicator())
+            : _loadError != null
+            ? _ErrorState(error: _loadError!, onRetry: _loadPersistedRoute)
+            : HandlebarInputScope(
+                preferences: _handlebarPreferences,
+                onAction: _onHandlebarAction,
+                child: RainLockOverlay(
+                  controller: _rainLock,
+                  sosKey: _sosButtonKey,
+                  pillLink: _rainLockLink,
+                  child: Stack(
+                    children: [
+                      _RouteReturnListener(
+                        onReturned: () => unawaited(_loadRiderSettings()),
                       ),
-                    for (final action
-                        in hostChrome?.menuActions ??
-                            const <HostMapMenuAction>[])
-                      PopupMenuItem<Object>(
-                        key: Key(action.id),
-                        value: action,
-                        enabled: action.onSelected != null,
-                        child: Row(
-                          children: [
-                            Icon(action.icon, size: 20),
-                            const SizedBox(width: 12),
-                            Expanded(child: Text(action.label)),
-                          ],
+                      Positioned.fill(
+                        child: Listener(
+                          key: _mapViewportKey,
+                          behavior: HitTestBehavior.opaque,
+                          onPointerDown: _onMapPointerDown,
+                          onPointerMove: _onMapPointerMove,
+                          onPointerUp: _onMapPointerUp,
+                          onPointerCancel: _onMapPointerCancel,
+                          onPointerSignal: (_) =>
+                              _suppressFollowForMapGesture(),
+                          child: _buildMap(),
                         ),
                       ),
-                    if (hostChrome?.menuActions.isNotEmpty == true)
-                      const PopupMenuDivider(),
-                    if (hostChrome?.onMore != null) ...[
-                      const PopupMenuItem(
-                        key: Key('home-more-actions'),
-                        value: _MapAction.hostMore,
-                        child: Text('More actions'),
-                      ),
-                      const PopupMenuDivider(),
-                    ],
-                    if (widget.canEditRoute) ...[
-                      const PopupMenuItem(
-                        value: _MapAction.circularRide,
-                        child: Text('Create a circular ride'),
-                      ),
-                      PopupMenuItem(
-                        value: _MapAction.importGpx,
-                        // Route-derived wording only: the action itself is
-                        // always offered.
-                        child: Text(
-                          _route == null
-                              ? 'Import GPX route'
-                              : 'Replace GPX route',
-                        ),
-                      ),
-                      const PopupMenuItem(
-                        value: _MapAction.loadDemo,
-                        child: Text('Load demo route'),
-                      ),
-                    ],
-                    const PopupMenuItem(
-                      value: _MapAction.discoveryLayers,
-                      child: Text('Motorcycle discovery layers'),
-                    ),
-                    PopupMenuItem(
-                      key: const Key('personal-rides-heatmap-toggle'),
-                      value: _MapAction.personalRideHeatmap,
-                      child: Row(
-                        children: [
-                          Icon(
-                            _personalRideHeatmap?.visible == true
-                                ? Icons.check_box
-                                : Icons.check_box_outline_blank,
+                      Positioned.fill(
+                        // The riding chrome follows the system text size only as far as
+                        // [rideChromeTextScaleCeiling]; the rider's own Riding display
+                        // size is the control for going larger than that (#848).
+                        child: MediaQuery.withClampedTextScaling(
+                          maxScaleFactor: rideChromeTextScaleCeiling(
+                            widget.ridingDisplaySize,
                           ),
-                          const SizedBox(width: 10),
-                          const Expanded(child: Text('Personal rides heatmap')),
-                        ],
-                      ),
-                    ),
-                    PopupMenuItem(
-                      key: const Key('global-rides-heatmap-toggle'),
-                      value: _MapAction.globalRideHeatmap,
-                      child: Row(
-                        children: [
-                          Icon(
-                            widget.globalRideHeatmap?.visible == true
-                                ? Icons.check_box
-                                : Icons.check_box_outline_blank,
-                          ),
-                          const SizedBox(width: 10),
-                          const Expanded(child: Text('Global rides heatmap')),
-                        ],
-                      ),
-                    ),
-                    PopupMenuItem(
-                      value: _MapAction.speedLimitDisplay,
-                      child: Row(
-                        children: [
-                          Icon(
-                            _speedLimitDisplay.enabled
-                                ? Icons.check_box
-                                : Icons.check_box_outline_blank,
-                          ),
-                          const SizedBox(width: 10),
-                          // A popup menu constrains its items, and this label
-                          // was wide enough to be clipped without flexing.
-                          const Expanded(
-                            child: Text('Show mapped speed limit'),
-                          ),
-                        ],
-                      ),
-                    ),
-                    // What the app bar dropped to make room for a host's own
-                    // controls. Offered here rather than nowhere (#600).
-                    if (_route != null && hostChrome != null) ...[
-                      const PopupMenuItem(
-                        key: Key('fit-route-menu-item'),
-                        value: _MapAction.fitRoute,
-                        child: Text('Fit route on screen'),
-                      ),
-                      const PopupMenuItem(
-                        key: Key('export-route-menu-item'),
-                        value: _MapAction.exportRoute,
-                        child: Text('Navigate or export route'),
-                      ),
-                    ],
-                    // Route-derived: both read manoeuvres off the plan.
-                    if (_route?.maneuvers.isNotEmpty ?? false) ...[
-                      const PopupMenuItem(
-                        value: _MapAction.maneuverList,
-                        child: Text('All turns for this route'),
-                      ),
-                      if (widget.markerFeaturesEnabled)
-                        PopupMenuItem(
-                          value: _MapAction.markerPlan,
-                          child: Text(
-                            _markerPlanVisible
-                                ? 'Hide marker plan'
-                                : 'Show marker plan',
+                          // The lock takes a place above the dock and fades
+                          // what it switches off.
+                          child: ListenableBuilder(
+                            listenable: _rainLock,
+                            builder: (context, _) {
+                              _recordBottomChromeHeight();
+                              return _buildRideChrome(
+                                landscape: landscape,
+                                hideChrome: hideChrome,
+                                markerOverviewActive: markerOverviewActive,
+                                hasGuidance: hasGuidance,
+                                routeStartOfferDistance:
+                                    routeStartOfferDistance,
+                                showRideMenu: showRideMenu,
+                                showLeaveRide: showLeaveRide,
+                                showFollowMe: showFollowMe,
+                                canShowGroupMiniMap: canShowGroupMiniMap,
+                                groupMiniMapWidth: groupMiniMapWidth,
+                                groupMiniMapHeight: groupMiniMapHeight,
+                                safeLeft: overlayLeft,
+                                safeRight: overlayRight,
+                                safeTop: overlayTop,
+                                safeBottom: overlayBottom,
+                              );
+                            },
                           ),
                         ),
-                    ],
-                    if (!kIsWeb &&
-                        defaultTargetPlatform == TargetPlatform.android)
-                      const PopupMenuItem(
-                        value: _MapAction.groupPip,
-                        child: Text('Show mini-map over another app'),
                       ),
-                    // Route-derived: the offline region is the route corridor,
-                    // so there is no bounded area to download without one.
-                    if (_route != null)
-                      PopupMenuItem(
-                        value: _MapAction.downloadOffline,
-                        enabled:
-                            _basemap.canDownloadOffline &&
-                            _downloadProgress == null,
-                        child: Text(
-                          _basemap.canDownloadOffline
-                              ? (_offlineMapReady
-                                    ? 'Offline map ready'
-                                    : 'Offline route map')
-                              : 'Offline map download unavailable',
-                        ),
-                      ),
-                    const PopupMenuItem(
-                      value: _MapAction.clearOfflineTiles,
-                      child: Text('Clear downloaded map data'),
-                    ),
-                    // Route-derived: nothing to remove without one.
-                    if (widget.canEditRoute && _route != null)
-                      const PopupMenuItem(
-                        value: _MapAction.removeRoute,
-                        child: Text('Remove route'),
-                      ),
-                  ],
-                ),
-              ],
-            ),
-      body: _loading
-          ? const Center(child: CircularProgressIndicator())
-          : _loadError != null
-          ? _ErrorState(error: _loadError!, onRetry: _loadPersistedRoute)
-          : Stack(
-              children: [
-                Positioned.fill(
-                  child: Listener(
-                    key: _mapViewportKey,
-                    behavior: HitTestBehavior.opaque,
-                    onPointerDown: _onMapPointerDown,
-                    onPointerMove: _onMapPointerMove,
-                    onPointerUp: _onMapPointerUp,
-                    onPointerCancel: _onMapPointerCancel,
-                    onPointerSignal: (_) => _suppressFollowForMapGesture(),
-                    child: _buildMap(),
-                  ),
-                ),
-                Positioned.fill(
-                  // The riding chrome follows the system text size only as far as
-                  // [rideChromeTextScaleCeiling]; the rider's own Riding display
-                  // size is the control for going larger than that (#848).
-                  child: MediaQuery.withClampedTextScaling(
-                    maxScaleFactor: rideChromeTextScaleCeiling(
-                      widget.ridingDisplaySize,
-                    ),
-                    child: _buildRideChrome(
-                      landscape: landscape,
-                      hideChrome: hideChrome,
-                      markerOverviewActive: markerOverviewActive,
-                      hasGuidance: hasGuidance,
-                      routeStartOfferDistance: routeStartOfferDistance,
-                      showRideMenu: showRideMenu,
-                      showLeaveRide: showLeaveRide,
-                      showFollowMe: showFollowMe,
-                      canShowGroupMiniMap: canShowGroupMiniMap,
-                      groupMiniMapWidth: groupMiniMapWidth,
-                      groupMiniMapHeight: groupMiniMapHeight,
-                      safeLeft: overlayLeft,
-                      safeRight: overlayRight,
-                      safeTop: overlayTop,
-                      safeBottom: overlayBottom,
-                    ),
-                  ),
-                ),
-                // Route entry, and only while the map is still a planning
-                // surface. Once the riding canvas is up there is a rider on a
-                // moving bike behind this card, and a ride with no GPX is a
-                // first-class mode rather than a state to nag about (#124), so
-                // it gives way. Route entry stays reachable from the ride
-                // menu's "Change route" and from the app bar whenever this card
-                // is showing.
-                //
-                // Never in free roam. This card was written for a ride that has
-                // been created and has no route yet — it says so, offering to
-                // "continue to the live group map" — and free roam has no group
-                // and no ride to continue to. It also covers the map, which is
-                // the one thing free roam is: opening the app to a card asking
-                // for a route is the ceremony #600 is about, and the search
-                // field the host brought is directly above it.
-                if (_route == null &&
-                    hostChrome == null &&
-                    !hideChrome &&
-                    !widget.isNavigating &&
-                    !_waitingRoutePromptDismissed)
-                  Positioned(
-                    left: 0,
-                    right: 0,
-                    top: 0,
-                    bottom: _safetyBandReservedHeight(landscape),
-                    child: widget.canEditRoute
-                        ? _EmptyRoutePrompt(
-                            importing: _importing,
-                            routing: _routing,
-                            onPlanDestination: _planDestination,
-                            onImport: _importGpx,
-                            onUseStoredRoute: _useStoredRoute,
-                            onLoadDemo: _loadDemoRoute,
-                            onDismiss: _continueWithoutRoute,
-                          )
-                        : _WaitingForLeaderRoutePrompt(
-                            onDismiss: _continueWithoutRoute,
-                          ),
-                  ),
-                // An approaching camera or police report, in two parts: a bubble
-                // that announces it and a border that holds for the rest of the
-                // approach (#446). The announcement sits at the top-centre,
-                // clear of the rider marker and the bottom navigation rails.
-                if (widget.enforcementAlert != null)
-                  Positioned.fill(
-                    child: ValueListenableBuilder<EnforcementAlert?>(
-                      valueListenable: widget.enforcementAlert!,
-                      builder: (context, alert, _) {
-                        if (alert == null ||
-                            alert.hazard.id == _dismissedEnforcementAlertId) {
-                          return const SizedBox.shrink();
-                        }
-                        return _EnforcementAlertLayer(
-                          // A new hazard gets a new State, so its ten seconds
-                          // start again rather than inheriting the last one's.
-                          key: ValueKey(alert.hazard.id),
-                          alert: alert,
-                          distanceUnit: widget.distanceUnit,
-                          topInset: overlayTop,
-                          onDismiss: () {
-                            setState(
-                              () => _dismissedEnforcementAlertId =
-                                  alert.hazard.id,
-                            );
-                            // Reported up so the decision survives this widget
-                            // being rebuilt by a tab change (#282).
-                            widget.onDismissEnforcementAlert?.call(
-                              alert.hazard.id,
-                            );
-                          },
-                        );
-                      },
-                    ),
-                  ),
-                // Above even that: a rider asking the group for help outranks a
-                // speed camera. Critical only - "Need fuel" must not blank the
-                // map at 60 mph (#151) - and transient, so it never becomes a
-                // permanent surface anywhere, let alone in the upper band
-                // (#104). The persistent row in the bottom band is what survives
-                // it being closed.
-                if (widget.quickMessageAlerts != null)
-                  // Stops short of the action band rather than filling the
-                  // screen. Opaque and full-bleed, it covered SOS and LEAVE and
-                  // absorbed every tap, so a rider could neither leave nor call
-                  // for help until they had cleared each interrupting message -
-                  // one tap per message (#177).
-                  Positioned(
-                    left: 0,
-                    right: 0,
-                    top: 0,
-                    bottom: _safetyBandReservedHeight(
-                      landscape,
-                      reserveLandscapeStack: true,
-                    ),
-                    child: ValueListenableBuilder<List<RideQuickMessageAlert>>(
-                      valueListenable: widget.quickMessageAlerts!,
-                      builder: (context, alerts, _) {
-                        final alert = _interruptingQuickMessage(alerts);
-                        if (alert == null) return const SizedBox.shrink();
-                        return _QuickMessageInterruptOverlay(
-                          alert: alert,
-                          distanceUnit: widget.distanceUnit,
-                          acknowledging:
-                              _acknowledgingQuickMessageId ==
-                              alert.message.eventId,
-                          onAcknowledge:
-                              widget.onAcknowledgeQuickMessage == null
-                              ? null
-                              : () => unawaited(
-                                  _acknowledgeQuickMessage(alert.message),
+                      // Route entry, and only while the map is still a planning
+                      // surface. Once the riding canvas is up there is a rider on a
+                      // moving bike behind this card, and a ride with no GPX is a
+                      // first-class mode rather than a state to nag about (#124), so
+                      // it gives way. Route entry stays reachable from the ride
+                      // menu's "Change route" and from the app bar whenever this card
+                      // is showing.
+                      //
+                      // Never in free roam. This card was written for a ride that has
+                      // been created and has no route yet — it says so, offering to
+                      // "continue to the live group map" — and free roam has no group
+                      // and no ride to continue to. It also covers the map, which is
+                      // the one thing free roam is: opening the app to a card asking
+                      // for a route is the ceremony #600 is about, and the search
+                      // field the host brought is directly above it.
+                      // The compact pre-start bar in ActiveRideShell sets
+                      // `suppressEmptyRoutePrompt: true` so it owns pre-start route
+                      // choice without an oversized card obscuring the map.
+                      if (!widget.suppressEmptyRoutePrompt &&
+                          hostChrome == null &&
+                          !hideChrome &&
+                          !widget.rideStarted &&
+                          _route == null &&
+                          !_waitingRoutePromptDismissed)
+                        Positioned.fill(
+                          child: widget.canEditRoute
+                              ? _EmptyRoutePrompt(
+                                  importing: _importing,
+                                  routing: _routing,
+                                  onPlanDestination: _planDestination,
+                                  onImport: _importGpx,
+                                  onUseStoredRoute: _useStoredRoute,
+                                  onLoadDemo: _loadDemoRoute,
+                                  onDismiss: _continueWithoutRoute,
+                                )
+                              : _WaitingForLeaderRoutePrompt(
+                                  onDismiss: _continueWithoutRoute,
                                 ),
-                          onDismiss: () {
-                            final id = alert.message.eventId;
-                            setState(
-                              () => _dismissedQuickMessageInterrupts.add(id),
-                            );
-                            widget.onDismissQuickMessageInterrupt?.call(id);
-                          },
-                        );
-                      },
-                    ),
+                        ),
+                      if (_showHostBar) ...[
+                        Positioned(
+                          right: overlayRight + hostMapBarMargin,
+                          bottom: overlayBottom + 12,
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              MapCircleButton(
+                                key: const Key('free-roam-layers-button'),
+                                icon: Icons.layers_outlined,
+                                tooltip: 'Map layers',
+                                onPressed: () =>
+                                    unawaited(_showDiscoveryLayersSheet()),
+                              ),
+                              if (_effectivePosition != null) ...[
+                                const SizedBox(height: 12),
+                                MapCircleButton(
+                                  key: const Key('free-roam-locate-button'),
+                                  icon: Icons.my_location_rounded,
+                                  tooltip: 'Centre on my location',
+                                  onPressed: _recenterOnEffectivePosition,
+                                ),
+                              ],
+                            ],
+                          ),
+                        ),
+                        Positioned(
+                          left: overlayLeft + hostMapBarMargin,
+                          right: overlayRight + hostMapBarMargin,
+                          bottom: safeInsets.bottom + hostMapBarMargin,
+                          child: HostMapBar(
+                            search: hostChrome!.title,
+                            actions: hostChrome.actions,
+                            onMenu: () => unawaited(_openMapMenu()),
+                          ),
+                        ),
+                      ],
+                      if (showMapMenuPill)
+                        Positioned(
+                          left: overlayLeft + TecSize.margin,
+                          top: overlayTop + TecSize.margin,
+                          child: DecoratedBox(
+                            decoration: tecHudPanel,
+                            child: Material(
+                              type: MaterialType.transparency,
+                              child: InkWell(
+                                key: const Key('map-layer-actions'),
+                                borderRadius: BorderRadius.circular(
+                                  TecRadius.card,
+                                ),
+                                onTap: () => unawaited(_openMapMenu()),
+                                child: Semantics(
+                                  button: true,
+                                  label: 'Route and map menu',
+                                  child: const SizedBox(
+                                    height: TecSize.control,
+                                    child: Padding(
+                                      padding: EdgeInsets.symmetric(
+                                        horizontal: 16,
+                                      ),
+                                      child: Row(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          Icon(
+                                            Icons.menu_rounded,
+                                            size: 22,
+                                            color: TecColors.text,
+                                          ),
+                                          SizedBox(width: 8),
+                                          Text(
+                                            'Map menu',
+                                            style: TextStyle(
+                                              color: TecColors.text,
+                                              fontSize: 15,
+                                              fontWeight: FontWeight.w700,
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      // An approaching camera or police report, in two parts: a bubble
+                      // that announces it and a border that holds for the rest of the
+                      // approach (#446). The announcement sits at the top-centre,
+                      // clear of the rider marker and the bottom navigation rails.
+                      if (widget.enforcementAlert != null)
+                        Positioned.fill(
+                          child: ValueListenableBuilder<EnforcementAlert?>(
+                            valueListenable: widget.enforcementAlert!,
+                            builder: (context, alert, _) {
+                              if (alert == null ||
+                                  alert.hazard.id ==
+                                      _dismissedEnforcementAlertId) {
+                                return const SizedBox.shrink();
+                              }
+                              return _EnforcementAlertLayer(
+                                // A new hazard gets a new State, so its ten seconds
+                                // start again rather than inheriting the last one's.
+                                key: ValueKey(alert.hazard.id),
+                                alert: alert,
+                                distanceUnit: widget.distanceUnit,
+                                // Under the turn card, never over it: the camera is
+                                // why the rider needs to know which way to go.
+                                topInset:
+                                    overlayTop +
+                                    (landscape || _measuredTurnCardHeight == 0
+                                        ? 0
+                                        : _measuredTurnCardHeight + 8),
+                                leftInset: landscape && widget.isNavigating
+                                    ? overlayLeft + rideHudColumnWidth + 10
+                                    : 0,
+                                rightInset: landscape && widget.isNavigating
+                                    ? overlayRight + 82
+                                    : 0,
+                                onDismiss: () =>
+                                    _dismissEnforcementAlert(alert.hazard.id),
+                              );
+                            },
+                          ),
+                        ),
+                      // Above even that: a rider asking the group for help outranks a
+                      // speed camera. Critical only - "Need fuel" must not blank the
+                      // map at 60 mph (#151) - and transient, so it never becomes a
+                      // permanent surface anywhere, let alone in the upper band
+                      // (#104). The persistent row in the bottom band is what survives
+                      // it being closed.
+                      if (widget.quickMessageAlerts != null)
+                        // Between the turn card and the dock rather than filling the
+                        // screen. Opaque and full-bleed, it covered SOS and LEAVE and
+                        // absorbed every tap, so a rider could neither leave nor call
+                        // for help until they had cleared each interrupting message -
+                        // one tap per message (#177).
+                        Positioned.fill(
+                          left: interruptInsets.left,
+                          top: interruptInsets.top,
+                          bottom: interruptInsets.bottom,
+                          child:
+                              ValueListenableBuilder<
+                                List<RideQuickMessageAlert>
+                              >(
+                                valueListenable: widget.quickMessageAlerts!,
+                                builder: (context, alerts, _) {
+                                  final alert = _interruptingQuickMessage(
+                                    alerts,
+                                  );
+                                  if (alert == null) {
+                                    return const SizedBox.shrink();
+                                  }
+                                  return _QuickMessageInterruptOverlay(
+                                    alert: alert,
+                                    distanceUnit: widget.distanceUnit,
+                                    acknowledging:
+                                        _acknowledgingQuickMessageId ==
+                                        alert.message.eventId,
+                                    onAcknowledge:
+                                        widget.onAcknowledgeQuickMessage == null
+                                        ? null
+                                        : () => unawaited(
+                                            _acknowledgeQuickMessage(
+                                              alert.message,
+                                            ),
+                                          ),
+                                    onDismiss: () {
+                                      final id = alert.message.eventId;
+                                      setState(
+                                        () => _dismissedQuickMessageInterrupts
+                                            .add(id),
+                                      );
+                                      widget.onDismissQuickMessageInterrupt
+                                          ?.call(id);
+                                    },
+                                  );
+                                },
+                              ),
+                        ),
+                      if (_circularRideGenerationStage case final stage?)
+                        Positioned.fill(
+                          child: _CircularRideGenerationOverlay(
+                            stage: stage,
+                            onCancel: _cancelCircularRideGeneration,
+                          ),
+                        ),
+                    ],
                   ),
-                if (_circularRideGenerationStage case final stage?)
-                  Positioned.fill(
-                    child: _CircularRideGenerationOverlay(
-                      stage: stage,
-                      onCancel: _cancelCircularRideGeneration,
-                    ),
-                  ),
-              ],
-            ),
+                ),
+              ),
+      ),
     );
   }
 
   /// Every persistent map overlay, anchored clear of the road ahead.
   ///
-  /// #104's rule is that the band a rider reads the road in must stay clear of
-  /// persistent *status surfaces and popups*. What that leaves free is the
-  /// corners, and the corners now carry three small things - the ride menu
-  /// (#125), and, from #133, the group overview and, in landscape, the speed
-  /// sign. Each is hard against a screen edge, none is wider than a fifth of the
-  /// viewport, and the centre and upper-middle stay empty.
+  /// Two surfaces, whatever is going on: the next turn, with the speed beside
+  /// it, and the [RideDock]. Portrait puts them at the top and the bottom;
+  /// landscape at the top and bottom of one left-hand column. Everything between
+  /// them is map.
   ///
-  /// Everything else is bottom-anchored: portrait into one band, landscape into a
-  /// left rail (guidance, status, actions) and a right rail (recovery, group
-  /// overview) so the centre column stays clear. Because each rail is a single
-  /// [Column], the anchoring stays deterministic - the property #89 introduced -
-  /// and no surface can cover another at any simultaneous overlay count.
-  ///
-  /// Order within a rail runs from least urgent at the top to the targets a
-  /// gloved hand reaches for at the bottom, with the turn banner immediately
-  /// above them: the rider's eye leaves the road for the banner and comes
-  /// straight back, so every pixel above it is map (#133).
+  /// Alerts are the exception and they stand on the dock, because they are
+  /// there to be acted on and leave when they have been. [RideHudLayout] gives
+  /// the dock its height before anything else is laid out, so no number of
+  /// simultaneous overlays can cover or move a target (#89, #142).
   Widget _buildRideChrome({
     required bool landscape,
     required bool hideChrome,
@@ -3092,26 +3201,21 @@ class _RideMapScreenState extends State<RideMapScreen>
     required double safeTop,
     required double safeBottom,
   }) {
-    // Landscape rails stay narrow enough that a centred rider marker is never
-    // behind one, which is what lets the camera keep its full forward bias.
-    final viewportWidth = MediaQuery.sizeOf(context).width;
-    final railWidth = math.min(
-      360.0,
-      (viewportWidth - safeLeft - safeRight) * 0.42,
-    );
-    final landscapeGuidanceWidth = landscapeGuidancePanelWidth(
-      viewportWidth: viewportWidth,
-      safeRight: safeRight,
-      leftHandTraffic: _routeUsesLeftHandTraffic,
-    );
-    final compactStatus = landscape || hideChrome;
-
     Widget compose(
       LeaderRideStatus? leaderStatus,
       List<MapOverlayMarker> overlays,
       List<RideQuickMessageAlert> quickMessages,
     ) {
-      final downloadProgress = _downloadProgress;
+      final chromeVisibility = RideChromeVisibility.forMode(
+        _chromeStateMachine.mode,
+        isLeader: widget.onLeaderBroadcast != null,
+        // Reached only while the overview is on for this rider, and it is on by
+        // default for the leader and the TEC alone. So "on" at a standstill is
+        // the role or the choice, and on the move it has to be the choice.
+        isTailEndCharlie: widget.showGroupMiniMap,
+        userPinnedMiniMap: widget.groupMiniMapPinned,
+        mapHeadingDegrees: _mapBearing.value,
+      );
       // At most one quick-message row, ever (#151). A group can raise several at
       // once, and three stacked rows would undo the band #125 and #133 spent the
       // day emptying - so the most urgent one is on screen with a count of what
@@ -3125,7 +3229,6 @@ class _RideMapScreenState extends State<RideMapScreen>
         if (leaderStatus != null && leaderStatus.offCourseAlerts.isNotEmpty)
           _OffCourseBanner(
             alerts: leaderStatus.offCourseAlerts,
-            compact: compactStatus,
             distanceUnit: widget.distanceUnit,
           ),
         // Last in the urgent run, so it is the urgent surface nearest the
@@ -3141,7 +3244,6 @@ class _RideMapScreenState extends State<RideMapScreen>
         if (quickMessage != null)
           _QuickMessageAlertCard(
             alert: quickMessage,
-            compact: compactStatus,
             distanceUnit: widget.distanceUnit,
             outstandingCount: _outstandingQuickMessageCount(quickMessages),
             acknowledging:
@@ -3150,38 +3252,41 @@ class _RideMapScreenState extends State<RideMapScreen>
                 ? null
                 : () =>
                       unawaited(_acknowledgeQuickMessage(quickMessage.message)),
-            onDismissReceipt: () {
-              final id = quickMessage.message.eventId;
-              setState(() => _dismissedQuickMessageReceipts.add(id));
-              widget.onDismissQuickMessageReceipt?.call(id);
-            },
+            onDismissReceipt: () =>
+                _dismissQuickMessageReceipt(quickMessage.message.eventId),
           ),
       ];
       final guidance = routeStartOfferDistance != null
           ? _RouteStartBanner(
               distanceMeters: routeStartOfferDistance,
               distanceUnit: widget.distanceUnit,
-              compact: landscape,
               routing: _routingToStart,
               onNavigate: _routingToStart ? null : _navigateToRouteStart,
             )
           : hasGuidance
           ? ValueListenableBuilder<NavigationGuidanceAssessment>(
               valueListenable: _navigationGuidance,
-              builder: (context, assessment, _) {
-                final guidance = assessment.guidance;
-                return guidance == null
-                    ? _NavigationGuidanceStatusBanner(
-                        assessment: assessment,
-                        compact: landscape,
-                      )
-                    : NavigationGuidanceBanner(
-                        guidance: guidance,
-                        distanceUnit: widget.distanceUnit,
-                        compact: landscape,
-                        displaySize: widget.ridingDisplaySize,
-                      );
-              },
+              builder: (context, assessment, _) => ListenableBuilder(
+                listenable: _speedLimitDisplay,
+                builder: (context, _) {
+                  final guidance = assessment.guidance;
+                  final minHeight = !landscape && _speedLimitDisplay.enabled
+                      ? _speedTileHeight
+                      : 0.0;
+                  return guidance == null
+                      ? _NavigationGuidanceStatusBanner(
+                          assessment: assessment,
+                          minHeight: minHeight,
+                        )
+                      : NavigationGuidanceBanner(
+                          guidance: guidance,
+                          distanceUnit: widget.distanceUnit,
+                          compact: landscape,
+                          displaySize: widget.ridingDisplaySize,
+                          minHeight: minHeight,
+                        );
+                },
+              ),
             )
           : null;
       // With nobody holding the TEC role there is nothing honest to show, so
@@ -3189,14 +3294,17 @@ class _RideMapScreenState extends State<RideMapScreen>
       // presenting an empty or zero gap. A registered TEC keeps the surface
       // through its waiting, stale and tracking states.
       final tecGap = leaderStatus != null && leaderStatus.hasRegisteredTec
-          ? _TecGapCard(
+          ? _TecGapLine(
               status: leaderStatus,
-              compact: compactStatus,
               distanceUnit: widget.distanceUnit,
+              displaySize: widget.ridingDisplaySize,
               trend: widget.tecGapTrend?.value ?? TecGapTrend.unknown,
             )
           : null;
-      final groupMiniMap = canShowGroupMiniMap
+      final groupMiniMap =
+          canShowGroupMiniMap &&
+              (_chromeStateMachine.mode != RideChromeMode.moving ||
+                  chromeVisibility.showDefaultMiniMap)
           ? _buildGroupMiniMap(
               overlays: overlays,
               width: groupMiniMapWidth,
@@ -3206,8 +3314,12 @@ class _RideMapScreenState extends State<RideMapScreen>
       final miniMap = groupMiniMap == null
           ? null
           : KeyedSubtree(key: _miniMapOcclusionKey, child: groupMiniMap);
+      // Nothing to count down until the ride is under way. Before that it was a
+      // panel across the map to say how long the route is, which the route's own
+      // screen says.
       final routeProgressPanel =
           !widget.showRouteProgress ||
+              !widget.isNavigating ||
               markerOverviewActive ||
               _route == null ||
               _progressGeometry.totalMeters <= 0
@@ -3227,33 +3339,15 @@ class _RideMapScreenState extends State<RideMapScreen>
                   speedMetersPerSecond: riderSpeed?.ageing == false
                       ? riderSpeed!.value
                       : null,
-                  now: DateTime.now(),
+                  now: (widget.clock ?? DateTime.now)(),
                 );
+                _lastArrivalTime = progress?.arrivalTime;
                 return progress == null
                     ? const SizedBox.shrink()
-                    : KeyedSubtree(
-                        key: _etaOcclusionKey,
-                        child: RouteProgressPanel(
-                          progress: progress,
-                          distanceUnit: widget.distanceUnit,
-                          displaySize: widget.ridingDisplaySize,
-                          // Portrait gives the ETA one row of the bottom band,
-                          // where landscape keeps its card in the left rail
-                          // (#848).
-                          strip: !landscape,
-                          // The time is now a consistent map label in both
-                          // orientations rather than changing hierarchy with the
-                          // ETA card.
-                          showClock: false,
-                          // Free roam only. A ride's route belongs to the group
-                          // and leaves through LEAVE / the ride menu; out here
-                          // the route is the rider's own and the card that says
-                          // "you are navigating" carries the way to stop (#615).
-                          onStop:
-                              widget.hostChrome != null && widget.canEditRoute
-                              ? () => unawaited(_stopFreeRoamNavigation())
-                              : null,
-                        ),
+                    : RouteProgressPanel(
+                        progress: progress,
+                        distanceUnit: widget.distanceUnit,
+                        displaySize: widget.ridingDisplaySize,
                       );
               },
             );
@@ -3274,11 +3368,13 @@ class _RideMapScreenState extends State<RideMapScreen>
               valueListenable: widget.rideCompletionSuggestion!,
               builder: (context, assessment, _) => assessment == null
                   ? const SizedBox.shrink()
-                  : _RideCompletionSuggestion(
-                      assessment: assessment,
-                      compact: compactStatus,
-                      onEndForEveryone: widget.onEndRideForEveryone,
-                      onDismiss: widget.onDismissRideCompletion,
+                  : Padding(
+                      padding: const EdgeInsets.only(top: TecSize.gap),
+                      child: _RideCompletionSuggestion(
+                        assessment: assessment,
+                        onEndForEveryone: widget.onEndRideForEveryone,
+                        onDismiss: widget.onDismissRideCompletion,
+                      ),
                     ),
             );
       final junctionCard = markerOverviewActive
@@ -3289,108 +3385,43 @@ class _RideMapScreenState extends State<RideMapScreen>
                 if (overlay == null || !overlay.isLocalMarker) {
                   return const SizedBox.shrink();
                 }
-                return LayoutBuilder(
-                  builder: (context, constraints) => Align(
-                    alignment: Alignment.bottomRight,
-                    child: _JunctionMarkerOverlay(
-                      overlay: overlay,
-                      compact: landscape,
-                      maxWidth: landscape
-                          ? math.min(250.0, constraints.maxWidth)
-                          : constraints.maxWidth,
-                      distanceUnit: widget.distanceUnit,
+                return Padding(
+                  padding: EdgeInsets.only(top: landscape ? 0 : TecSize.gap),
+                  child: LayoutBuilder(
+                    builder: (context, constraints) => Align(
+                      alignment: Alignment.bottomRight,
+                      child: _JunctionMarkerOverlay(
+                        overlay: overlay,
+                        compact: landscape,
+                        maxWidth: landscape
+                            ? math.min(250.0, constraints.maxWidth)
+                            : constraints.maxWidth,
+                        distanceUnit: widget.distanceUnit,
+                      ),
                     ),
                   ),
                 );
               },
             )
           : null;
-      // The ride menu is the one control #125 puts back in the upper band, and
-      // deliberately: a single small corner button is where a rider reaches for
-      // it and does not obstruct the road ahead. #104's rule against persistent
-      // *status* surfaces up there is untouched.
-      final navigationMenuAction = widget.onOpenRideMenu == null
-          ? widget.hostChrome?.onMore
-          : () => unawaited(widget.onOpenRideMenu!());
-      final hostActions =
-          widget.hostChrome?.menuActions ?? const <HostMapMenuAction>[];
-      final rideMenu =
-          showRideMenu &&
-              widget.onOpenRideMenu == null &&
-              hostActions.isNotEmpty
-          ? Material(
-              color: const Color(0xE6252E39),
-              borderRadius: BorderRadius.circular(12),
-              child: PopupMenuButton<Object>(
-                key: const Key('ride-menu-button'),
-                tooltip: 'Ride menu',
-                icon: const Icon(Icons.menu, color: Colors.white),
-                onSelected: (action) {
-                  if (action is HostMapMenuAction) {
-                    action.onSelected?.call();
-                  } else {
-                    unawaited(_handleMenuAction(action as _MapAction));
-                  }
-                },
-                itemBuilder: (_) => [
-                  if (widget.hostChrome?.onOpenRideLibrary != null)
-                    const PopupMenuItem(
-                      value: _MapAction.rideLibrary,
-                      child: Text('Ride library'),
-                    ),
-                  for (final action in hostActions)
-                    PopupMenuItem<Object>(
-                      key: Key(action.id),
-                      value: action,
-                      enabled: action.onSelected != null,
-                      child: Row(
-                        children: [
-                          Icon(action.icon, size: 20),
-                          const SizedBox(width: 12),
-                          Expanded(child: Text(action.label)),
-                        ],
-                      ),
-                    ),
-                ],
-              ),
-            )
-          : showRideMenu
-          ? FloatingActionButton.small(
-              key: const Key('ride-menu-button'),
-              heroTag: 'ride-relay-menu',
-              tooltip: widget.onOpenRideMenu == null ? 'More' : 'Ride actions',
-              onPressed: navigationMenuAction,
-              backgroundColor: const Color(0xE6252E39),
-              foregroundColor: Colors.white,
-              child: const Icon(Icons.menu),
-            )
-          : null;
-      // Landscape uses a compact vertical action stack. It keeps three adjacent
-      // glove targets from stretching across the lower map and leaves the rider
-      // and road ahead visually isolated (#533).
-      // Compact padding keeps the portrait safety stack plus the paired
-      // compass/sign inside narrow phones without shrinking any glove target.
-      final actionPadding = const EdgeInsets.symmetric(horizontal: 8);
-      // Fixed label slots keep the vertical stack the same width through ALERT,
-      // ALERT SENT and ALERT SEEN states.
-      final sosLabelSlot = 62.0;
-      final leaveLabelSlot = 62.0;
-      final actionTargetHeight = landscape ? 48.0 : null;
+      // The way to everything that is not the next turn. A ride has its own menu,
+      // owned by the shell; Free Roam has the map's. Offered only once the
+      // navigation chrome is gone, because until then the tabs or the host's own
+      // bar are on screen and say the same thing in words.
+      final openMenu = !showRideMenu
+          ? null
+          : widget.onOpenRideMenu != null
+          ? () => unawaited(widget.onOpenRideMenu!())
+          : () => unawaited(_openMapMenu());
       // Safety and ride-lifecycle targets, all glove-sized: none of them is
-      // derived from a planned route (#124), and REPORT belongs beside them
-      // rather than on a row of its own (#125).
+      // derived from a planned route (#124).
       //
-      // Every one of them reserves the space its widest state needs up front
-      // (#142): the label slot is sized for the longest string the control can
-      // ever show and the icon slot is a fixed square, so sending an alert
-      // changes what the control says without changing what it occupies. #139
-      // let the label drive the width, and "ALERT SENT" widened SOS enough to
-      // push REPORT out of the run.
+      // Each has a box fixed by the row it is in, so a control that changes what
+      // it says never changes what it occupies (#142).
       //
-      // "ALERT SEEN" is #151's other half, and it costs no footprint: the point
+      // "SOS seen" is #151's other half, and it costs no footprint: the point
       // of raising an alert is that somebody sees it, and the control the rider
-      // already pressed is the cheapest place to tell them so. It is the state
-      // #142 calls "alert acknowledged", and it shares the reserved slot.
+      // already pressed is the cheapest place to tell them so.
       final emergencyAcknowledged =
           _emergencyAlertSent &&
           quickMessages.any(
@@ -3399,181 +3430,149 @@ class _RideMapScreenState extends State<RideMapScreen>
                 alert.message.isAcknowledged &&
                 alert.message.message == QuickMessage.emergencyStop,
           );
-      final sosButton = !widget.rideStarted || widget.onEmergencyAlert == null
-          ? null
-          : FloatingActionButton.extended(
-              key: const Key('emergency-alert-button'),
-              extendedPadding: actionPadding,
-              heroTag: 'ride-relay-emergency-alert',
-              tooltip: 'Alert leader and TEC',
-              onPressed: _emergencyAlertSending ? null : _triggerEmergencyAlert,
-              backgroundColor: const Color(0xFFD9304F),
-              foregroundColor: Colors.white,
-              icon: _ActionIconSlot(
-                child: _emergencyAlertSending
-                    ? const SizedBox.square(
-                        dimension: 20,
-                        child: CircularProgressIndicator(
-                          strokeWidth: 2,
-                          color: Colors.white,
-                        ),
-                      )
-                    : Icon(
-                        emergencyAcknowledged
-                            ? Icons.visibility
-                            : _emergencyAlertSent
-                            ? Icons.check_circle
-                            : Icons.sos,
-                      ),
-              ),
-              label: _ActionLabel(
-                emergencyAcknowledged
-                    ? 'ALERT SEEN'
-                    : _emergencyAlertSent
-                    ? 'ALERT SENT'
-                    : 'ALERT',
-                widest: 'ALERT SENT',
-                slotWidth: sosLabelSlot,
-              ),
-            );
-      final leaveButton = showLeaveRide
-          ? FloatingActionButton.extended(
-              key: const Key('leave-ride-button'),
-              extendedPadding: actionPadding,
-              heroTag: 'ride-relay-leave',
-              tooltip: 'Stop sharing and leave this ride',
-              onPressed: widget.onLeaveRide,
-              backgroundColor: const Color(0xFF545F6E),
-              foregroundColor: Colors.white,
-              icon: const _ActionIconSlot(child: Icon(Icons.exit_to_app)),
-              // Portrait and landscape both keep SOS and LEAVE aligned as one
-              // stable column.
-              label: _ActionLabel(
-                'LEAVE',
-                widest: 'ALERT SENT',
-                slotWidth: leaveLabelSlot,
-              ),
-            )
-          : null;
-      // The leader has two more targets than anyone else - REPORT and TELL GROUP
-      // (#854) - and side by side they were a 160 pixel column beside SOS/LEAVE
-      // that left the group overview 81 pixels on a 393 point phone. In portrait
-      // they stack as one column exactly as tall as the SOS-over-LEAVE pair, each
-      // half the height and the full 96 wide, so a leader's row is two columns of
-      // targets and the overview, as everyone else's is (#848). Nobody else has a
-      // TELL GROUP, so nobody else's REPORT changes: it stays the 96 point square.
-      // Landscape keeps them side by side: its cluster is a column and its
-      // overview is in the rail beside it.
-      final stackLeaderTargets =
-          !landscape &&
-          widget.rideStarted &&
-          widget.onReportHazard != null &&
-          widget.onLeaderBroadcast != null;
-      // Alerting the group is a ride action, not a route action, and it earns a
-      // place beside them (#125). One tap, and a big one (#849).
-      final reportButton = !widget.rideStarted || widget.onReportHazard == null
-          ? null
-          : _ReportSightingButton(
+      // Report leads and SOS closes the row. The hand that is free on a moving
+      // bike is the left one, Report is the target it wants most, and SOS is the
+      // one that must not be hit on the way to it. The leader's Tell group sits
+      // between them (#854).
+      final locked = _rainLock.locked;
+      final targets = <Widget>[
+        if (widget.rideStarted && widget.onReportHazard != null)
+          Expanded(
+            child: RideDockTarget(
+              key: const Key('report-sighting-button'),
+              label: _alertSent ? 'Sent' : 'Report',
+              semanticLabel: _alertSent
+                  ? 'Alert sent to the group'
+                  : 'Alert the group',
+              icon: _alertSent
+                  ? Icons.check_circle_rounded
+                  : Icons.add_alert_rounded,
+              fill: _alertSent ? TecColors.ok : TecColors.caution,
+              ink: TecColors.onCaution,
+              locked: locked,
               onPressed: _alertSending ? null : _raiseAlert,
-              sent: _alertSent,
-              compact: stackLeaderTargets,
-            );
-      // The leader's list of one-tap broadcasts (#854): present only for the
-      // leader of a running group ride, and beside REPORT because it is the same
-      // kind of thing - a glove-sized ride action, not a route action.
-      final broadcastButton =
-          !widget.rideStarted || widget.onLeaderBroadcast == null
-          ? null
-          : LeaderBroadcastButton(
+            ),
+          ),
+        if (widget.rideStarted && widget.onLeaderBroadcast != null)
+          Expanded(
+            child: RideDockTarget(
+              key: const Key('leader-broadcast-button'),
+              label: 'Tell group',
+              semanticLabel: 'Tell the group',
+              icon: Icons.campaign_rounded,
+              fill: TecColors.surface3,
+              ink: TecColors.text,
+              locked: locked,
               onPressed: _broadcastSheetOpen ? null : _openLeaderBroadcasts,
-              compact: stackLeaderTargets,
-            );
-      final hasActions =
-          sosButton != null ||
-          leaveButton != null ||
-          reportButton != null ||
-          broadcastButton != null;
-      // One arrangement per orientation, fixed for every state (#142). #139 used
-      // a `Wrap` in landscape, and a `Wrap` decides its runs from its children's
-      // measured widths - so the moment SOS said "ALERT SENT" the rail could no
-      // longer hold the row and REPORT reflowed onto a run of its own, at the
-      // exact moment the rider had just raised an alert. Neither arrangement here
-      // is a `Wrap`, so no label can change the shape of the cluster.
-      //
-      // Portrait stacks SOS over LEAVE with REPORT alongside (#133). Landscape
-      // stacks all three vertically so the controls do not form a wide barrier
-      // across the map (#533).
-      final sosSubtree = sosButton == null || actionTargetHeight == null
-          ? sosButton
-          : SizedBox(height: actionTargetHeight, child: sosButton);
-      final leaveSubtree = leaveButton == null || actionTargetHeight == null
-          ? leaveButton
-          : SizedBox(height: actionTargetHeight, child: leaveButton);
-      final reportSubtree = reportButton == null || broadcastButton == null
-          ? (reportButton ?? broadcastButton)
-          : stackLeaderTargets
-          ? Column(
-              key: const Key('map-leader-target-stack'),
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                reportButton,
-                const SizedBox(height: 8),
-                broadcastButton,
-              ],
-            )
-          : Row(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.end,
-              children: [
-                reportButton,
-                const SizedBox(width: 8),
-                broadcastButton,
-              ],
-            );
-      final safetyCluster = !hasActions
+            ),
+          ),
+        if (widget.rideStarted && widget.onEmergencyAlert != null)
+          SizedBox(
+            // Where the rain lock lets a touch through, wherever this stands.
+            key: _sosButtonKey,
+            width: RideDockTarget.sosWidth,
+            child: RideDockTarget(
+              key: const Key('emergency-alert-button'),
+              label: emergencyAcknowledged
+                  ? 'SOS seen'
+                  : _emergencyAlertSent
+                  ? 'SOS sent'
+                  : 'SOS',
+              semanticLabel: emergencyAcknowledged
+                  ? 'SOS seen. Open to stand down or say what you need'
+                  : _emergencyAlertSent
+                  ? 'SOS sent. Open to stand down or say what you need'
+                  : 'SOS. Alert the leader and TEC',
+              icon: emergencyAcknowledged
+                  ? Icons.visibility
+                  : _emergencyAlertSent
+                  ? Icons.check_circle
+                  : null,
+              busy: _emergencyAlertSending,
+              fill: TecColors.danger,
+              ink: TecColors.onDanger,
+              // The first press sends, with nothing in between (#177). Once it
+              // has gone, a second press is a rider who wants to say more or
+              // take it back, so it opens the sheet that does both.
+              onPressed: _emergencyAlertSending
+                  ? null
+                  : _emergencyAlertSent
+                  ? () => unawaited(_showEmergencyActions(requested: true))
+                  : _triggerEmergencyAlert,
+            ),
+          ),
+        // Free roam only. A ride's route belongs to the group and leaves through
+        // LEAVE or the ride menu; out here the route is the rider's own, and the
+        // panel that says "you are navigating" carries the way to stop, in words
+        // (#615, #306).
+        if (widget.hostChrome != null &&
+            widget.canEditRoute &&
+            widget.isNavigating &&
+            _route != null)
+          Expanded(
+            child: RideDockTarget(
+              key: const Key('stop-navigating'),
+              label: 'Stop navigating',
+              icon: Icons.close_rounded,
+              fill: TecColors.surface3,
+              ink: TecColors.text,
+              height: RideDockTarget.standstillHeight,
+              locked: locked,
+              onPressed: () => unawaited(_stopFreeRoamNavigation()),
+            ),
+          ),
+      ];
+      final standstillActions = <Widget>[
+        if (showLeaveRide && chromeVisibility.showLeaveButton) ...[
+          RideDockTarget(
+            key: const Key('leave-ride-button'),
+            label: 'Leave',
+            semanticLabel: 'Stop sharing and leave this ride',
+            icon: Icons.logout_rounded,
+            fill: TecColors.surface3,
+            ink: TecColors.text,
+            height: RideDockTarget.standstillHeight,
+            onPressed: widget.onLeaveRide,
+          ),
+          if (widget.rideStarted &&
+              widget.onOpenRoster != null &&
+              (widget.groupRiderCount ?? 0) > 1)
+            RideDockTarget(
+              key: const Key('open-roster-button'),
+              label: 'Riders',
+              icon: Icons.groups_rounded,
+              fill: TecColors.surface3,
+              ink: TecColors.text,
+              height: RideDockTarget.standstillHeight,
+              onPressed: widget.onOpenRoster,
+            ),
+        ],
+      ];
+      final riders = widget.groupRiderCount ?? 0;
+      final hasDock =
+          targets.isNotEmpty ||
+          (!landscape && standstillActions.isNotEmpty) ||
+          openMenu != null ||
+          routeProgressPanel != null ||
+          tecGap != null;
+      final dock = !hasDock
           ? null
-          : landscape
-          ? Column(
-              key: const Key('map-action-cluster'),
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                ?sosSubtree,
-                if (sosSubtree != null && leaveSubtree != null)
-                  const SizedBox(height: 8),
-                ?leaveSubtree,
-                if (reportSubtree != null) ...[
-                  const SizedBox(height: 8),
-                  reportSubtree,
-                ],
-              ],
-            )
-          : Row(
-              key: const Key('map-action-cluster'),
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.end,
-              children: [
-                if (sosSubtree != null || leaveSubtree != null)
-                  Column(
-                    key: const Key('map-portrait-safety-stack'),
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      ?sosSubtree,
-                      if (sosSubtree != null && leaveSubtree != null)
-                        const SizedBox(height: 8),
-                      ?leaveSubtree,
-                    ],
-                  ),
-                if (reportSubtree != null) ...[
-                  const SizedBox(width: 10),
-                  reportSubtree,
-                ],
-              ],
+          : RideDock(
+              trip: routeProgressPanel == null
+                  ? null
+                  : KeyedSubtree(
+                      key: const Key('route-progress-panel-position'),
+                      child: routeProgressPanel,
+                    ),
+              tec: tecGap,
+              note: riders > 1 ? '$riders riders' : 'Riding',
+              onOpenMenu: openMenu,
+              menuDecorator: widget.rideMenuDecorator,
+              standstillActions: landscape ? const [] : standstillActions,
+              targets: targets,
+              locked: locked,
             );
-      // The speed sign owns its own slot at the edge of the band, clear of the
-      // action row: portrait puts it under the actions and hard right, landscape
-      // in the right-hand rail away from the centre column (#125).
+      // The posted limit over the rider's own speed (#125).
       final speedLimit = markerOverviewActive || !widget.isNavigating
           ? null
           : KeyedSubtree(
@@ -3587,30 +3586,43 @@ class _RideMapScreenState extends State<RideMapScreen>
                             _EnforcementEmphasis(
                               alert: widget.enforcementAlert,
                               dismissedHazardId: _dismissedEnforcementAlertId,
-                              builder: (emphasised) => _PostedSpeedLimitBadge(
-                                status: _speedLimitDisplay.status,
-                                outcome: _speedLimitDisplay.lastOutcome,
-                                limit: _speedLimitDisplay.limit,
-                                distanceUnit: widget.distanceUnit,
-                                riderSpeedMetersPerSecond: riderSpeed?.value,
-                                riderSpeedIsAgeing: riderSpeed?.ageing ?? false,
-                                emphasised: emphasised,
+                              builder: (emphasised) => _HudTile(
+                                // As tall as the card it stands beside, unless
+                                // the compass is under it.
+                                minHeight:
+                                    landscape || !_chromeStateMachine.isMoving
+                                    ? 0
+                                    : _measuredTurnCardHeight,
+                                child: _PostedSpeedLimitBadge(
+                                  status: _speedLimitDisplay.status,
+                                  outcome: _speedLimitDisplay.lastOutcome,
+                                  limit: _speedLimitDisplay.limit,
+                                  distanceUnit: widget.distanceUnit,
+                                  riderSpeedMetersPerSecond: riderSpeed?.value,
+                                  riderSpeedIsAgeing:
+                                      riderSpeed?.ageing ?? false,
+                                  emphasised: emphasised,
+                                ),
                               ),
                             ),
                       )
-                    : _SpeedLimitOptInChip(
+                    : chromeVisibility.showSpeedLimitSetupChip
+                    ? _SpeedLimitOptInChip(
                         onPressed: _confirmEnableSpeedLimitDisplay,
-                      ),
+                      )
+                    : const SizedBox.shrink(),
               ),
             );
-      final compass = speedLimit == null
+      // Only at a standstill. On the move the map turns with the road, so a
+      // compass there is a second thing in the corner telling the rider what the
+      // map already does.
+      final compass = speedLimit == null || _chromeStateMachine.isMoving
           ? null
           : ValueListenableBuilder<double>(
               valueListenable: _mapBearing,
               builder: (context, bearing, _) => _RideCompass(
                 bearingDegrees: bearing,
-                diameter: 58,
-                darkMap: _basemap.dark,
+                diameter: 56,
                 orientation: _mapOrientation,
                 onTap: _toggleMapOrientation,
               ),
@@ -3619,14 +3631,23 @@ class _RideMapScreenState extends State<RideMapScreen>
           ? null
           : KeyedSubtree(
               key: _speedOcclusionKey,
-              child: Row(
+              // Under the speed in portrait, beside it in landscape, where the
+              // height belongs to the corner below.
+              child: Flex(
                 key: const Key('speed-compass-cluster'),
+                direction: landscape ? Axis.horizontal : Axis.vertical,
+                verticalDirection: VerticalDirection.down,
+                textDirection: TextDirection.rtl,
                 mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
+                crossAxisAlignment: landscape
+                    ? CrossAxisAlignment.start
+                    : CrossAxisAlignment.center,
                 children: [
-                  ?compass,
-                  if (compass != null) const SizedBox(width: 8),
                   speedLimit,
+                  if (compass != null) ...[
+                    const SizedBox.square(dimension: 8),
+                    compass,
+                  ],
                 ],
               ),
             );
@@ -3640,131 +3661,128 @@ class _RideMapScreenState extends State<RideMapScreen>
               heroTag: 'ride-relay-follow-me',
               tooltip: 'Follow my location',
               onPressed: _toggleNavigationMode,
-              backgroundColor: const Color(0xE6252E39),
-              foregroundColor: Colors.white,
-              icon: const Icon(Icons.navigation_outlined),
+              icon: const Icon(Icons.navigation_rounded),
               label: const Text('Follow me'),
             )
           : null;
+      final turnCard = guidance == null
+          ? null
+          : KeyedSubtree(key: _turnCardKey, child: guidance);
+      // Everything that has something to say right now, standing on the dock.
+      // Least urgent first, so what matters most is nearest the rider's hand.
+      final alerts = <Widget>[
+        ?_offlineMapNotice,
+        if (_basemapStatus.isFault)
+          _BasemapStatusBadge(
+            status: _basemapStatus,
+            onTap: () => _showMessage(_basemapStatus.explanation),
+          ),
+        // One line, and only while the rail has room to spare: a bend or a
+        // sunset never stands on top of a rider who needs something.
+        if (!markerOverviewActive)
+          ?(urgent.length > 1
+              ? null
+              : _hairpinNotice ??
+                    (urgent.isEmpty && !_chromeStateMachine.isMoving
+                        ? _sunsetNotice
+                        : null)),
+        ...urgent,
+      ];
+      // These two decide for themselves whether they have anything to say, so
+      // they bring their own gap. A gap between the rows would be drawn under a
+      // row that was not there.
+      final alertRail =
+          alerts.isEmpty &&
+              completionSuggestion == null &&
+              (landscape || junctionCard == null)
+          ? null
+          : Column(
+              key: _alertRailKey,
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                ..._stacked(alerts),
+                ?completionSuggestion,
+                if (!landscape) ?junctionCard,
+              ],
+            );
+      final keyedDock = dock == null
+          ? null
+          : KeyedSubtree(key: _dockKey, child: dock);
 
       if (landscape) {
-        final actionLeft =
-            safeLeft +
-            10 +
-            (miniMap == null ? 0 : math.max(groupMiniMapWidth, 230) + 10);
-        final leftRailBottom =
-            safeBottom +
-            10 +
-            (miniMap == null && safetyCluster != null
-                ? _landscapeActionStackReservedHeight
-                : 0);
         return Stack(
           children: [
-            if (rideMenu != null)
-              Positioned(
-                left: safeLeft + 10,
-                top: safeTop + 10,
-                child: rideMenu,
+            // Left column: the next turn at the top, everything a hand reaches
+            // for at the bottom, road between and beside them.
+            Positioned(
+              left: safeLeft + 10,
+              top: safeTop + 10,
+              bottom: safeBottom + 10,
+              width: rideHudColumnWidth,
+              child: RideHudLayout(
+                top: turnCard,
+                alerts: alertRail,
+                dock: _withRainLockSlot(keyedDock),
               ),
-            // The speed sign is the third corner element (#133). It is the one
-            // surface a rider glances at repeatedly without acting on it, so it
-            // belongs where the eye already is rather than at the bottom of a
-            // rail beside the targets - and hard against the trailing edge, well
-            // clear of the centre column.
+            ),
             if (speedCluster != null)
               Positioned(
                 right: safeRight + 10,
                 top: safeTop + 10,
                 child: speedCluster,
               ),
-            // The clock (#452), landscape only, drawn by the app rather than by
-            // Apple's widget. Top-centre because that is the one part of this
-            // band with nothing in it — the ride menu holds the leading corner
-            // and the speed sign the trailing one — and because it is where a car
-            // puts its clock. A helmet and gloves make a wrist watch useless and
-            // the phone is already in front of the rider.
-            if (widget.isNavigating)
+            // The clock (#452). Landscape hides the system status bar on an
+            // iPhone, and a helmet and gloves make a wrist watch useless.
+            // Portrait keeps the system's own.
+            if (widget.isNavigating && chromeVisibility.showInAppClock)
               Positioned(
                 key: const Key('ride-clock-position'),
-                left: safeLeft,
-                right: safeRight,
+                left: safeLeft + rideHudColumnWidth + 20,
+                right: safeRight + 90,
                 top: safeTop + 12,
                 child: IgnorePointer(
                   child: Center(child: RideClock(darkMap: _basemap.dark)),
                 ),
               ),
             Positioned(
-              left: safeLeft + 10,
-              bottom: leftRailBottom,
-              width: railWidth,
-              child: _chromeRail(
-                key: const Key('map-landscape-left-rail'),
-                alignment: CrossAxisAlignment.start,
-                children: [
-                  ?_offlineMapControl,
-                  if (downloadProgress != null)
-                    Card(
-                      child: _DownloadProgress(
-                        progress: downloadProgress,
-                        onCancel: _downloadCancellation?.cancel,
-                      ),
-                    ),
-                  if (_basemapStatus.isFault)
-                    _BasemapStatusBadge(
-                      status: _basemapStatus,
-                      onTap: () => _showMessage(_basemapStatus.explanation),
-                    ),
-                  for (final alert in urgent)
-                    Align(
-                      alignment: Alignment.centerRight,
-                      child: SizedBox(
-                        width: math.max(140, railWidth - 48),
-                        child: alert,
-                      ),
-                    ),
-                  if (tecGap != null)
-                    Align(
-                      alignment: Alignment.centerLeft,
-                      child: SizedBox(
-                        width: math.min(230, railWidth),
-                        child: tecGap,
-                      ),
-                    ),
-                  if (routeProgressPanel != null)
-                    Align(
-                      alignment: Alignment.centerLeft,
-                      child: SizedBox(
-                        key: const Key('route-progress-panel-position'),
-                        width: math.min(230, railWidth),
-                        child: routeProgressPanel,
-                      ),
-                    ),
-                  // The group overview finishes the left status column. It is
-                  // deliberately no longer in the rider's traffic-side half.
-                  ?miniMap,
-                ],
-              ),
-            ),
-            if (safetyCluster != null)
-              Positioned(
-                key: const Key('map-landscape-action-position'),
-                left: actionLeft,
-                bottom: safeBottom + 10,
-                child: safetyCluster,
-              ),
-            Positioned(
               right: safeRight + 10,
               bottom: safeBottom + 10,
-              width: landscapeGuidanceWidth,
               child: KeyedSubtree(
-                key: _landscapeGuidanceKey,
-                child: _chromeRail(
+                key: _landscapeTrailingKey,
+                child: Column(
                   key: const Key('map-landscape-right-rail'),
-                  alignment: CrossAxisAlignment.end,
-                  // The card may now extend beneath the rider's horizontal
-                  // anchor. Its measured height is fed back into the camera so
-                  // the marker remains above it with the normal clearance.
-                  children: [?followMe, ?junctionCard, ?guidance],
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.end,
+                  children: _stacked([
+                    ?followMe,
+                    ?miniMap,
+                    if (junctionCard != null)
+                      SizedBox(width: 250, child: junctionCard),
+                    // Held sideways the column has no height for a third row, so
+                    // what a standstill adds goes here, clear of the targets and
+                    // of the rider's marker.
+                    if (standstillActions.isNotEmpty)
+                      Row(
+                        key: const Key('ride-dock-standstill-row'),
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          for (final action in standstillActions)
+                            Padding(
+                              padding: EdgeInsets.only(
+                                left: action == standstillActions.first ? 0 : 8,
+                              ),
+                              child: Opacity(
+                                opacity: locked ? RideDock.lockedOpacity : 1,
+                                child: DecoratedBox(
+                                  decoration: tecHudPanel,
+                                  child: SizedBox(width: 90, child: action),
+                                ),
+                              ),
+                            ),
+                        ],
+                      ),
+                  ]),
                 ),
               ),
             ),
@@ -3772,117 +3790,45 @@ class _RideMapScreenState extends State<RideMapScreen>
         );
       }
 
-      // Portrait keeps every navigational surface in the one bottom band (#848).
-      // The ETA and the group overview used to float 154 pixels down from the
-      // top, which is the middle of the road ahead on a mounted phone: a tester
-      // reported they covered both the map and the rider's own bike. Speed and
-      // compass stay in the top-right corner as glances, with the menu and the
-      // clock; everything else a rider reads or presses is below the marker.
-      //
-      // The group overview shares the row of targets rather than adding one: the
-      // SOS/LEAVE stack and REPORT leave the trailing half of that row empty, so
-      // the overview costs the band almost no height.
-      final actionCluster = hasActions ? safetyCluster : null;
-      final actionRow = actionCluster == null && miniMap == null
+      // Portrait: the turn card and the speed across the top, the dock across
+      // the bottom, and road in between. The turn used to sit in the bottom band
+      // with everything else (#848), which made that band a third of the screen;
+      // at the top it is where the eye already is when it looks up the road.
+      final topRow = turnCard == null && speedCluster == null
           ? null
           : Row(
-              key: const Key('map-portrait-action-row'),
-              crossAxisAlignment: CrossAxisAlignment.end,
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                ?actionCluster,
-                if (miniMap != null)
-                  Expanded(
-                    child: Align(
-                      alignment: Alignment.centerRight,
-                      // Scaled down rather than overflowing when a narrow phone
-                      // leaves less than the overview's own width beside the
-                      // targets.
-                      child: FittedBox(
-                        fit: BoxFit.scaleDown,
-                        alignment: Alignment.centerRight,
-                        child: miniMap,
-                      ),
-                    ),
-                  ),
+                Expanded(child: turnCard ?? const SizedBox.shrink()),
+                if (speedCluster != null) ...[
+                  if (turnCard != null) const SizedBox(width: 8),
+                  speedCluster,
+                ],
               ],
             );
       return Stack(
         children: [
-          if (rideMenu != null)
-            Positioned(
-              left: safeLeft + 12,
-              top: safeTop + portraitRideMenuTopOffset,
-              child: rideMenu,
-            ),
-          if (widget.isNavigating)
-            Positioned(
-              key: const Key('ride-clock-position'),
-              left: safeLeft,
-              right: safeRight,
-              top: safeTop + 12,
-              child: IgnorePointer(
-                child: Center(child: RideClock(darkMap: _basemap.dark)),
-              ),
-            ),
-          if (speedCluster != null)
-            Positioned(
-              right: safeRight + 12,
-              top: safeTop + 12,
-              child: speedCluster,
-            ),
           Positioned(
-            left: safeLeft + 12,
-            right: safeRight + 12,
-            bottom: safeBottom + 12,
-            // The band the camera measures is also the band a test measures: the
-            // GlobalKey below is per-instance and cannot be reached from a test,
-            // so the same subtree carries a stable public key for #105's
-            // `bottomChromeFraction` to be asserted rather than estimated.
-            child: KeyedSubtree(
-              key: portraitBottomChromeKey,
-              child: _chromeRail(
-                key: _bottomChromeKey,
-                alignment: CrossAxisAlignment.stretch,
-                children: [
-                  ?_offlineMapControl,
-                  if (downloadProgress != null)
-                    Card(
-                      child: _DownloadProgress(
-                        progress: downloadProgress,
-                        onCancel: _downloadCancellation?.cancel,
-                      ),
-                    ),
-                  // In the rail, not free-floating on the map: anchoring this
-                  // independently at the same corner put it underneath the map
-                  // controls.
-                  if (_basemapStatus.isFault)
-                    Align(
-                      alignment: Alignment.centerLeft,
-                      child: _BasemapStatusBadge(status: _basemapStatus),
-                    ),
-                  ...urgent,
-                  ?tecGap,
-                  // The trip summary is the least urgent surface in the band, so
-                  // it is the top of it: a strip, not the card landscape uses
-                  // (#848).
-                  if (routeProgressPanel != null)
-                    KeyedSubtree(
-                      key: const Key('route-progress-panel-position'),
-                      child: routeProgressPanel,
-                    ),
-                  // Rare, and its own run: it appears only when the map is off
-                  // the rider. It belongs immediately above the turn pane so
-                  // returning to follow mode is next to the viewport it affects.
-                  if (followMe != null)
-                    Align(alignment: Alignment.centerLeft, child: followMe),
-                  // The turn banner is the last pane above the permanent
-                  // targets, keeping the road ahead clear (#133).
-                  ?guidance,
-                  ?actionRow,
-                  ?completionSuggestion,
-                  ?junctionCard,
-                ],
+            left: safeLeft + _portraitHudMargin,
+            right: safeRight + _portraitHudMargin,
+            top: safeTop + 8,
+            bottom: safeBottom + _portraitHudMargin,
+            child: RideHudLayout(
+              top: topRow,
+              leadingAside: followMe,
+              trailingAside: miniMap,
+              // The dock the camera measures is also the one a test measures:
+              // the GlobalKey inside is per-instance and cannot be reached from
+              // a test, so the same subtree carries a stable public key for
+              // #105's `bottomChromeFraction` to be asserted rather than
+              // estimated.
+              dock: _withRainLockSlot(
+                KeyedSubtree(
+                  key: portraitBottomChromeKey,
+                  child: keyedDock ?? const SizedBox.shrink(),
+                ),
               ),
+              alerts: alertRail,
             ),
           ),
         ],
@@ -3920,23 +3866,36 @@ class _RideMapScreenState extends State<RideMapScreen>
           );
   }
 
-  /// One bottom-anchored rail. Gaps only ever appear between surfaces that are
-  /// actually present, so a hidden surface reclaims its space.
-  static Widget _chromeRail({
-    required Key key,
-    required CrossAxisAlignment alignment,
-    required List<Widget> children,
-  }) => Column(
-    key: key,
-    mainAxisSize: MainAxisSize.min,
-    crossAxisAlignment: alignment,
-    children: [
-      for (var index = 0; index < children.length; index += 1) ...[
-        if (index > 0) const SizedBox(height: 8),
-        children[index],
+  /// The dock, with room above it for the rain lock's pill while that is on.
+  ///
+  /// Room rather than an overlap: the alerts stand on the dock too, and a rider
+  /// asking for help must not be behind the pill.
+  Widget? _withRainLockSlot(Widget? dock) {
+    final locked = _rainLock.locked;
+    if (dock == null && !locked) return null;
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (locked) ...[
+          CompositedTransformTarget(
+            key: _rainLockSlotKey,
+            link: _rainLockLink,
+            child: const SizedBox(height: RainLockOverlay.pillHeight),
+          ),
+          const SizedBox(height: RideHudLayout.gap),
+        ],
+        ?dock,
       ],
+    );
+  }
+
+  static List<Widget> _stacked(List<Widget> children) => [
+    for (var index = 0; index < children.length; index += 1) ...[
+      if (index > 0) const SizedBox(height: 8),
+      children[index],
     ],
-  );
+  ];
 
   /// Null when there is nothing to draw — a solo ride, or no riders yet.
   ///
@@ -3982,6 +3941,7 @@ class _RideMapScreenState extends State<RideMapScreen>
       localColor: widget.localBadgeColor,
       localOutline: widget.localMarkerOutline,
       onTap: widget.onOpenRoster,
+      distanceUnit: widget.distanceUnit,
       renderer: groupMiniMapRenderer(
         mapLibreEnabled: _basemap.usesMapLibre,
         platform: defaultTargetPlatform,
@@ -4033,6 +3993,8 @@ class _RideMapScreenState extends State<RideMapScreen>
             ),
             initialZoom: 13,
             onMapEvent: _onFlutterMapEvent,
+            onLongPress: (_, latLng) =>
+                _onMapLongPressCoords(latLng.latitude, latLng.longitude),
           )
         : MapOptions(
             initialCenter:
@@ -4040,6 +4002,8 @@ class _RideMapScreenState extends State<RideMapScreen>
                 (rider == null ? const LatLng(54.5, -3.2) : _latLng(rider)),
             initialZoom: points.isEmpty && rider == null ? 5 : 14,
             onMapEvent: _onFlutterMapEvent,
+            onLongPress: (_, latLng) =>
+                _onMapLongPressCoords(latLng.latitude, latLng.longitude),
           );
 
     final map = FlutterMap(
@@ -4079,6 +4043,13 @@ class _RideMapScreenState extends State<RideMapScreen>
               for (final cell in _visibleGlobalHeatmap.cells)
                 RideHeatPoint(_latLng(cell.point), cell.weight),
             ],
+          ),
+        if (_drawnRainRadar case final radar?)
+          _RainRadarTileLayer(
+            key: const Key('rain-radar-layer'),
+            urlTemplate: radar.urlTemplate,
+            opacity: _rainRadarOpacity,
+            maxNativeZoom: _rainRadarMaximumNativeZoom,
           ),
         if (_visibleDiscoveryFeatures.any((feature) => !feature.isPoint))
           PolylineLayer(
@@ -4185,6 +4156,61 @@ class _RideMapScreenState extends State<RideMapScreen>
         // behind the rider. The former keeps route progress legible even when
         // location recording has a gap; the latter shows where the bike really
         // went, including while navigating without a group ride (#658).
+        if (_personalPois.isNotEmpty)
+          MarkerLayer(
+            key: const Key('personal-pois-layer'),
+            markers: _personalPois
+                .map(
+                  (poi) => Marker(
+                    point: LatLng(poi.latitude, poi.longitude),
+                    width: 42,
+                    height: 42,
+                    child: Semantics(
+                      button: true,
+                      label: 'My place: ${poi.name}',
+                      child: GestureDetector(
+                        onTap: () => unawaited(_showPersonalPoiSheet(poi)),
+                        child: Container(
+                          decoration: BoxDecoration(
+                            color: const Color(0xFF9333EA),
+                            shape: BoxShape.circle,
+                            border: Border.all(color: Colors.white, width: 2),
+                            boxShadow: const [
+                              BoxShadow(
+                                color: Color(0x88000000),
+                                blurRadius: 4,
+                              ),
+                            ],
+                          ),
+                          child: Icon(
+                            _personalCategoryIcon(poi.category),
+                            color: Colors.white,
+                            size: 20,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                )
+                .toList(growable: false),
+          ),
+        if (_droppedPinPoint case final dropped?)
+          MarkerLayer(
+            key: const Key('dropped-pin-layer'),
+            markers: [
+              Marker(
+                point: _latLng(dropped),
+                width: 42,
+                height: 42,
+                child: const Icon(
+                  Icons.location_pin,
+                  color: Color(0xFFFF7A1A),
+                  size: 38,
+                  shadows: [Shadow(color: Color(0xFF10151C), blurRadius: 6)],
+                ),
+              ),
+            ],
+          ),
         if (route != null || _visibleRiderTrails.isNotEmpty)
           PolylineLayer(polylines: _orderedLinePolylines()),
         if (route != null || _visibleRiderTrails.isNotEmpty)
@@ -4196,8 +4222,7 @@ class _RideMapScreenState extends State<RideMapScreen>
                     point: _latLng(item.arrow.point),
                     width: 24,
                     height: 24,
-                    child: Semantics(
-                      label: item.semanticLabel,
+                    child: ExcludeSemantics(
                       child: Transform.rotate(
                         angle: item.arrow.bearingDegrees * math.pi / 180,
                         child: Icon(
@@ -4365,9 +4390,56 @@ class _RideMapScreenState extends State<RideMapScreen>
         Positioned.fill(
           child: ColoredBox(color: const Color(0xFF111820), child: map),
         ),
+        // MapLibre draws its own credit button. This map stands in for it when
+        // the phone's map view does not load, over the same licensed data.
+        if (_basemap.attribution.trim().isNotEmpty &&
+            (vectorStyle != null || _basemap.usesLegacyRaster))
+          _buildMapCredit(),
       ],
     );
   }
+
+  Widget _buildMapCredit() {
+    final corner = _creditCorner(
+      MediaQuery.orientationOf(context) == Orientation.landscape,
+    );
+    // The button is 48 square around a 24 picture, and it is the picture that
+    // lines up with the chrome.
+    return Positioned(
+      left: corner.x - 12,
+      bottom: corner.y - 12,
+      child: IconButton(
+        key: const Key('map-credit-button'),
+        tooltip: 'Map credits',
+        color: _basemap.dark ? TecColors.text : TecColors.background,
+        icon: const Icon(Icons.info_outline),
+        onPressed: () => unawaited(_showMapCredit()),
+      ),
+    );
+  }
+
+  Future<void> _showMapCredit() => showDialog<void>(
+    context: context,
+    builder: (dialogContext) => AlertDialog(
+      title: const Text('Map credits'),
+      content: Text(_basemap.attribution),
+      actions: [
+        TextButton(
+          onPressed: () => unawaited(
+            launchUrl(
+              Uri.https('www.openstreetmap.org', '/copyright'),
+              mode: LaunchMode.externalApplication,
+            ),
+          ),
+          child: const Text('OpenStreetMap'),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.of(dialogContext).pop(),
+          child: const Text('Done'),
+        ),
+      ],
+    ),
+  );
 
   /// Records that the view got as far as loading the style, and asks the tile
   /// endpoint whether it is answering.
@@ -4396,6 +4468,37 @@ class _RideMapScreenState extends State<RideMapScreen>
     setState(() => _basemapTilesReachable = reachable);
   }
 
+  bool get _offersFollowMe => widget.isNavigating && !_navigationViewportLocked;
+
+  /// Where the map credit's button goes, from the bottom left of the screen: just
+  /// above whatever is at the bottom of the map, so the credit the map data is
+  /// used under can always be opened. At a fixed corner it was under the action
+  /// band for the whole of a ride.
+  math.Point<double> _creditCorner(bool landscape) {
+    final beside =
+        landscape && _measuredBottomChromeHeight > _portraitHudMargin;
+    return math.Point(
+      MediaQuery.paddingOf(context).left +
+          12 +
+          (beside ? rideHudColumnWidth + 8 : 0),
+      _overlayBottomInsetPixels +
+          (beside ? 0 : _measuredBottomChromeHeight) +
+          // Portrait stands Follow me on the dock's leading edge, so the credit
+          // stands on that.
+          (!landscape && _offersFollowMe ? TecSize.control + TecSize.gap : 0) +
+          TecSize.gap,
+    );
+  }
+
+  /// [_creditCorner] as MapLibre wants it: iOS measures from its own safe area,
+  /// Android from the edge.
+  math.Point<double> _attributionMargins(bool landscape) {
+    final corner = _creditCorner(landscape);
+    if (defaultTargetPlatform != TargetPlatform.iOS) return corner;
+    final padding = MediaQuery.paddingOf(context);
+    return math.Point(corner.x - padding.left, corner.y - padding.bottom);
+  }
+
   Widget _buildMapLibreMap() {
     final planned = _route?.allPoints.toList(growable: false) ?? const [];
     // As above: no route still frames the rider rather than the whole country.
@@ -4409,6 +4512,8 @@ class _RideMapScreenState extends State<RideMapScreen>
             ),
             zoom: routePoints.length == 1 ? 14 : 11,
           );
+    final landscape =
+        MediaQuery.orientationOf(context) == Orientation.landscape;
     return Stack(
       children: [
         Positioned.fill(
@@ -4416,6 +4521,12 @@ class _RideMapScreenState extends State<RideMapScreen>
             styleString: widget.mapStyleString,
             initialCameraPosition: initial,
             onMapCreated: _onMapLibreCreated,
+            onMapLongClick: (_, coordinates) => _onMapLongPressCoords(
+              coordinates.latitude,
+              coordinates.longitude,
+            ),
+            attributionButtonPosition: ml.AttributionButtonPosition.bottomLeft,
+            attributionButtonMargins: _attributionMargins(landscape),
             onStyleLoadedCallback: () {
               // Recorded before the app's own layers go on: this callback is
               // the platform's only signal that it read the style at all, and
@@ -4687,45 +4798,55 @@ class _RideMapScreenState extends State<RideMapScreen>
     return right == 0;
   }
 
-  /// How much of the bottom of the screen an interrupting alert must leave
-  /// alone, so SOS and LEAVE stay visible and hittable behind it (#177).
+  /// The space a full-screen interrupt must leave alone.
   ///
-  /// Portrait reserves the measured bottom band - the same band the navigation
-  /// camera biases against - so there is one measurement rather than a constant
-  /// that drifts from the layout. Landscape lays the actions out differently, so
-  /// a floor clears them.
-  double _safetyBandReservedHeight(
-    bool landscape, {
-    bool reserveLandscapeStack = false,
+  /// A critical message from another rider takes the map over, but not the next
+  /// turn and not the dock: a rider has to be able to leave, call for help and
+  /// see where they are going without clearing somebody else's alert first
+  /// (#177). Portrait leaves the measured card and band; landscape has both of
+  /// them in one column, so it leaves the column, and the row in the opposite
+  /// corner that Leave is in.
+  EdgeInsets _interruptInsets({
+    required bool landscape,
+    required double safeLeft,
+    required double safeTop,
   }) {
     if (landscape) {
-      return reserveLandscapeStack
-          ? _landscapeActionStackReservedHeight
-          : _landscapeSafetyBandFloor;
+      return EdgeInsets.only(
+        left: safeLeft + 10 + rideHudColumnWidth + 10,
+        bottom: widget.onLeaveRide == null
+            ? 0
+            : _overlayBottomInsetPixels +
+                  10 +
+                  RideDockTarget.standstillHeight +
+                  8,
+      );
     }
-    final measured = _measuredBottomChromeHeight;
-    return measured > 0 ? measured : _portraitSafetyBandFallback;
+    final band = _measuredBottomChromeHeight > 0
+        ? _measuredBottomChromeHeight
+        : _portraitDockFallback;
+    return EdgeInsets.only(
+      top: _measuredTurnCardHeight > 0
+          ? safeTop + 8 + _measuredTurnCardHeight + 8
+          : 0,
+      bottom: band + _overlayBottomInsetPixels + 8,
+    );
   }
 
-  /// Two stacked extended FABs plus their gap and the margin below - what
-  /// portrait lays out when SOS sits above LEAVE. Only used before the first
-  /// frame has been measured, where covering the controls would be worse than
+  static const _portraitHudMargin = 12.0;
+
+  /// The dock at its tallest with nothing standing on it. Only used before the
+  /// first frame has been measured, where covering a target would be worse than
   /// reserving slightly too much.
-  static const _portraitSafetyBandFallback = 132.0;
-
-  /// One extended FAB plus its map-edge clearance. This is enough before a
-  /// ride, when the route prompt and LEAVE are the only competing surfaces.
-  static const _landscapeSafetyBandFloor = 72.0;
-
-  /// Two 48 px targets, the 96 px alert target, two 8 px gaps, and the map-edge
-  /// clearance.
-  ///
-  /// Landscape now stacks ALERT, LEAVE and REPORT vertically (#533). Keeping
-  /// the old one-row reserve let an interrupt cover the lower two controls and
-  /// absorb their taps. REPORT grew from 62 to 96 with the one-tap alert (#849),
-  /// and this follows it rather than restating a number.
-  static const _landscapeActionStackReservedHeight =
-      48 + 8 + 48 + 8 + _ReportSightingButton.side + 10;
+  static const _portraitDockFallback =
+      8.0 +
+      RideDockTarget.standstillHeight +
+      8 +
+      48 +
+      8 +
+      RideDockTarget.targetHeight +
+      8 +
+      _portraitHudMargin;
 
   /// The bottom band's height as last laid out.
   ///
@@ -4733,6 +4854,23 @@ class _RideMapScreenState extends State<RideMapScreen>
   /// is not available while building. The band is on screen continuously, so by
   /// the time an alert interrupts this is already the real measurement.
   double _measuredBottomChromeHeight = 0;
+
+  /// The turn card's height as last laid out, or zero when there is none.
+  double _measuredTurnCardHeight = 0;
+
+  /// The last answer given to [RideMapScreen.onRideMenuShown]. Null until the
+  /// first, so a new map always says where it stands.
+  bool? _reportedRideMenuShown;
+
+  void _reportRideMenuShown(bool shown) {
+    if (widget.onRideMenuShown == null || shown == _reportedRideMenuShown) {
+      return;
+    }
+    _reportedRideMenuShown = shown;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) widget.onRideMenuShown?.call(shown);
+    });
+  }
 
   void _recordBottomChromeHeight() {
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -4755,16 +4893,41 @@ class _RideMapScreenState extends State<RideMapScreen>
         }
       }
       final measured = _bottomChromeHeightPixels;
-      if (measured == _measuredBottomChromeHeight) return;
-      setState(() => _measuredBottomChromeHeight = measured);
+      final turnCard = _turnCardKey.currentContext?.size?.height ?? 0;
+      if (measured == _measuredBottomChromeHeight &&
+          turnCard == _measuredTurnCardHeight) {
+        return;
+      }
+      setState(() {
+        _measuredBottomChromeHeight = measured;
+        _measuredTurnCardHeight = turnCard;
+      });
     });
   }
 
   /// Height of the portrait bottom chrome band as laid out, including the
-  /// margin below it. Landscape measures its guidance rail separately.
+  /// margin below it.
   double get _bottomChromeHeightPixels {
-    final height = _bottomChromeKey.currentContext?.size?.height;
-    return height == null ? 0 : height + 12;
+    final dock = _dockKey.currentContext?.size?.height ?? 0;
+    final alerts = _alertRailVisibleHeight;
+    final pill = _rainLockSlotKey.currentContext?.size?.height ?? 0;
+    if (dock == 0 && alerts == 0 && pill == 0) return 0;
+    return dock +
+        alerts +
+        (pill > 0 ? pill + RideHudLayout.gap : 0) +
+        (dock > 0 && alerts > 0 ? RideHudLayout.gap : 0) +
+        _portraitHudMargin;
+  }
+
+  /// The alerts as drawn, not as long as they would be if they did not scroll.
+  double get _alertRailVisibleHeight {
+    final rail = _alertRailKey.currentContext;
+    if (rail == null) return 0;
+    final box = Scrollable.maybeOf(rail)?.context.findRenderObject();
+    // The scroll view ends with the gap that stands it off the dock.
+    return box is RenderBox && box.hasSize
+        ? math.max(0, box.size.height - RideHudLayout.gap)
+        : 0;
   }
 
   /// The offset the bottom rail is drawn at, which the rail's own height is
@@ -4783,20 +4946,29 @@ class _RideMapScreenState extends State<RideMapScreen>
   /// marker escapes them.
   double get _overlayBottomInsetPixels =>
       MediaQuery.paddingOf(context).bottom +
-      (widget.hostChrome?.bottomInset ?? 0);
+      (widget.hostChrome?.bottomInset ?? 0) +
+      (_showHostBar ? hostMapBarHeight + hostMapBarMargin : 0);
 
-  /// Height of the wider bottom-right landscape guidance rail, including its
-  /// margin from the display edge. The camera uses this exactly as portrait
-  /// uses its bottom band whenever the card extends beneath the rider anchor.
+  /// Whether Free Roam's bar is on the map: while it is being browsed, and not
+  /// once a route is being followed. Then the dock is the bottom of the screen
+  /// and its menu holds everything the bar did.
+  bool get _showHostBar =>
+      widget.hostChrome != null &&
+      !widget.isNavigating &&
+      !_navigationCanvasActive;
+
+  /// Every surface the rider's marker must not be drawn under.
   List<Rect> get _navigationOcclusions {
     final viewport = _mapViewportKey.currentContext?.findRenderObject();
     if (viewport is! RenderBox || !viewport.hasSize) return const [];
     final origin = viewport.localToGlobal(Offset.zero);
     return [
       for (final key in [
-        _bottomChromeKey,
-        _landscapeGuidanceKey,
-        _etaOcclusionKey,
+        _turnCardKey,
+        _dockKey,
+        _rainLockSlotKey,
+        _alertRailKey,
+        _landscapeTrailingKey,
         _speedOcclusionKey,
         _miniMapOcclusionKey,
       ])
@@ -4804,11 +4976,6 @@ class _RideMapScreenState extends State<RideMapScreen>
             when box.hasSize)
           (box.localToGlobal(Offset.zero) - origin) & box.size,
     ];
-  }
-
-  double get _landscapeGuidanceHeightPixels {
-    final height = _landscapeGuidanceKey.currentContext?.size?.height;
-    return height == null ? 0 : height + 10;
   }
 
   /// The camera framing following the rider would produce right now.
@@ -4834,9 +5001,9 @@ class _RideMapScreenState extends State<RideMapScreen>
       latitudeDegrees: position.latitude,
       bottomChromeFraction: viewportHeight <= 0
           ? 0
-          : ((landscape
-                        ? _landscapeGuidanceHeightPixels
-                        : _bottomChromeHeightPixels) +
+          // Landscape has no band: its surfaces are beside the rider, and the
+          // occlusions below say exactly where.
+          : ((landscape ? 0 : _bottomChromeHeightPixels) +
                     _overlayBottomInsetPixels) /
                 viewportHeight,
       leftHandTraffic: _routeUsesLeftHandTraffic,
@@ -4997,6 +5164,146 @@ class _RideMapScreenState extends State<RideMapScreen>
     });
   }
 
+  /// Reads what Settings may have changed: when the map opens, and each time it
+  /// is in front again. Settings keeps copies of its own, so nothing is pushed.
+  Future<void> _loadRiderSettings() async {
+    try {
+      final handlebar = widget.handlebarPreferences == null
+          ? await HandlebarControllerPreferences.load()
+          : null;
+      final autoRide = _autoRideOffered
+          ? (await AutoRideRecorderPreferences.load()).read()
+          : null;
+      if (!mounted) {
+        handlebar?.dispose();
+        return;
+      }
+      if (autoRide != null) {
+        // Switching it off keeps what it had already recorded.
+        if (!autoRide.enabled) _finishAutoRide();
+        _autoRide.updateSettings(autoRide);
+      }
+      if (handlebar == null) return;
+      if (handlebar.preset == _handlebarPreferences.preset) {
+        handlebar.dispose();
+        return;
+      }
+      final previous = _ownHandlebarPreferences;
+      setState(() => _ownHandlebarPreferences = handlebar);
+      previous?.dispose();
+    } on Object catch (error) {
+      // The standard layout and no recording: what a rider who never opened
+      // Settings has.
+      if (kDebugMode) debugPrint('Could not read rider settings: $error');
+    }
+  }
+
+  /// Free roam only. A group ride keeps its own record.
+  bool get _autoRideOffered =>
+      widget.hostChrome != null && widget.completedRideStore != null;
+
+  void _observeAutoRide(MapNavigationPosition fix) {
+    if (!_autoRideOffered || !_autoRide.settings.enabled) return;
+    // Navigation is recorded by the screen that owns it.
+    if (widget.isNavigating) {
+      _finishAutoRide();
+      return;
+    }
+    if ((fix.accuracyMeters ?? 0) > _autoRideAccuracyMeters) return;
+    // The app was asleep for longer than a stop may last, so this is another
+    // ride and not the next metre of that one.
+    final last = _autoRideLastFixAt;
+    if (last != null &&
+        fix.recordedAt.difference(last) >= _autoRide.settings.stopIdleTimeout) {
+      _finishAutoRide();
+    }
+    _autoRideLastFixAt = fix.recordedAt;
+    final update = _autoRide.onSample(
+      point: fix.point,
+      // A fix without a speed is not a stop (#285).
+      speedMetersPerSecond:
+          fix.speedMetersPerSecond ?? _lastObservedRiderSpeed ?? 0,
+      timestamp: fix.recordedAt,
+    );
+    if (update.promotedToRecording) {
+      _autoRideId = 'auto-${const Uuid().v4()}';
+      _showMessage('Recording this ride on this phone.');
+    }
+    if (update.shouldFinalise) {
+      _finishAutoRide();
+      return;
+    }
+    _autoRideIdleTimer?.cancel();
+    // A parked bike sends no fixes at all, so nothing else would end the ride.
+    _autoRideIdleTimer = _autoRideId == null
+        ? null
+        : Timer(_autoRide.settings.stopIdleTimeout, _finishAutoRide);
+  }
+
+  CompletedRide? _autoRideSnapshot({required bool complete}) {
+    final id = _autoRideId;
+    final points = _autoRide.recordedPoints;
+    if (id == null || points.length < 2) return null;
+    final startedAt = points.first.recordedAt!;
+    final endedAt = points.last.recordedAt!;
+    return CompletedRide(
+      recordingComplete: complete,
+      rideId: id,
+      rideCode: 'PERSONAL',
+      rideName: 'Recorded ride',
+      localDisplayName: widget.localDisplayName,
+      localRole: RideRole.rider,
+      startedAt: startedAt,
+      endedAt: endedAt,
+      archivedAt: DateTime.now().toUtc(),
+      riderCount: 1,
+      eventCount: points.length,
+      totalDistanceMeters: _autoRide.recordedDistanceMeters,
+      markerSessions: const [],
+      plannedRoute: null,
+      traveledRoute: ImportedRoute(
+        id: '$id-travelled',
+        name: 'Recorded ride',
+        importedAt: endedAt,
+        sourceFileName: 'recorded-ride.gpx',
+        paths: [
+          for (final segment in _localTrailRecorder.continuousSegments(points))
+            if (segment.length >= 2)
+              RoutePath(kind: RoutePathKind.track, points: segment),
+        ],
+        waypoints: const [],
+      ),
+    );
+  }
+
+  void _finishAutoRide({bool announce = true}) {
+    _autoRideIdleTimer?.cancel();
+    _autoRideIdleTimer = null;
+    final ride = _autoRideSnapshot(complete: true);
+    _autoRide.reset();
+    _autoRideId = null;
+    _autoRideLastFixAt = null;
+    if (ride != null) _saveAutoRide(ride, announce: announce);
+  }
+
+  /// In turn, so a checkpoint cannot land on top of the finished ride.
+  void _saveAutoRide(CompletedRide ride, {required bool announce}) {
+    final store = widget.completedRideStore;
+    if (store == null) return;
+    final library = widget.recordedRouteStore;
+    _autoRideSaves = _autoRideSaves.then((_) async {
+      try {
+        await fileCompletedRide(store, ride, library: library);
+        if (announce) _showMessage('Ride saved to My rides.');
+      } on Object catch (error) {
+        if (kDebugMode) debugPrint('Could not save a recorded ride: $error');
+        if (announce) {
+          _showMessage('This ride could not be saved to My rides.');
+        }
+      }
+    });
+  }
+
   void _onPositionChanged() {
     if (!mounted) return;
     final position = _effectivePosition;
@@ -5019,6 +5326,7 @@ class _RideMapScreenState extends State<RideMapScreen>
         accuracyMeters: navigationFix?.accuracyMeters ?? 0,
       );
     }
+    if (navigationFix != null) _observeAutoRide(navigationFix);
     if (_mapRenderingPaused) {
       final observedAt = navigationFix?.recordedAt ?? DateTime.now();
       if (!_backgroundNavigationRefreshGate.accept(observedAt)) return;
@@ -5033,7 +5341,9 @@ class _RideMapScreenState extends State<RideMapScreen>
         _rejoinRoute,
         position,
       );
+      _finishCockpitRejoinIfReached(position);
       _updateBackgroundNavigationGuidance(position);
+      _refreshCockpit();
       return;
     }
     _recordLocalTrail(position, navigationFix?.recordedAt);
@@ -5105,6 +5415,15 @@ class _RideMapScreenState extends State<RideMapScreen>
     if (refreshMapLibrePosition) _lastMapLibrePositionSyncAt = progressNow;
 
     if (!_isMoving) _autoFollowSuppressed = false;
+    final previousChromeMode = _chromeStateMachine.mode;
+    final nextChromeMode = _chromeStateMachine.update(
+      at: progressNow,
+      speedMetersPerSecond: navigationFix?.speedMetersPerSecond,
+      hasRide: widget.hostChrome == null,
+      rideStarted: widget.rideStarted || widget.isNavigating,
+    );
+    _scheduleChromeModeTick(progressNow);
+    final chromeModeChanged = nextChromeMode != previousChromeMode;
     final offerEmergencyActions =
         _emergencyAlertSent &&
         !_isMoving &&
@@ -5131,7 +5450,10 @@ class _RideMapScreenState extends State<RideMapScreen>
         _rejoinRoute,
         position,
       );
+      _finishCockpitRejoinIfReached(position);
       _updateNavigationGuidance(position);
+      _updateHairpinGlance();
+      _refreshCockpit();
     }
     _observeSpeedLimit(navigationFix);
     // MapLibre receives sources directly. Keep its platform view mounted while
@@ -5139,7 +5461,8 @@ class _RideMapScreenState extends State<RideMapScreen>
     // fresh route-progress geometry.
     if (!_usesMapLibreRenderer ||
         enableNavigationMode ||
-        activateNavigationCanvas) {
+        activateNavigationCanvas ||
+        chromeModeChanged) {
       setState(() {
         if (activateNavigationCanvas) _navigationCanvasActive = true;
         if (autoFollow) {
@@ -5252,7 +5575,9 @@ class _RideMapScreenState extends State<RideMapScreen>
     if (currentGuidance == null || nextGuidance == null) {
       return currentGuidance == null && nextGuidance == null;
     }
+    // A short final step must still replace the countdown with the arrival.
     return currentGuidance.maneuver == nextGuidance.maneuver &&
+        currentGuidance.atArrival == nextGuidance.atArrival &&
         (currentGuidance.distanceMeters - nextGuidance.distanceMeters).abs() <
             5;
   }
@@ -5279,6 +5604,7 @@ class _RideMapScreenState extends State<RideMapScreen>
       _effectivePosition,
     );
     _updateNavigationGuidance(_effectivePosition);
+    _refreshCockpit();
     _observeSpeedLimit(_navigationFix);
     _scheduleMapLibreSync(progress: true, overlays: true);
   }
@@ -5568,6 +5894,467 @@ class _RideMapScreenState extends State<RideMapScreen>
     return null;
   }
 
+  void _dismissQuickMessageReceipt(String id) {
+    setState(() => _dismissedQuickMessageReceipts.add(id));
+    widget.onDismissQuickMessageReceipt?.call(id);
+  }
+
+  void _dismissEnforcementAlert(String hazardId) {
+    setState(() => _dismissedEnforcementAlertId = hazardId);
+    // Reported up so the decision survives this widget being rebuilt by a tab
+    // change (#282).
+    widget.onDismissEnforcementAlert?.call(hazardId);
+  }
+
+  /// A press on the handlebar controller. It works through the rain lock, which
+  /// is there for what lands on the glass.
+  void _onHandlebarAction(HandlebarAction action) {
+    switch (action) {
+      case HandlebarAction.zoomIn:
+        _zoomMapBy(1);
+      case HandlebarAction.zoomOut:
+        _zoomMapBy(-1);
+      case HandlebarAction.panNorth:
+        _panMapBy(const Offset(0, -1));
+      case HandlebarAction.panSouth:
+        _panMapBy(const Offset(0, 1));
+      case HandlebarAction.panEast:
+        _panMapBy(const Offset(1, 0));
+      case HandlebarAction.panWest:
+        _panMapBy(const Offset(-1, 0));
+      case HandlebarAction.recenter:
+        if (_navigationMode) {
+          unawaited(_followNavigationCamera(force: true));
+        } else if (_offersFollowMe) {
+          unawaited(_toggleNavigationMode());
+        } else {
+          unawaited(_recenterOnEffectivePosition());
+        }
+      case HandlebarAction.toggleMute:
+        widget.onToggleMute?.call();
+      case HandlebarAction.reportHazard:
+        if (widget.rideStarted) unawaited(_raiseAlert());
+      case HandlebarAction.acknowledgeAlert:
+        _acknowledgeFromHandlebar();
+      case HandlebarAction.toggleRainLock:
+        _rainLock.toggle();
+      case HandlebarAction.skipWaypoint:
+        // Only out of this rider's own directions. The group's route is not
+        // something a single unconfirmed press may change.
+        if (_skipNextStop() case final refusal?) _showMessage(refusal);
+    }
+  }
+
+  static const _skippedStopKey = 'navigation_skipped_stop_v1';
+
+  /// A skip outlives a tab change and a restart, not the day it was made on.
+  static const _skippedStopLifetime = Duration(hours: 12);
+
+  /// How far either side of a skipped stop the route may be redrawn. Enough to
+  /// drop a detour to a café; the rest of the plan is ridden as it was drawn.
+  static const _stopBypassMeters = 1500.0;
+
+  /// The next stop the rider may leave out, or null when there is none.
+  ({int index, String? name, double progressMeters})? get _nextSkippableStop {
+    final route = _route;
+    if (route == null || !widget.isNavigating) return null;
+    if (!identical(route, _stopProgressRoute)) {
+      _stopProgressRoute = route;
+      _stopProgress = routeWaypointProgressMeters(route);
+    }
+    return nextIntermediateStop(
+      route,
+      waypointProgressMeters: _stopProgress,
+      progressMeters: _progressGeometry.progressMeters,
+    );
+  }
+
+  /// Leaves the next stop out of this rider's directions. Returns why not, or
+  /// null when it was skipped.
+  ///
+  /// The skip takes effect at once and without signal: the stop is no longer a
+  /// stop and the planned line carries on. The road past it is then asked for,
+  /// and used only if it is a shorter way that needs no turning round.
+  ///
+  /// Nothing here is saved to the route store or committed, because a commit
+  /// replaces the route for every rider in the group.
+  String? _skipNextStop() {
+    final route = _route;
+    final stop = _nextSkippableStop;
+    if (route == null || stop == null) return 'There is no stop to skip.';
+    final skipped = route.waypoints[stop.index];
+    _useRouteWithSkip(routeWithoutStop(route, stop.index));
+    _showMessage('Skipped stop: ${stop.name ?? 'next stop'}');
+    // In turn, so a second skip cannot replace the first one's road.
+    _stopBypasses = _stopBypasses.then(
+      (_) => _bypassStop(skipped, stop.progressMeters),
+    );
+    return null;
+  }
+
+  void _useRouteWithSkip(ImportedRoute next) {
+    final previous = _route!;
+    final planned = _unskippedRoute ??= previous;
+    final fingerprint = RouteProgressTracker.fingerprint(next);
+    if (fingerprint != RouteProgressTracker.fingerprint(previous)) {
+      // The road is unchanged up to the rider, so their distance along it is.
+      _routeProgressTracker.restore(next, {
+        ..._routeProgressTracker.checkpoint,
+        'route': fingerprint,
+      });
+    }
+    setState(() {
+      _route = next;
+      _progressGeometry = _routeProgressTracker.update(
+        next,
+        _effectivePosition,
+        recordedAt: _navigationFix?.recordedAt,
+        accuracyMeters: _navigationFix?.accuracyMeters,
+      );
+    });
+    _saveProgressCheckpoint(force: true);
+    unawaited(
+      _progressPreferences
+          ?.setString(
+            _skippedStopKey,
+            jsonEncode({
+              'planned': RouteProgressTracker.fingerprint(planned),
+              'at': DateTime.now().toUtc().toIso8601String(),
+              'route': next.toJson(),
+            }),
+          )
+          .catchError((Object _) => false),
+    );
+    if (_mapRenderingPaused) {
+      _updateBackgroundNavigationGuidance(_effectivePosition);
+    } else {
+      _updateNavigationGuidance(_effectivePosition);
+    }
+    _refreshCockpit();
+    _scheduleMapLibreSync(progress: true, overlays: true);
+    widget.onRouteChanged?.call(next);
+  }
+
+  ImportedRoute? _savedSkip(ImportedRoute planned) {
+    final raw = _progressPreferences?.getString(_skippedStopKey);
+    if (raw == null) return null;
+    try {
+      final saved = jsonDecode(raw) as Map;
+      final age = DateTime.now().difference(
+        DateTime.parse(saved['at'] as String),
+      );
+      if (saved['planned'] != RouteProgressTracker.fingerprint(planned) ||
+          age > _skippedStopLifetime) {
+        return null;
+      }
+      return ImportedRoute.fromJson(
+        Map<String, Object?>.from(saved['route'] as Map),
+      ).withMarkerReview(planned.markerReview);
+    } on Object {
+      // A damaged record only means the stop is back on the route.
+      return null;
+    }
+  }
+
+  void _forgetSkip() {
+    _unskippedRoute = null;
+    unawaited(
+      _progressPreferences
+          ?.remove(_skippedStopKey)
+          .catchError((Object _) => false),
+    );
+  }
+
+  /// Replaces the stretch of road around a skipped stop with the way past it.
+  Future<void> _bypassStop(RouteWaypoint stop, double nearMeters) async {
+    final base = _route;
+    if (!mounted || base == null || _unskippedRoute == null) return;
+    final at = routeRejoinProgress(base, stop.point, nearMeters);
+    if (at == null) return;
+    // Far enough ahead that the rider has not reached it when the answer comes.
+    final lead = math.max(150.0, _bearingSpeedMetersPerSecond * 15);
+    final bypass = StopBypass.around(
+      base,
+      stopProgressMeters: at.progressMeters,
+      earliestDepartureMeters: _progressGeometry.progressMeters + lead,
+      reachMeters: _stopBypassMeters,
+    );
+    if (bypass == null) return;
+    try {
+      final road = await _roadRoutingService.routeThrough(
+        [bypass.departure, bypass.arrival],
+        preferences: base.preferences,
+        originBearingDegrees: bypass.departureBearingDegrees,
+      );
+      final current = _route;
+      // A route chosen meanwhile has nothing to do with this one. A second skip
+      // keeps the same line, so it still does.
+      if (!mounted ||
+          current == null ||
+          !identical(current.paths, base.paths) ||
+          _progressGeometry.progressMeters > bypass.departureMeters) {
+        return;
+      }
+      final next = bypass.apply(current, road);
+      if (next != null) _useRouteWithSkip(next);
+    } on Object catch (error) {
+      // The stop is skipped either way; the planned line is still good to ride.
+      if (kDebugMode) debugPrint('Could not route past a skipped stop: $error');
+    }
+  }
+
+  static const _cockpitRejoinRider = 'cockpit';
+
+  bool get _isCockpitRejoin =>
+      _routeStartConnector?.id.startsWith('rejoin-$_cockpitRejoinRider-') ??
+      false;
+
+  bool get _canRejoinPlannedRoute =>
+      _offPlannedRoute && _rejoinRoute == null && !_rejoiningPlannedRoute;
+
+  /// Directions from here to the planned route ahead of where the rider left
+  /// it, never back to its start. Returns why not, or null when they are ready.
+  Future<String?> _rejoinPlannedRoute() async {
+    final route = _route;
+    final fix = _navigationFix;
+    final position = _effectivePosition;
+    if (route == null || position == null || !_offPlannedRoute) {
+      return 'You are already on the route.';
+    }
+    if (_rejoinRoute != null || _rejoiningPlannedRoute) {
+      return 'Directions back to the route are already on their way.';
+    }
+    final now = DateTime.now();
+    final heading = fix?.headingDegrees;
+    final speed = fix?.speedMetersPerSecond;
+    LocationSample sampleAt(GeoPoint point) => LocationSample(
+      position: geo.GeoPoint(
+        latitude: point.latitude,
+        longitude: point.longitude,
+      ),
+      recordedAt: fix?.recordedAt ?? now,
+      accuracyMeters: math.max(0, fix?.accuracyMeters ?? 0),
+      speedMetersPerSecond: speed != null && speed.isFinite && speed >= 0
+          ? speed
+          : null,
+      headingDegrees: heading != null && heading.isFinite
+          ? (heading % 360 + 360) % 360
+          : null,
+    );
+    RouteDeviationAssessment assessed(RouteTrackingState state) =>
+        RouteDeviationAssessment(
+          state: state,
+          alertLevel: RouteAlertLevel.none,
+          audience: RouteAlertAudience.rider,
+          evaluatedAt: now,
+          message: '',
+        );
+    // Only what is left to ride, so that ahead is the only way back there is.
+    final ahead = routeSlice(
+      primaryRoutePoints(route),
+      _progressGeometry.progressMeters,
+      double.infinity,
+    );
+    if (ahead.length < 2) return 'There is no route left to rejoin.';
+    final awarenessAhead = [
+      for (final point in ahead)
+        geo.GeoPoint(latitude: point.latitude, longitude: point.longitude),
+    ];
+    // One planner per press: the rider asked now, so nothing is throttled. A
+    // follower far off course keeps the group's rule, which refuses a way back
+    // that might come out ahead of the leader.
+    final planner = RouteRejoinPlanner(
+      routingService: _roadRoutingService,
+      thresholds: widget.routeAuthority == RouteAuthority.follower
+          ? const RouteRejoinThresholds()
+          : RouteRejoinThresholds.solo,
+      distanceUnit: widget.distanceUnit,
+    );
+    _rejoiningPlannedRoute = true;
+    _refreshCockpit();
+    try {
+      // Tells the planner where the rider left the route.
+      await planner.update(
+        riderId: _cockpitRejoinRider,
+        sample: sampleAt(ahead.first),
+        assessment: assessed(RouteTrackingState.onRoute),
+        plannedRoute: awarenessAhead,
+      );
+      final plan = await planner.update(
+        riderId: _cockpitRejoinRider,
+        sample: sampleAt(position),
+        assessment: assessed(RouteTrackingState.offRoute),
+        plannedRoute: awarenessAhead,
+      );
+      if (!mounted) return 'The map was closed. Try again.';
+      final leg = rejoinNavigationRoute(plan);
+      if (leg == null) return plan.guidance;
+      if (!identical(route.paths, _route?.paths)) {
+        return 'The route has changed. Try again.';
+      }
+      // Back on it, or the ride's own way back arrived first.
+      if (!_offPlannedRoute || _rejoinRoute != null) return null;
+      setState(() {
+        _setRouteStartConnector(leg);
+        _rejoinProgressTracker.reset();
+        _rejoinProgressGeometry = _rejoinProgressTracker.update(
+          leg,
+          _effectivePosition,
+        );
+      });
+      if (_mapRenderingPaused) {
+        _updateBackgroundNavigationGuidance(_effectivePosition);
+      } else {
+        _updateNavigationGuidance(_effectivePosition);
+      }
+      _scheduleMapLibreSync(progress: true, overlays: true);
+      _showMessage('Rejoining the route ahead.');
+      return null;
+    } finally {
+      _rejoiningPlannedRoute = false;
+      if (mounted) _refreshCockpit();
+    }
+  }
+
+  void _finishCockpitRejoinIfReached(GeoPoint? position) {
+    final route = _route;
+    if (!_isCockpitRejoin || route == null || position == null) return;
+    if (_progressGeometry.distanceOffRouteMeters > 40) {
+      // Ridden away from. Dropped, so that Rejoin is offered from here instead
+      // of holding on to directions from a road the rider has left.
+      if (_rejoinProgressGeometry.progressMeters > 0 &&
+          _rejoinProgressGeometry.distanceOffRouteMeters > 150) {
+        _dropCockpitRejoin();
+      }
+      return;
+    }
+    final left =
+        _rejoinProgressGeometry.totalMeters -
+        _rejoinProgressGeometry.progressMeters;
+    // Crossing the route on the way to the join is not joining it.
+    if (left > 60 &&
+        routeTravel(
+              position: position,
+              path: primaryRoutePoints(route),
+              headingDegrees: _navigationFix?.headingDegrees,
+              speedMetersPerSecond: _navigationFix?.speedMetersPerSecond,
+            ) !=
+            RouteTravel.along) {
+      return;
+    }
+    // As when the ride's own rejoin route ends: the junction just completed is
+    // not the next instruction.
+    _mainRouteGuidanceFloorMeters =
+        _progressGeometry.progressMeters +
+        _navigationGuidancePlanner.passedToleranceMeters;
+    _dropCockpitRejoin();
+  }
+
+  void _dropCockpitRejoin() {
+    setState(() {
+      _setRouteStartConnector(null);
+      _rejoinProgressTracker.reset();
+      _rejoinProgressGeometry = const RouteProgressGeometry.empty();
+    });
+    _scheduleMapLibreSync(progress: true, overlays: true);
+  }
+
+  /// Works out what a projected screen can offer, and says so when it changes.
+  void _refreshCockpit() {
+    // A rider yet to reach the route is not off it; "Navigate to start" is for
+    // them. The gap between the two distances stops the offer flickering.
+    _offPlannedRoute =
+        _route != null &&
+        widget.isNavigating &&
+        _progressGeometry.progressMeters > 0 &&
+        _progressGeometry.distanceOffRouteMeters >
+            (_offPlannedRoute ? 60 : 120);
+    final bridge = widget.cockpitBridge;
+    if (bridge == null) return;
+    final stop = _nextSkippableStop;
+    bridge._publish(
+      this,
+      RideMapCockpitAvailability(
+        canSkipNextStop: stop != null,
+        nextStopName: stop?.name,
+        offRoute: _offPlannedRoute,
+        canRejoinRoute: _canRejoinPlannedRoute,
+      ),
+    );
+  }
+
+  /// Answers whatever is most urgent on screen: another rider first, then this
+  /// rider's own receipt, then the camera ahead.
+  void _acknowledgeFromHandlebar() {
+    final alert = _presentedQuickMessage(
+      widget.quickMessageAlerts?.value ?? const [],
+    );
+    if (alert != null) {
+      if (alert.message.raisedFromLocalRider) {
+        _dismissQuickMessageReceipt(alert.message.eventId);
+      } else {
+        unawaited(_acknowledgeQuickMessage(alert.message));
+      }
+      return;
+    }
+    final enforcement = widget.enforcementAlert?.value;
+    if (enforcement != null &&
+        enforcement.hazard.id != _dismissedEnforcementAlertId) {
+      _dismissEnforcementAlert(enforcement.hazard.id);
+    }
+  }
+
+  /// Zooming by hand takes the camera from the follow mode, as a pinch does:
+  /// the next fix would otherwise put the zoom straight back.
+  void _zoomMapBy(double levels) {
+    if (_mapRenderingPaused) return;
+    _suppressFollowForMapGesture();
+    if (_usesMapLibreRenderer && !_usesFlutterVectorFallback) {
+      final controller = _mapLibreController;
+      if (controller == null) return;
+      unawaited(controller.animateCamera(ml.CameraUpdate.zoomBy(levels)));
+      return;
+    }
+    try {
+      final camera = _mapController.camera;
+      _mapController.move(
+        camera.center,
+        (camera.zoom + levels).clamp(3.0, 19.0),
+      );
+    } on Object {
+      // Pressed before the map was attached. There is nothing to zoom yet.
+    }
+  }
+
+  /// Moves the map a quarter of its shorter side.
+  void _panMapBy(Offset direction) {
+    if (_mapRenderingPaused) return;
+    _suppressFollowForMapGesture();
+    final step =
+        direction *
+        math.min(_mapViewportWidthPixels, _mapViewportHeightPixels) *
+        0.25;
+    if (_usesMapLibreRenderer && !_usesFlutterVectorFallback) {
+      final controller = _mapLibreController;
+      if (controller == null) return;
+      unawaited(
+        controller.animateCamera(ml.CameraUpdate.scrollBy(step.dx, step.dy)),
+      );
+      return;
+    }
+    try {
+      final camera = _mapController.camera;
+      _mapController.move(
+        camera.screenOffsetToLatLng(
+          camera.nonRotatedSize.center(Offset.zero) + step,
+        ),
+        camera.zoom,
+      );
+    } on Object {
+      // As above.
+    }
+  }
+
   Future<void> _acknowledgeQuickMessage(ReceivedQuickMessage message) async {
     final acknowledge = widget.onAcknowledgeQuickMessage;
     if (acknowledge == null || _acknowledgingQuickMessageId != null) return;
@@ -5613,16 +6400,27 @@ class _RideMapScreenState extends State<RideMapScreen>
     return contacts.map((contact) => contact.shortRoleLabel).join(' and ');
   }
 
-  Future<void> _showEmergencyActions() async {
-    if (!_emergencyAlertSent || _isMoving || _emergencyActionsOpen) return;
+  /// Opens what a rider can do once an SOS has gone.
+  ///
+  /// Offered unasked only at a standstill. [requested] is the rider pressing SOS
+  /// again, which is answered whatever the bike is doing.
+  Future<void> _showEmergencyActions({bool requested = false}) async {
+    if (!_emergencyAlertSent || _emergencyActionsOpen) return;
+    if (_isMoving && !requested) return;
     _emergencyActionsOpen = true;
     try {
       await showModalBottomSheet<void>(
         context: context,
         isScrollControlled: true,
         showDragHandle: true,
+        useSafeArea: true,
         builder: (context) => _EmergencyActionsSheet(
           contacts: widget.emergencyContacts,
+          stopped: !_isMoving,
+          onStandDown: widget.onEmergencyIssue == null
+              ? null
+              : _standDownEmergency,
+          onSendAgain: _triggerEmergencyAlert,
           onIssueSelected: _sendEmergencyIssue,
           onOpenMessages: _openEmergencyMessages,
           onCallContact: _callEmergencyContact,
@@ -5641,6 +6439,28 @@ class _RideMapScreenState extends State<RideMapScreen>
     await send(message);
     if (!mounted) return;
     _showMessage('${message.label} sent to ${_emergencyContactLabel()}.');
+  }
+
+  /// Takes an SOS back, for the rider who hit it by mistake or no longer needs
+  /// it.
+  ///
+  /// `resolved` is what every version of the app already understands as "that is
+  /// over": it retires the earlier message on each phone that received it, so a
+  /// group is not left turning round for somebody who is fine.
+  Future<void> _standDownEmergency() async {
+    final send = widget.onEmergencyIssue;
+    if (send == null) return;
+    try {
+      await send(QuickMessage.resolved);
+      if (!mounted) return;
+      setState(() {
+        _emergencyAlertSent = false;
+        _emergencyActionsDismissed = false;
+      });
+      _showMessage('SOS cancelled. The group has been told.');
+    } on Object catch (error) {
+      if (mounted) _showMessage('Could not cancel the SOS: $error');
+    }
   }
 
   /// Opens the phone's messaging app with a body ready, and **no recipient**.
@@ -6074,6 +6894,8 @@ class _RideMapScreenState extends State<RideMapScreen>
     final controller = _mapLibreController;
     if (controller == null) return;
     _mapLibreStyleReady = false;
+    // A new style starts with none of the layers added to the last one.
+    _mapLibreRainRadarUrl = null;
     // Read before the first await: the layers below size their images by it.
     final pixelRatio = _nativeMarkerPixelRatio(context);
     try {
@@ -6151,11 +6973,24 @@ class _RideMapScreenState extends State<RideMapScreen>
         _discoveryPointSource,
         'ride-relay-discovery-points',
         const ml.CircleLayerProperties(
-          circleRadius: 7,
+          circleRadius: 10,
           circleColor: ['get', 'color'],
-          circleStrokeWidth: 3,
+          circleStrokeWidth: 2.5,
           circleStrokeColor: '#10151C',
         ),
+      );
+      await controller.addSymbolLayer(
+        _discoveryPointSource,
+        'ride-relay-discovery-point-glyphs',
+        const ml.SymbolLayerProperties(
+          textField: ['get', 'glyph'],
+          textFont: ['Noto Sans Regular'],
+          textSize: 10,
+          textColor: '#10151C',
+          textAllowOverlap: true,
+          textIgnorePlacement: true,
+        ),
+        enableInteraction: false,
       );
       // Fuel stations and chargers for the rider's fuel, with the price and
       // its age under each (#951).
@@ -6164,11 +6999,24 @@ class _RideMapScreenState extends State<RideMapScreen>
         _fuelPointSource,
         _fuelPointLayer,
         const ml.CircleLayerProperties(
-          circleRadius: 6,
+          circleRadius: 9,
           circleColor: ['get', 'color'],
-          circleStrokeWidth: 3,
+          circleStrokeWidth: 2.5,
           circleStrokeColor: '#10151C',
         ),
+      );
+      await controller.addSymbolLayer(
+        _fuelPointSource,
+        'ride-relay-fuel-glyphs',
+        const ml.SymbolLayerProperties(
+          textField: ['get', 'glyph'],
+          textFont: ['Noto Sans Regular'],
+          textSize: 10,
+          textColor: '#10151C',
+          textAllowOverlap: true,
+          textIgnorePlacement: true,
+        ),
+        enableInteraction: false,
       );
       await controller.addSymbolLayer(
         _fuelPointSource,
@@ -6384,6 +7232,7 @@ class _RideMapScreenState extends State<RideMapScreen>
       );
       _mapLibreStyleReady = true;
       await _syncMapLibreSources();
+      if (_rainRadarVisible) unawaited(_syncMapLibreRainRadar());
       if (_navigationMode) {
         await _followNavigationCamera();
       } else if (!_initialCameraPositioned) {
@@ -6538,6 +7387,115 @@ class _RideMapScreenState extends State<RideMapScreen>
     } on Object catch (error) {
       _recoverFromMapLibreSourceFailure(error);
     }
+  }
+
+  /// The radar frame on the map right now, or null.
+  RainRadarTileConfig? get _drawnRainRadar =>
+      _rainRadarVisible ? _rainRadarConfig : null;
+
+  /// Reads the rider's choice, at the start and whenever a sheet changes it.
+  Future<void> _loadRainRadarPreference() async {
+    final bool visible;
+    try {
+      visible = await RainRadarLayerPreference.load();
+    } on Object {
+      // Unreadable is not a yes, and a yes is what lets anything be fetched.
+      return;
+    }
+    if (!mounted || visible == _rainRadarVisible) return;
+    setState(() => _rainRadarVisible = visible);
+    _rainRadarTimer?.cancel();
+    _rainRadarTimer = null;
+    if (visible) {
+      _rainRadarStatus.value = 'Loading rain radar…';
+      _rainRadarTimer = Timer.periodic(
+        _rainRadarRefresh,
+        (_) => unawaited(_refreshRainRadar()),
+      );
+      await _refreshRainRadar();
+    } else {
+      _rainRadarConfig = null;
+      _rainRadarUnavailable = false;
+      _rainRadarStatus.value = null;
+      await _syncMapLibreRainRadar();
+    }
+  }
+
+  Future<void> _refreshRainRadar() async {
+    if (!_rainRadarVisible || _mapRenderingPaused) return;
+    final fetched = await _rainRadarService.fetchLatest();
+    if (!mounted || !_rainRadarVisible) return;
+    final candidate = fetched ?? _rainRadarConfig;
+    final current =
+        candidate != null &&
+            DateTime.now().toUtc().difference(candidate.frameTimeUtc) <
+                _rainRadarMaximumAge
+        ? candidate
+        : null;
+    if (current?.urlTemplate != _rainRadarConfig?.urlTemplate) {
+      setState(() => _rainRadarConfig = current);
+      await _syncMapLibreRainRadar();
+      if (!mounted || !_rainRadarVisible) return;
+    }
+    final frameTime = current == null
+        ? null
+        : TimeOfDay.fromDateTime(
+            current.frameTimeUtc.toLocal(),
+          ).format(context);
+    _rainRadarStatus.value = frameTime == null
+        ? 'Rain radar is unavailable. It needs signal and will try again.'
+        : fetched == null
+        ? 'No signal. Showing rain from $frameTime.'
+        : 'Showing rain from $frameTime. RainViewer.';
+    // Said once. A rider in a valley for an hour is not told every five minutes.
+    if (current == null && !_rainRadarUnavailable) {
+      _showMessage('Rain radar is unavailable. It will try again.');
+    }
+    _rainRadarUnavailable = current == null;
+  }
+
+  /// Puts the radar frame into the native map, or takes it out.
+  ///
+  /// One at a time, and never fatal: the ride's own layers are already up, and a
+  /// weather picture that will not draw is no reason to fall back to another map.
+  Future<void> _syncMapLibreRainRadar() {
+    if (!_usesMapLibreRenderer) return Future.value();
+    return _mapLibreRainRadarChain = _mapLibreRainRadarChain.then((_) async {
+      final controller = _mapLibreController;
+      if (!mounted || controller == null || !_mapLibreStyleReady) return;
+      final url = _drawnRainRadar?.urlTemplate;
+      if (url == _mapLibreRainRadarUrl) return;
+      try {
+        if (_mapLibreRainRadarUrl != null) {
+          _mapLibreRainRadarUrl = null;
+          try {
+            await controller.removeLayer(_rainRadarLayer);
+          } on Object {
+            // Only its source went in. That still has to come out.
+          }
+          await controller.removeSource(_rainRadarSource);
+        }
+        if (url == null || !mounted) return;
+        _mapLibreRainRadarUrl = url;
+        await controller.addSource(
+          _rainRadarSource,
+          ml.RasterSourceProperties(
+            tiles: [url],
+            tileSize: 256,
+            maxzoom: _rainRadarMaximumNativeZoom.toDouble(),
+            attribution: 'RainViewer',
+          ),
+        );
+        await controller.addRasterLayer(
+          _rainRadarSource,
+          _rainRadarLayer,
+          const ml.RasterLayerProperties(rasterOpacity: _rainRadarOpacity),
+          belowLayerId: 'ride-relay-discovery-line-casing',
+        );
+      } on Object catch (error) {
+        if (kDebugMode) debugPrint('Could not draw the rain radar: $error');
+      }
+    });
   }
 
   void _scheduleMapLibreSync({
@@ -6717,7 +7675,9 @@ class _RideMapScreenState extends State<RideMapScreen>
           points: connector.paths
               .expand((path) => path.points)
               .toList(growable: false),
-          label: 'Route to planned start',
+          label: _isCockpitRejoin
+              ? 'Route back to the planned route'
+              : 'Route to planned start',
           kind: RiderTrailKind.rejoin,
         ),
       // A ride shell publishes its rider's rejoin route among the trails it
@@ -6917,6 +7877,14 @@ class _RideMapScreenState extends State<RideMapScreen>
             group: feature.category.apiValue,
             point: feature.anchor,
             value: feature,
+            usefulness: switch (feature.researchStatus) {
+              DiscoveryResearchStatus.researched =>
+                DiscoveryMarkerUsefulness.useful,
+              DiscoveryResearchStatus.pending =>
+                DiscoveryMarkerUsefulness.pending,
+              DiscoveryResearchStatus.unstated =>
+                DiscoveryMarkerUsefulness.standard,
+            },
           ),
         for (final cafe in cafes)
           DiscoveryMarkerCandidate(
@@ -6924,6 +7892,7 @@ class _RideMapScreenState extends State<RideMapScreen>
             group: 'cafes',
             point: cafe.point,
             value: cafe,
+            usefulness: DiscoveryMarkerUsefulness.useful,
           ),
       ],
       zoom: (_lastViewportZoom * 4).floor() / 4,
@@ -7022,29 +7991,70 @@ class _RideMapScreenState extends State<RideMapScreen>
       return const [];
     }
     if (preference.isElectric) {
-      return fuelMapDrawOrder(
-        attachChargers(
-          stations: stations,
-          readings: _chargerReadings,
-          preference: preference,
-        ).take(80),
+      final now = DateTime.now();
+      final attached = attachChargers(
+        stations: stations,
+        readings: _chargerReadings,
+        preference: preference,
       );
+      final thinned = thinLabelledFuelMarkers<FuelStopOption>(
+        [
+          for (final option in attached)
+            DiscoveryMarkerCandidate(
+              id: option.station.id,
+              group: 'charger',
+              point: GeoPoint(
+                latitude: option.station.point.latitude,
+                longitude: option.station.point.longitude,
+              ),
+              value: option,
+              usefulness:
+                  option.charging?.available(preference, now) == true ||
+                      (option.charging?.sockets.any(
+                            (s) => s.pencePerKwh != null,
+                          ) ??
+                          false)
+                  ? DiscoveryMarkerUsefulness.useful
+                  : DiscoveryMarkerUsefulness.standard,
+            ),
+        ],
+        zoom: (_lastViewportZoom * 4).floor() / 4,
+        viewport: _discoveryViewportCorners ?? const [],
+        tileSize: _usesMapLibreRenderer ? 512 : 256,
+        maximumMarkers: 40,
+      );
+      return fuelMapDrawOrder(thinned);
     }
     if (stations.isEmpty) return const [];
     final key = (stations, _fuelPrices, preference);
     if (key == _fuelOptionsKey) return _fuelOptionsCache;
     _fuelOptionsKey = key;
-    final byId = {
-      for (final option in attachFuelPrices(
-        stations: stations,
-        snapshot: _fuelPrices,
-        preference: preference,
-      ))
-        option.station.id: option,
-    };
-    return _fuelOptionsCache = [
-      for (final station in stations) byId[station.id]!,
-    ];
+    final attached = attachFuelPrices(
+      stations: stations,
+      snapshot: _fuelPrices,
+      preference: preference,
+    );
+    return _fuelOptionsCache = thinLabelledFuelMarkers<FuelStopOption>(
+      [
+        for (final option in attached)
+          DiscoveryMarkerCandidate(
+            id: option.station.id,
+            group: 'fuel',
+            point: GeoPoint(
+              latitude: option.station.point.latitude,
+              longitude: option.station.point.longitude,
+            ),
+            value: option,
+            usefulness: option.quote != null
+                ? DiscoveryMarkerUsefulness.useful
+                : DiscoveryMarkerUsefulness.standard,
+          ),
+      ],
+      zoom: (_lastViewportZoom * 4).floor() / 4,
+      viewport: _discoveryViewportCorners ?? const [],
+      tileSize: _usesMapLibreRenderer ? 512 : 256,
+      maximumMarkers: 40,
+    );
   }
 
   void _onFuelPreferenceChanged() {
@@ -7146,6 +8156,9 @@ class _RideMapScreenState extends State<RideMapScreen>
           ),
           properties: {
             'name': option.label,
+            'glyph': option.station.kind == FuelStationKind.charging
+                ? 'EV'
+                : 'F',
             'color': _hexColor(
               option.station.kind == FuelStationKind.charging
                   ? chargerLayerColour
@@ -7164,105 +8177,574 @@ class _RideMapScreenState extends State<RideMapScreen>
   Future<void> _showFuelStation(FuelStopOption option) async {
     final station = option.station;
     final now = DateTime.now();
+    final isCharging = station.kind == FuelStationKind.charging;
     final price = option.priceText(now);
     final catalogue = _fuelStationCatalogue;
-    final go = await showModalBottomSheet<bool>(
-      context: context,
-      showDragHandle: true,
-      builder: (sheetContext) => SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Padding(
-                    padding: const EdgeInsets.only(top: 3, right: 12),
-                    child: Icon(
-                      station.kind == FuelStationKind.charging
-                          ? Icons.ev_station
-                          : Icons.local_gas_station,
-                      color: station.kind == FuelStationKind.charging
-                          ? chargerLayerColour
-                          : fuelStationLayerColour,
-                    ),
+    final statusLine = isCharging
+        ? '${station.chargerSummary}. ${option.chargingText(now)}'
+        : price ?? 'No price available.';
+    final attribution = [
+      catalogue.attribution,
+      ?option.source?.attribution,
+      ?option.charging?.attribution,
+    ].join('\n');
+    final savedPoi = _findSavedPersonalPoi(
+      sourceNamespace: isCharging ? 'ev_charger' : 'fuel_station',
+      sourceId: station.id,
+      latitude: station.point.latitude,
+      longitude: station.point.longitude,
+    );
+    await MapPlaceSheet.show(
+      context,
+      routeVia: _route != null,
+      data: MapPlaceSheetData(
+        title: option.label,
+        kind: isCharging ? MapPlaceKind.charger : MapPlaceKind.fuel,
+        latitude: station.point.latitude,
+        longitude: station.point.longitude,
+        // Carries the price's one date. A second, worked out here, could and did
+        // disagree with it.
+        statusLine: statusLine,
+        attribution: attribution,
+        externalUrl: option.source?.reportErrorUrl?.toString(),
+        isSaved: savedPoi != null,
+        sourceId: station.id,
+        sourceNamespace: isCharging ? 'ev_charger' : 'fuel_station',
+      ),
+      onNavigate: _routing
+          ? null
+          : () => unawaited(_addPlaceToPlan(fuelStopPlace(option))),
+      onToggleSave: (save) => _toggleSaveFromPlaceSheet(
+        save: save,
+        existing: savedPoi,
+        name: option.label,
+        latitude: station.point.latitude,
+        longitude: station.point.longitude,
+        category: isCharging
+            ? PersonalPoiCategory.charger
+            : PersonalPoiCategory.fuel,
+        sourceNamespace: isCharging ? 'ev_charger' : 'fuel_station',
+        sourceId: station.id,
+      ),
+      onSubmitPublicSuggestion: _submitMapPlaceSuggestion,
+      onOpenLink: option.source?.reportErrorUrl == null
+          ? null
+          : (url) => unawaited(
+              launchUrl(Uri.parse(url), mode: LaunchMode.externalApplication),
+            ),
+    );
+  }
+
+  Future<void> _openPersonalPoiStore() async {
+    if (_personalPoiStore != null) return;
+    try {
+      final store = await PersonalPoiStore.open();
+      if (!mounted) {
+        await store.close();
+        return;
+      }
+      _personalPoiStore = store;
+      await _reloadPersonalPois();
+    } on Object {
+      // Widget tests without a real sqflite plugin degrade cleanly to memory.
+    }
+  }
+
+  Future<void> _reloadPersonalPois() async {
+    final store = _personalPoiStore;
+    if (store == null) return;
+    try {
+      final pois = await store.query();
+      if (!mounted) return;
+      setState(() => _personalPois = pois);
+      _scheduleMapLibreSync(overlays: true);
+    } on Object {
+      // Keep last known personal places if storage is temporarily unavailable.
+    }
+  }
+
+  PersonalPoi? _findSavedPersonalPoi({
+    String? sourceNamespace,
+    String? sourceId,
+    required double latitude,
+    required double longitude,
+  }) {
+    if (sourceNamespace != null && sourceId != null) {
+      for (final poi in _personalPois) {
+        if (poi.sourceNamespace == sourceNamespace &&
+            poi.sourceId == sourceId) {
+          return poi;
+        }
+      }
+    }
+    final target = GeoPoint(latitude: latitude, longitude: longitude);
+    for (final poi in _personalPois) {
+      if (_mapDistanceMeters(
+            target,
+            GeoPoint(latitude: poi.latitude, longitude: poi.longitude),
+          ) <=
+          30) {
+        return poi;
+      }
+    }
+    return null;
+  }
+
+  Future<void> _toggleSaveFromPlaceSheet({
+    required bool save,
+    PersonalPoi? existing,
+    required String name,
+    required double latitude,
+    required double longitude,
+    PersonalPoiCategory category = PersonalPoiCategory.custom,
+    String? notes,
+    String? sourceNamespace,
+    String? sourceId,
+  }) async {
+    // The sheet stays open after a place is removed, so what it opened with may
+    // be gone by now.
+    final matched =
+        _personalPois
+            .where((poi) => existing != null && poi.id == existing.id)
+            .firstOrNull ??
+        _findSavedPersonalPoi(
+          sourceNamespace: sourceNamespace,
+          sourceId: sourceId,
+          latitude: latitude,
+          longitude: longitude,
+        );
+    if (!save) {
+      if (matched == null) return;
+      if (_personalPoiStore != null) {
+        await _personalPoiStore!.delete(matched.id);
+        await _reloadPersonalPois();
+      } else if (mounted) {
+        setState(
+          () => _personalPois = _personalPois
+              .where((poi) => poi.id != matched.id)
+              .toList(growable: false),
+        );
+        _scheduleMapLibreSync(overlays: true);
+      }
+      _showMessage('Removed "$name" from My places.');
+      return;
+    }
+    if (matched != null) return;
+    final gate = TecEntitlements.instance.gatePersonalPoiSave(
+      currentCount: _personalPois.length,
+    );
+    if (gate.denied) {
+      if (mounted &&
+          canPresentPaywall(
+            isMoving: _isMoving,
+            isJoiningGroup: false,
+            isEmergencyActive: _emergencyAlertSent,
+            isInMarkerMode:
+                widget.junctionMarkerOverlay?.value?.isLocalMarker ?? false,
+          )) {
+        unawaited(TecProSheet.show(context));
+      }
+      throw StateError('Free personal place limit reached.');
+    }
+    final now = DateTime.now().toUtc();
+    // Saving a place just removed puts it back as it was, notes and all.
+    final created =
+        existing ??
+        PersonalPoi(
+          id: 'poi-${now.microsecondsSinceEpoch}',
+          name: name.trim().isEmpty ? 'Saved place' : name.trim(),
+          latitude: latitude,
+          longitude: longitude,
+          category: category,
+          notes: notes,
+          sourceNamespace: sourceNamespace,
+          sourceId: sourceId,
+          createdAt: now,
+          updatedAt: now,
+        );
+    if (_personalPoiStore != null) {
+      await _personalPoiStore!.upsert(created);
+      await _reloadPersonalPois();
+    } else if (mounted) {
+      setState(() => _personalPois = [..._personalPois, created]);
+      _scheduleMapLibreSync(overlays: true);
+    }
+    _showMessage('Saved "${created.name}" to My places.');
+  }
+
+  Future<void> _submitMapPlaceSuggestion(MapPlaceSuggestion suggestion) async {
+    final place = suggestion.place;
+    final DiscoveryCategory category = switch (place.kind) {
+      MapPlaceKind.cafe => DiscoveryPoiCategory.bikerStop,
+      MapPlaceKind.fuel => DiscoveryPoiCategory.fuelStation,
+      MapPlaceKind.charger => DiscoveryPoiCategory.evCharger,
+      MapPlaceKind.discovery => MotorcycleDiscoveryCategory.goodBikingRoad,
+      MapPlaceKind.droppedPin ||
+      MapPlaceKind.personal => DiscoveryPoiCategory.bikerStop,
+    };
+    final action = switch (suggestion.report) {
+      null => DiscoverySuggestionAction.add,
+      MapPlaceReport.stillOpen => DiscoverySuggestionAction.stillOpen,
+      MapPlaceReport.closed => DiscoverySuggestionAction.close,
+      MapPlaceReport.movedPin ||
+      MapPlaceReport.wrongDetails ||
+      MapPlaceReport.notBikerFriendly => DiscoverySuggestionAction.correct,
+    };
+    final reason = [
+      ?suggestion.report?.label,
+      ?suggestion.note,
+      if (suggestion.report == null && suggestion.note == null)
+        'Rider suggested public place from map.',
+    ].join(' — ');
+    final queue = await _suggestionQueue;
+    await queue.enqueue(
+      category: category,
+      action: action,
+      targetId: place.sourceId,
+      observation: suggestion.report?.label,
+      name: place.title,
+      reason: reason.length < 5 ? 'Rider map report: $reason' : reason,
+      point: GeoPoint(latitude: place.latitude, longitude: place.longitude),
+    );
+    _showMessage(
+      'Suggestion saved offline. Send queued suggestions from Map layers.',
+    );
+  }
+
+  IconData _personalCategoryIcon(PersonalPoiCategory category) =>
+      switch (category) {
+        PersonalPoiCategory.cafe => Icons.local_cafe,
+        PersonalPoiCategory.fuel => Icons.local_gas_station,
+        PersonalPoiCategory.charger => Icons.ev_station,
+        PersonalPoiCategory.viewpoint => Icons.landscape_outlined,
+        PersonalPoiCategory.meetup => Icons.groups_outlined,
+        PersonalPoiCategory.home => Icons.home_outlined,
+        PersonalPoiCategory.work => Icons.work_outline,
+        PersonalPoiCategory.custom => Icons.star,
+      };
+
+  PersonalPlaceView _toPersonalPlaceView(PersonalPoi poi) => PersonalPlaceView(
+    id: poi.id,
+    name: poi.name,
+    latitude: poi.latitude,
+    longitude: poi.longitude,
+    category: switch (poi.category) {
+      PersonalPoiCategory.cafe => PersonalPlaceCategory.cafe,
+      PersonalPoiCategory.fuel => PersonalPlaceCategory.fuel,
+      PersonalPoiCategory.charger => PersonalPlaceCategory.charger,
+      PersonalPoiCategory.viewpoint => PersonalPlaceCategory.viewpoint,
+      PersonalPoiCategory.meetup => PersonalPlaceCategory.meetup,
+      PersonalPoiCategory.home ||
+      PersonalPoiCategory.work ||
+      PersonalPoiCategory.custom => PersonalPlaceCategory.custom,
+    },
+    notes: poi.notes,
+    collection: poi.collection,
+  );
+
+  PersonalPoiCategory _fromPersonalPlaceCategory(
+    PersonalPlaceCategory category,
+  ) => switch (category) {
+    PersonalPlaceCategory.cafe => PersonalPoiCategory.cafe,
+    PersonalPlaceCategory.fuel => PersonalPoiCategory.fuel,
+    PersonalPlaceCategory.charger => PersonalPoiCategory.charger,
+    PersonalPlaceCategory.viewpoint => PersonalPoiCategory.viewpoint,
+    PersonalPlaceCategory.meetup => PersonalPoiCategory.meetup,
+    PersonalPlaceCategory.custom => PersonalPoiCategory.custom,
+  };
+
+  Future<void> _showPersonalPoiSheet(PersonalPoi poi) async {
+    await MapPlaceSheet.show(
+      context,
+      routeVia: _route != null,
+      data: MapPlaceSheetData(
+        title: poi.name,
+        subtitle: [?poi.collection, ?poi.notes].join(' · '),
+        kind: MapPlaceKind.personal,
+        latitude: poi.latitude,
+        longitude: poi.longitude,
+        statusLine: 'Private on this phone',
+        isSaved: true,
+      ),
+      onNavigate: _routing
+          ? null
+          : () => unawaited(
+              _addPlaceToPlan(
+                RidePlanPlace(
+                  point: GeoPoint(
+                    latitude: poi.latitude,
+                    longitude: poi.longitude,
                   ),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          option.label,
-                          style: Theme.of(sheetContext).textTheme.titleLarge,
-                        ),
-                        const SizedBox(height: 4),
-                        Text(
-                          key: const Key('fuel-station-detail'),
-                          station.kind == FuelStationKind.charging
-                              ? '${station.chargerSummary}. ${option.chargingText(now)}'
-                              : price ?? 'No price available.',
-                        ),
-                        if (option.quote?.reportedAt case final reported?)
-                          Text(
-                            'Price reported '
-                            '${MaterialLocalizations.of(sheetContext).formatMediumDate(reported.toLocal())}'
-                            ' ${TimeOfDay.fromDateTime(reported.toLocal()).format(sheetContext)}',
-                            style: const TextStyle(
-                              color: Color(0xFF98A3B1),
-                              fontSize: 12,
-                            ),
-                          ),
-                        const SizedBox(height: 4),
-                        for (final credit in [
-                          catalogue.attribution,
-                          ?option.source?.attribution,
-                          ?option.charging?.attribution,
-                        ])
-                          Text(
-                            credit,
-                            style: const TextStyle(
-                              color: Color(0xFF98A3B1),
-                              fontSize: 12,
-                            ),
-                          ),
-                        if (option.source?.reportErrorUrl case final url?)
-                          TextButton(
-                            style: TextButton.styleFrom(
-                              padding: EdgeInsets.zero,
-                            ),
-                            onPressed: () => unawaited(
-                              launchUrl(
-                                url,
-                                mode: LaunchMode.externalApplication,
-                              ),
-                            ),
-                            child: const Text('Report a wrong price'),
-                          ),
-                      ],
-                    ),
+                  label: poi.name,
+                  description: poi.notes,
+                ),
+              ),
+            ),
+      onToggleSave: (save) => _toggleSaveFromPlaceSheet(
+        save: save,
+        existing: poi,
+        name: poi.name,
+        latitude: poi.latitude,
+        longitude: poi.longitude,
+        category: poi.category,
+      ),
+      onSubmitPublicSuggestion: _submitMapPlaceSuggestion,
+      onEdit: () => unawaited(_openPlaceEditor(poi)),
+      onDelete: () => unawaited(_deletePersonalPoi(poi)),
+    );
+  }
+
+  Future<void> _deletePersonalPoi(PersonalPoi poi) async {
+    if (_personalPoiStore != null) {
+      await _personalPoiStore!.delete(poi.id);
+      await _reloadPersonalPois();
+    } else if (mounted) {
+      setState(
+        () => _personalPois = _personalPois
+            .where((item) => item.id != poi.id)
+            .toList(growable: false),
+      );
+      _scheduleMapLibreSync(overlays: true);
+    }
+    _showMessage('Deleted "${poi.name}".');
+  }
+
+  Future<void> _openPlaceEditor(
+    PersonalPoi? existing, {
+    GeoPoint? initialPoint,
+  }) async {
+    final fallback =
+        initialPoint ??
+        _effectivePosition ??
+        const GeoPoint(latitude: 51.5074, longitude: -0.1278);
+    final initial = existing != null
+        ? _toPersonalPlaceView(existing)
+        : PersonalPlaceView(
+            name: '',
+            latitude: fallback.latitude,
+            longitude: fallback.longitude,
+          );
+    await PlaceEditorSheet.show(
+      context,
+      initial: initial,
+      onSave: (edited) async {
+        final now = DateTime.now().toUtc();
+        if (existing == null) {
+          final gate = TecEntitlements.instance.gatePersonalPoiSave(
+            currentCount: _personalPois.length,
+          );
+          if (gate.denied) {
+            if (mounted &&
+                canPresentPaywall(
+                  isMoving: _isMoving,
+                  isJoiningGroup: false,
+                  isEmergencyActive: _emergencyAlertSent,
+                  isInMarkerMode:
+                      widget.junctionMarkerOverlay?.value?.isLocalMarker ??
+                      false,
+                )) {
+              unawaited(TecProSheet.show(context));
+            }
+            throw StateError('Free personal place limit reached.');
+          }
+        }
+        final saved = PersonalPoi(
+          id: existing?.id ?? 'poi-${now.microsecondsSinceEpoch}',
+          kind: existing?.kind ?? PersonalPoiKind.custom,
+          name: edited.name,
+          latitude: edited.latitude,
+          longitude: edited.longitude,
+          category: _fromPersonalPlaceCategory(edited.category),
+          notes: edited.notes,
+          collection: edited.collection,
+          sourceNamespace: existing?.sourceNamespace,
+          sourceId: existing?.sourceId,
+          createdAt: existing?.createdAt ?? now,
+          updatedAt: now,
+        );
+        if (_personalPoiStore != null) {
+          await _personalPoiStore!.upsert(saved);
+          await _reloadPersonalPois();
+        } else if (mounted) {
+          setState(() {
+            _personalPois = [
+              for (final item in _personalPois)
+                if (item.id != saved.id) item,
+              saved,
+            ];
+          });
+          _scheduleMapLibreSync(overlays: true);
+        }
+        _showMessage('Saved "${saved.name}".');
+      },
+      onDelete: existing == null ? null : () => _deletePersonalPoi(existing),
+    );
+  }
+
+  Future<void> _onMapLongPressCoords(double latitude, double longitude) async {
+    if (_isMoving || widget.isNavigating) return;
+    final dropped = GeoPoint(latitude: latitude, longitude: longitude);
+    if (mounted) setState(() => _droppedPinPoint = dropped);
+    final savedPoi = _findSavedPersonalPoi(
+      latitude: latitude,
+      longitude: longitude,
+    );
+    try {
+      await MapPlaceSheet.show(
+        context,
+        routeVia: _route != null,
+        data: MapPlaceSheetData(
+          title: savedPoi?.name ?? 'Dropped pin',
+          subtitle: formatPlaceCoordinates(latitude, longitude),
+          kind: savedPoi != null
+              ? MapPlaceKind.personal
+              : MapPlaceKind.droppedPin,
+          latitude: latitude,
+          longitude: longitude,
+          isSaved: savedPoi != null,
+        ),
+        onNavigate: _routing
+            ? null
+            : () => unawaited(
+                _addPlaceToPlan(
+                  RidePlanPlace(
+                    point: dropped,
+                    label: savedPoi?.name ?? 'Dropped pin',
+                    description: formatPlaceCoordinates(latitude, longitude),
                   ),
-                  // A way out that is not "act on it" (#592).
-                  const SheetCloseButton(),
-                ],
+                ),
               ),
-              const SizedBox(height: 18),
-              FilledButton.icon(
-                key: const Key('route-via-fuel-station'),
-                onPressed: _routing
-                    ? null
-                    : () => Navigator.of(sheetContext).pop(true),
-                icon: const Icon(Icons.add_road_outlined),
-                label: Text(_route == null ? 'Go here' : 'Add as a stop'),
+        onToggleSave: (save) async {
+          if (!save) {
+            await _toggleSaveFromPlaceSheet(
+              save: false,
+              existing: savedPoi,
+              name: savedPoi?.name ?? 'Dropped pin',
+              latitude: latitude,
+              longitude: longitude,
+            );
+            return;
+          }
+          // Save immediately so the rider gets instant glove-friendly feedback,
+          // and they can refine the name/category via My places or Edit.
+          await _toggleSaveFromPlaceSheet(
+            save: true,
+            existing: savedPoi,
+            name:
+                'Pin ${latitude.toStringAsFixed(3)}, ${longitude.toStringAsFixed(3)}',
+            latitude: latitude,
+            longitude: longitude,
+          );
+        },
+        onSubmitPublicSuggestion: _submitMapPlaceSuggestion,
+        onEdit: savedPoi == null
+            ? null
+            : () => unawaited(_openPlaceEditor(savedPoi)),
+        onDelete: savedPoi == null
+            ? null
+            : () => unawaited(_deletePersonalPoi(savedPoi)),
+      );
+    } finally {
+      if (mounted) setState(() => _droppedPinPoint = null);
+    }
+  }
+
+  Future<void> _openMyPlacesSheet() async {
+    await _openPersonalPoiStore();
+    if (!mounted) return;
+    await MyPlacesSheet.show(
+      context,
+      places: _personalPois.map(_toPersonalPlaceView).toList(growable: false),
+      onOpen: (place) {
+        final poi = _personalPois
+            .where((item) => item.id == place.id)
+            .firstOrNull;
+        if (poi == null) return;
+        _panMapToPoint(
+          GeoPoint(latitude: poi.latitude, longitude: poi.longitude),
+        );
+        unawaited(_showPersonalPoiSheet(poi));
+      },
+      onNavigate: _routing
+          ? null
+          : (place) => unawaited(
+              _addPlaceToPlan(
+                RidePlanPlace(
+                  point: GeoPoint(
+                    latitude: place.latitude,
+                    longitude: place.longitude,
+                  ),
+                  label: place.name,
+                  description: place.notes,
+                ),
               ),
-            ],
+            ),
+      onCreate: () => unawaited(_saveCurrentSpot()),
+    );
+  }
+
+  Future<void> _saveCurrentSpot() async {
+    final point =
+        _effectivePosition ?? await widget.acquireCurrentPosition?.call();
+    if (!mounted) return;
+    if (point == null) {
+      _showMessage(
+        'Waiting for a GPS fix — or press and hold anywhere on the map to save a place.',
+      );
+      return;
+    }
+    await _openPlaceEditor(null, initialPoint: point);
+  }
+
+  void _panMapToPoint(GeoPoint point, {double zoom = 14.5}) {
+    if (_usesMapLibreRenderer) {
+      final controller = _mapLibreController;
+      if (controller == null || _mapRenderingPaused) return;
+      if (!MapCameraCommand.isUsable(
+        latitude: point.latitude,
+        longitude: point.longitude,
+        zoom: zoom,
+      )) {
+        return;
+      }
+      unawaited(
+        controller.animateCamera(
+          ml.CameraUpdate.newLatLngZoom(
+            ml.LatLng(point.latitude, point.longitude),
+            zoom,
           ),
         ),
-      ),
+      );
+      return;
+    }
+    _mapController.move(_latLng(point), zoom);
+  }
+
+  Future<void> _recenterOnEffectivePosition() async {
+    final point =
+        _effectivePosition ?? await widget.acquireCurrentPosition?.call();
+    if (!mounted) return;
+    if (point == null) {
+      _showMessage('Location is not available yet.');
+      return;
+    }
+    _panMapToPoint(point);
+  }
+
+  void _scheduleChromeModeTick(DateTime now) {
+    _chromeTickTimer?.cancel();
+    _chromeTickTimer = null;
+    final remaining = _chromeStateMachine.timeUntilChange(now);
+    if (remaining == null) return;
+    _chromeTickTimer = Timer(
+      remaining > Duration.zero ? remaining : Duration.zero,
+      () {
+        if (!mounted) return;
+        final before = _chromeStateMachine.mode;
+        final after = _chromeStateMachine.tick(DateTime.now());
+        if (after != before) setState(() {});
+      },
     );
-    if (go == true && mounted) await _addPlaceToPlan(fuelStopPlace(option));
   }
 
   Map<String, dynamic> _discoveryLineGeoJson() => {
@@ -7298,6 +8780,9 @@ class _RideMapScreenState extends State<RideMapScreen>
         properties: {
           'name': feature.name,
           'category': feature.category.apiValue,
+          'glyph': feature.category == MotorcycleDiscoveryCategory.mountainPass
+              ? 'P'
+              : 'R',
           'color': _hexColor(_discoveryColour(feature.category)),
         },
       ),
@@ -7308,7 +8793,19 @@ class _RideMapScreenState extends State<RideMapScreen>
         properties: {
           'name': place.name,
           'category': 'biker_cafe',
+          'glyph': 'C',
           'color': '#FFC857',
+        },
+      ),
+    for (final poi in _personalPois)
+      MapGeoJsonPoint(
+        id: 'personal-poi-${poi.id}',
+        point: GeoPoint(latitude: poi.latitude, longitude: poi.longitude),
+        properties: {
+          'name': poi.name,
+          'category': 'personal_poi',
+          'glyph': '★',
+          'color': '#A855F7',
         },
       ),
   ]);
@@ -7539,7 +9036,8 @@ class _RideMapScreenState extends State<RideMapScreen>
     String layerId,
     ml.Annotation? annotation,
   ) {
-    if (layerId == _fuelPointLayer && id.startsWith('fuel-station-')) {
+    if ((layerId == _fuelPointLayer || layerId == 'ride-relay-fuel-glyphs') &&
+        id.startsWith('fuel-station-')) {
       final stationId = id.substring('fuel-station-'.length);
       final option = _visibleFuelOptions
           .where((option) => option.station.id == stationId)
@@ -7548,7 +9046,14 @@ class _RideMapScreenState extends State<RideMapScreen>
       return;
     }
     if (layerId == 'ride-relay-discovery-lines' ||
-        layerId == 'ride-relay-discovery-points') {
+        layerId == 'ride-relay-discovery-points' ||
+        layerId == 'ride-relay-discovery-point-glyphs') {
+      if (id.startsWith('personal-poi-')) {
+        final poiId = id.substring('personal-poi-'.length);
+        final poi = _personalPois.where((p) => p.id == poiId).firstOrNull;
+        if (poi != null) unawaited(_showPersonalPoiSheet(poi));
+        return;
+      }
       if (id.startsWith('biker-cafe-')) {
         final placeId = id.substring('biker-cafe-'.length);
         final place = _bikerPlaceCatalogue.places
@@ -7998,7 +9503,7 @@ class _RideMapScreenState extends State<RideMapScreen>
     CircularRideRequest request,
   ) async {
     final rideDuration = request.dayLength.duration;
-    if (rideDuration == null) return request.withPlannedStops(const []);
+    if (rideDuration == null) return request;
     var catalogue = _bikerPlaceCatalogue;
     if (catalogue.places.isEmpty) {
       catalogue = await BikerPlaceCatalogue.loadAsset();
@@ -8285,6 +9790,7 @@ class _RideMapScreenState extends State<RideMapScreen>
     await widget.routeStore.saveActiveRoute(activeRoute);
     if (!mounted) return activeRoute;
     _routeProgressTracker.reset();
+    _forgetSkip();
     setState(() {
       _route = activeRoute;
       _mainRouteGuidanceFloorMeters = null;
@@ -8306,6 +9812,7 @@ class _RideMapScreenState extends State<RideMapScreen>
     });
     _saveProgressCheckpoint(force: true);
     _updateNavigationGuidance(_effectivePosition);
+    _refreshCockpit();
     await _syncMapLibreSources();
     _fitRoute();
     if (_navigationMode) unawaited(_followNavigationCamera());
@@ -8351,6 +9858,8 @@ class _RideMapScreenState extends State<RideMapScreen>
   Future<void> _showOfflineMapDetails() => showModalBottomSheet<void>(
     context: context,
     showDragHandle: true,
+    isScrollControlled: true,
+    useSafeArea: true,
     builder: (context) => StatefulBuilder(
       builder: (context, refresh) => SafeArea(
         child: SingleChildScrollView(
@@ -8410,30 +9919,198 @@ class _RideMapScreenState extends State<RideMapScreen>
     ),
   );
 
-  Widget? get _offlineMapControl =>
-      !widget.prepareOfflineMaps ||
-          _route == null ||
-          !_basemap.canDownloadOffline ||
-          !_basemap.usesMapLibre ||
-          widget.isNavigating ||
-          _isMoving
-      ? null
-      : TextButton.icon(
-          key: const Key('offline-route-status'),
-          onPressed: _showOfflineMapDetails,
-          icon: Icon(
-            _offlineMapReady
-                ? Icons.offline_pin
-                : Icons.download_for_offline_outlined,
-          ),
-          label: Text(
-            _offlineMapReady
-                ? 'Offline map ready'
-                : _downloadProgress != null
-                ? 'Downloading route map…'
-                : 'Offline map not ready',
-          ),
+  /// The next hairpin within a glance, while the rider is on the route.
+  ///
+  /// The distance is in 50 m steps so the native map, which is not rebuilt for a
+  /// fix, is rebuilt only when the words change.
+  void _updateHairpinGlance() {
+    final route = _route;
+    ({bool right, int distanceMeters})? glance;
+    if (route != null &&
+        widget.isNavigating &&
+        _rejoinRoute == null &&
+        _progressGeometry.totalMeters > 0 &&
+        _progressGeometry.distanceOffRouteMeters <= 60) {
+      final progress = _progressGeometry.progressMeters;
+      final bend = _curvatureFor(
+        route,
+      ).upcomingHairpin(progress, lookaheadMeters: 450);
+      if (bend != null) {
+        glance = (
+          right: _bendsRight(bend),
+          distanceMeters: ((bend.distanceMeters - progress) / 50).round() * 50,
         );
+      }
+    }
+    if (glance == _hairpinGlance) return;
+    setState(() => _hairpinGlance = glance);
+  }
+
+  RouteCurvatureReport _curvatureFor(ImportedRoute route) {
+    final known = _curvatureReport;
+    if (known != null && identical(route, _curvatureRoute)) return known;
+    // Progress is measured along the longest path, so that is the one the bends
+    // are measured along.
+    var points = const <geo.GeoPoint>[];
+    var longest = -1.0;
+    for (final path in route.paths) {
+      final candidate = [
+        for (final point in path.points)
+          geo.GeoPoint(latitude: point.latitude, longitude: point.longitude),
+      ];
+      var length = 0.0;
+      for (var index = 1; index < path.points.length; index += 1) {
+        length += _mapDistanceMeters(
+          path.points[index - 1],
+          path.points[index],
+        );
+      }
+      if (length > longest) {
+        longest = length;
+        points = candidate;
+      }
+    }
+    _curvatureRoute = route;
+    _curvaturePoints = points;
+    return _curvatureReport = RouteCurvatureAnalyzer.analyze(points);
+  }
+
+  /// Which way a hairpin goes, from where the road is 40 m either side of it.
+  ///
+  /// The turn between two headings cannot say: 190 degrees to the right and 170
+  /// to the left are the same two headings.
+  bool _bendsRight(RouteBend bend) {
+    geo.GeoPoint along(double meters) {
+      var left = math.max(0.0, meters);
+      for (var index = 1; index < _curvaturePoints.length; index += 1) {
+        final from = _curvaturePoints[index - 1];
+        final to = _curvaturePoints[index];
+        final length = GeoCalculations.distanceMeters(from, to);
+        if (length > 0 && left <= length) {
+          final part = left / length;
+          return geo.GeoPoint(
+            latitude: from.latitude + (to.latitude - from.latitude) * part,
+            longitude: from.longitude + (to.longitude - from.longitude) * part,
+          );
+        }
+        left -= length;
+      }
+      return _curvaturePoints.last;
+    }
+
+    final before = along(bend.distanceMeters - 40);
+    final apex = along(bend.distanceMeters);
+    final after = along(bend.distanceMeters + 40);
+    // East is positive x and north positive y, so clockwise is negative. The
+    // scale of a degree of longitude does not change the sign.
+    final turn =
+        (apex.longitude - before.longitude) * (after.latitude - apex.latitude) -
+        (apex.latitude - before.latitude) * (after.longitude - apex.longitude);
+    return turn == 0 ? bend.signedTurnDegrees > 0 : turn < 0;
+  }
+
+  Widget? get _hairpinNotice {
+    final glance = _hairpinGlance;
+    if (glance == null || !widget.isNavigating) return null;
+    final right = glance.right;
+    final side = right ? 'right' : 'left';
+    final distance = glance.distanceMeters;
+    return HudNotice(
+      key: const Key('hairpin-glance'),
+      icon: right ? Icons.u_turn_right_rounded : Icons.u_turn_left_rounded,
+      accent: TecColors.caution,
+      title: distance < 50
+          ? 'Hairpin $side'
+          : 'Hairpin $side in '
+                '${MeasurementFormatter(widget.distanceUnit).distance(distance.toDouble())}',
+      titleMaxLines: 1,
+    );
+  }
+
+  /// Said at a standstill, and only when the light will matter: arriving after
+  /// sunset, or within half an hour of it.
+  Widget? get _sunsetNotice {
+    final arrival = _lastArrivalTime;
+    final destination = _route?.paths
+        .where((path) => path.points.isNotEmpty)
+        .lastOrNull
+        ?.points
+        .last;
+    if (arrival == null || destination == null || !widget.isNavigating) {
+      return null;
+    }
+    // The calendar day where the sun is, which is not always the UTC one.
+    final solarDay = arrival.toUtc().add(
+      Duration(minutes: (destination.longitude * 4).round()),
+    );
+    final solar = SolarCalculator.forPoint(
+      geo.GeoPoint(
+        latitude: destination.latitude,
+        longitude: destination.longitude,
+      ),
+      DateTime.utc(solarDay.year, solarDay.month, solarDay.day),
+    );
+    final sunset = solar.sunsetUtc;
+    if (sunset == null ||
+        (!solar.isDarkAt(arrival) &&
+            arrival.isBefore(sunset.subtract(const Duration(minutes: 30))))) {
+      return null;
+    }
+    return HudNotice(
+      key: const Key('sunset-eta-note'),
+      icon: Icons.wb_twilight_rounded,
+      accent: TecColors.caution,
+      title:
+          'Arriving: '
+          '${formatSunsetEtaNote(arrivalLocal: arrival.toLocal(), solar: solar, use24Hour: MediaQuery.alwaysUse24HourFormatOf(context))}',
+      titleMaxLines: 1,
+    );
+  }
+
+  /// Whether the route's map is on the phone, as one row.
+  ///
+  /// The state, the bar and the way to cancel are the same fact, and used to be
+  /// a card and a pill one above the other.
+  Widget? get _offlineMapNotice {
+    final progress = _downloadProgress;
+    if (progress != null) {
+      return HudNotice(
+        key: const Key('offline-route-status'),
+        icon: Icons.download_for_offline_outlined,
+        accent: TecColors.text,
+        title: 'Downloading route map…',
+        titleMaxLines: 1,
+        progress: progress.fraction,
+        detail:
+            '${(progress.fraction.clamp(0.0, 1.0) * 100).round()}% · '
+            '${(progress.downloadedBytes / (1024 * 1024)).toStringAsFixed(1)} MB',
+        onTap: _showOfflineMapDetails,
+        actions: [
+          HudNoticeAction(
+            label: 'Cancel',
+            onPressed: _downloadCancellation?.cancel,
+          ),
+        ],
+      );
+    }
+    if (!widget.prepareOfflineMaps ||
+        _route == null ||
+        !_basemap.canDownloadOffline ||
+        !_basemap.usesMapLibre ||
+        widget.isNavigating ||
+        _isMoving) {
+      return null;
+    }
+    return HudNotice(
+      key: const Key('offline-route-status'),
+      icon: _offlineMapReady
+          ? Icons.offline_pin
+          : Icons.download_for_offline_outlined,
+      accent: _offlineMapReady ? TecColors.ok : TecColors.caution,
+      title: _offlineMapReady ? 'Offline map ready' : 'Offline map not ready',
+      onTap: _showOfflineMapDetails,
+    );
+  }
 
   Future<void> _downloadOfflineMap() => _offlineDownloadTask ??=
       _runOfflineDownload().whenComplete(() => _offlineDownloadTask = null);
@@ -8468,13 +10145,11 @@ class _RideMapScreenState extends State<RideMapScreen>
                 if (mounted) setState(() => _downloadProgress = progress);
               },
             );
-      _showMessage(
-        summary.cancelled
-            ? 'Offline map download cancelled.'
-            : _basemap.usesMapLibre
-            ? '${summary.totalTiles} offline map resources ready.'
-            : '${summary.totalTiles} offline tiles ready (${summary.reusedTiles} already cached).',
-      );
+      // A finished download says so in the notice's own row ("Offline map
+      // ready"), so only a cancelled one needs a message.
+      if (summary.cancelled && !widget.isNavigating && !_isMoving) {
+        _showMessage('Offline map download cancelled.');
+      }
       if (mounted && identical(route, _route)) {
         setState(() => _offlineMapReady = !summary.cancelled);
       }
@@ -8573,6 +10248,7 @@ class _RideMapScreenState extends State<RideMapScreen>
   void _finishRouteStartConnectorIfReached(GeoPoint? position) {
     final start = _plannedRouteStart;
     if (_routeStartConnector == null ||
+        _isCockpitRejoin ||
         position == null ||
         start == null ||
         _mapDistanceMeters(position, start) > 100) {
@@ -8587,12 +10263,29 @@ class _RideMapScreenState extends State<RideMapScreen>
     _showMessage('Planned route reached. Following the main route.');
   }
 
+  /// Room around a framed route, so that neither end of it - and before a ride
+  /// starts everybody is standing at one of them - is under the clock or under
+  /// what stands at the bottom of the map.
+  EdgeInsets get _routeFitPadding {
+    const margin = 42.0;
+    if (MediaQuery.orientationOf(context) == Orientation.landscape) {
+      return const EdgeInsets.all(margin);
+    }
+    return EdgeInsets.fromLTRB(
+      margin,
+      margin + MediaQuery.paddingOf(context).top,
+      margin,
+      margin + _overlayBottomInsetPixels + _bottomChromeHeightPixels,
+    );
+  }
+
   /// Frames the whole route, or the rider when there is no route.
   ///
   /// This is also the initial framing once the map is ready. Without the
   /// fallback a route-less ride opened on a UK-wide overview and stayed there
   /// until the bike moved fast enough to arm the follow camera (#124).
   void _fitRoute() {
+    final padding = _routeFitPadding;
     final planned = _route?.allPoints.toList(growable: false) ?? const [];
     final routePoints = planned.isNotEmpty ? planned : [?_effectivePosition];
     if (_usesMapLibreRenderer) {
@@ -8625,10 +10318,10 @@ class _RideMapScreenState extends State<RideMapScreen>
         controller.animateCamera(
           ml.CameraUpdate.newLatLngBounds(
             bounds,
-            left: 42,
-            top: 42,
-            right: 42,
-            bottom: 42,
+            left: padding.left,
+            top: padding.top,
+            right: padding.right,
+            bottom: padding.bottom,
           ),
         ),
       );
@@ -8643,7 +10336,7 @@ class _RideMapScreenState extends State<RideMapScreen>
       _mapController.fitCamera(
         CameraFit.bounds(
           bounds: LatLngBounds.fromPoints(points),
-          padding: const EdgeInsets.all(42),
+          padding: padding,
         ),
       );
     }
@@ -8660,6 +10353,8 @@ class _RideMapScreenState extends State<RideMapScreen>
     await showModalBottomSheet<void>(
       context: context,
       showDragHandle: true,
+      isScrollControlled: true,
+      useSafeArea: true,
       builder: (sheetContext) => StatefulBuilder(
         builder: (context, setSheetState) => SafeArea(
           child: SingleChildScrollView(
@@ -8669,40 +10364,23 @@ class _RideMapScreenState extends State<RideMapScreen>
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 Text(
-                  'Motorcycle discovery layers',
-                  style: Theme.of(context).textTheme.titleLarge,
+                  'Map layers',
+                  style: Theme.of(context).textTheme.headlineSmall,
                 ),
                 const SizedBox(height: 4),
                 const Text(
-                  'Choose which optional café and road layers appear on the '
-                  'free-roam map. Choices are remembered on this phone. The '
-                  'layers hide automatically on wide-area views and return '
-                  'when you zoom back in.',
+                  'Remembered on this phone. Zoom in if a layer is not showing.',
+                  style: TextStyle(color: TecColors.textMuted),
                 ),
                 // A toggle that cannot work says so, rather than doing
                 // nothing and leaving the rider to conclude the menu is
                 // broken (#596).
                 if (_discoveryLayerFailures.isNotEmpty) ...[
                   const SizedBox(height: 8),
-                  Container(
-                    key: const Key('discovery-layer-load-failure'),
-                    padding: const EdgeInsets.all(12),
-                    decoration: BoxDecoration(
-                      color: const Color(0xFF3A2A22),
-                      borderRadius: BorderRadius.circular(10),
-                    ),
-                    child: Text(
-                      _discoveryLayerFailures.length == 1
-                          ? 'Could not load ${_discoveryLayerFailures.single}. '
-                                'Everything else here still works.'
-                          : 'Could not load '
-                                '${_discoveryLayerFailures.join(', ')}.',
-                      style: const TextStyle(fontSize: 12),
-                    ),
-                  ),
+                  LayerLoadFailureNotice(failures: _discoveryLayerFailures),
                 ],
                 const SizedBox(height: 8),
-                CheckboxListTile(
+                SwitchListTile(
                   key: const Key('biker-cafes-layer-toggle'),
                   value: _bikerCafesVisible,
                   secondary: const Icon(
@@ -8712,7 +10390,7 @@ class _RideMapScreenState extends State<RideMapScreen>
                   title: const Text('Biker cafés'),
                   contentPadding: EdgeInsets.zero,
                   onChanged: (enabled) {
-                    final visible = enabled ?? false;
+                    final visible = enabled;
                     setState(() => _bikerCafesVisible = visible);
                     setSheetState(() {});
                     unawaited(
@@ -8721,7 +10399,7 @@ class _RideMapScreenState extends State<RideMapScreen>
                     _scheduleMapLibreSync(overlays: true);
                   },
                 ),
-                CheckboxListTile(
+                SwitchListTile(
                   key: const Key('fuel-stations-layer-toggle'),
                   value: _fuelStationsVisible,
                   secondary: const Icon(
@@ -8732,7 +10410,7 @@ class _RideMapScreenState extends State<RideMapScreen>
                   subtitle: const Text('For the fuel set in Settings'),
                   contentPadding: EdgeInsets.zero,
                   onChanged: (enabled) {
-                    final visible = enabled ?? false;
+                    final visible = enabled;
                     setState(() => _fuelStationsVisible = visible);
                     setSheetState(() {});
                     unawaited(
@@ -8744,8 +10422,9 @@ class _RideMapScreenState extends State<RideMapScreen>
                     _scheduleFuelPriceRefresh(immediate: true);
                   },
                 ),
+                RainRadarLayerToggle(status: _rainRadarStatus),
                 for (final category in MotorcycleDiscoveryCategory.values)
-                  CheckboxListTile(
+                  SwitchListTile(
                     key: Key('discovery-layer-${category.apiValue}'),
                     value: _enabledDiscoveryCategories.contains(category),
                     secondary: Icon(
@@ -8757,7 +10436,7 @@ class _RideMapScreenState extends State<RideMapScreen>
                     title: Text(category.label),
                     contentPadding: EdgeInsets.zero,
                     onChanged: (enabled) {
-                      final visible = enabled ?? false;
+                      final visible = enabled;
                       setState(() {
                         if (visible) {
                           _enabledDiscoveryCategories.add(category);
@@ -8775,7 +10454,41 @@ class _RideMapScreenState extends State<RideMapScreen>
                       _scheduleMapLibreSync(overlays: true);
                     },
                   ),
-                OutlinedButton.icon(
+                SwitchListTile(
+                  key: const Key('personal-rides-heatmap-toggle'),
+                  value: _personalRideHeatmap?.visible ?? false,
+                  secondary: const Icon(Icons.timeline_rounded),
+                  title: const Text('Personal rides heatmap'),
+                  contentPadding: EdgeInsets.zero,
+                  onChanged: (_) async {
+                    await _togglePersonalRideHeatmap();
+                    if (sheetContext.mounted) setSheetState(() {});
+                  },
+                ),
+                SwitchListTile(
+                  key: const Key('global-rides-heatmap-toggle'),
+                  value: widget.globalRideHeatmap?.visible ?? false,
+                  secondary: const Icon(Icons.public_rounded),
+                  title: const Text('Global rides heatmap'),
+                  contentPadding: EdgeInsets.zero,
+                  onChanged: (_) async {
+                    await _toggleGlobalRideHeatmap();
+                    if (sheetContext.mounted) setSheetState(() {});
+                  },
+                ),
+                SwitchListTile(
+                  key: const Key('layers-speed-limit-toggle'),
+                  value: _speedLimitDisplay.enabled,
+                  secondary: const Icon(Icons.speed_rounded),
+                  title: const Text('Show mapped speed limit'),
+                  contentPadding: EdgeInsets.zero,
+                  onChanged: (_) async {
+                    await _handleMenuAction(_MapAction.speedLimitDisplay);
+                    if (sheetContext.mounted) setSheetState(() {});
+                  },
+                ),
+                const SizedBox(height: 12),
+                FilledButton.tonalIcon(
                   onPressed: () {
                     Navigator.of(sheetContext).pop();
                     unawaited(_showDiscoverySuggestionForm());
@@ -8788,23 +10501,37 @@ class _RideMapScreenState extends State<RideMapScreen>
                     future: _suggestionQueue,
                     builder: (context, snapshot) {
                       final count = snapshot.data?.drafts.length ?? 0;
-                      return TextButton.icon(
-                        onPressed: count == 0
-                            ? null
-                            : () {
-                                Navigator.of(sheetContext).pop();
-                                unawaited(_confirmSendDiscoverySuggestions());
-                              },
-                        icon: const Icon(Icons.outbox_outlined),
-                        label: Text(
-                          'Send $count queued suggestion${count == 1 ? '' : 's'}',
+                      if (count == 0) return const SizedBox.shrink();
+                      return Padding(
+                        padding: const EdgeInsets.only(top: TecSize.gap),
+                        child: FilledButton.tonalIcon(
+                          key: const Key('layers-send-suggestions'),
+                          onPressed: () {
+                            Navigator.of(sheetContext).pop();
+                            unawaited(_confirmSendDiscoverySuggestions());
+                          },
+                          icon: const Icon(Icons.outbox_outlined),
+                          label: Text(
+                            'Send $count queued suggestion${count == 1 ? '' : 's'}',
+                          ),
                         ),
                       );
                     },
                   ),
+                const SizedBox(height: TecSize.gap),
+                FilledButton.tonalIcon(
+                  key: const Key('layers-clear-offline-tiles'),
+                  onPressed: () {
+                    Navigator.of(sheetContext).pop();
+                    unawaited(_handleMenuAction(_MapAction.clearOfflineTiles));
+                  },
+                  icon: const Icon(Icons.delete_outline_rounded),
+                  label: const Text('Clear downloaded map data'),
+                ),
+                const SizedBox(height: 12),
                 const Text(
-                  'Proof-of-concept data © OpenStreetMap contributors, ODbL. Check access, closures, weather and road conditions.',
-                  style: TextStyle(fontSize: 12),
+                  'Map data © OpenStreetMap contributors, ODbL. Check access, closures, weather and road conditions.',
+                  style: TextStyle(fontSize: 12, color: TecColors.textMuted),
                 ),
               ],
             ),
@@ -8837,78 +10564,48 @@ class _RideMapScreenState extends State<RideMapScreen>
   }
 
   Future<void> _showBikerPlace(BikerPlace place) async {
-    final add = await showModalBottomSheet<bool>(
-      context: context,
-      showDragHandle: true,
-      builder: (sheetContext) => SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  const Padding(
-                    padding: EdgeInsets.only(top: 3, right: 12),
-                    child: Icon(Icons.local_cafe, color: Color(0xFFFFC857)),
-                  ),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          place.name,
-                          style: Theme.of(sheetContext).textTheme.titleLarge,
-                        ),
-                        if (place.address.isNotEmpty) ...[
-                          const SizedBox(height: 4),
-                          Text(place.address),
-                        ],
-                        const SizedBox(height: 4),
-                        Text(
-                          place.source,
-                          style: const TextStyle(
-                            color: Color(0xFF98A3B1),
-                            fontSize: 12,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                  // A way out that is not "act on it" (#592).
-                  const SheetCloseButton(),
-                ],
-              ),
-              const SizedBox(height: 18),
-              FilledButton.icon(
-                key: Key('route-via-biker-cafe-${place.id}'),
-                onPressed: _routing
-                    ? null
-                    : () => Navigator.of(sheetContext).pop(true),
-                icon: const Icon(Icons.add_road_outlined),
-                label: const Text('Route via this café'),
-              ),
-              if (place.sourceUrl case final url?) ...[
-                const SizedBox(height: 8),
-                TextButton.icon(
-                  onPressed: () => unawaited(
-                    launchUrl(
-                      Uri.parse(url),
-                      mode: LaunchMode.externalApplication,
-                    ),
-                  ),
-                  icon: const Icon(Icons.open_in_new),
-                  label: const Text('Open café listing'),
-                ),
-              ],
-            ],
-          ),
-        ),
-      ),
+    final savedPoi = _findSavedPersonalPoi(
+      sourceNamespace: 'biker_cafe',
+      sourceId: place.id,
+      latitude: place.point.latitude,
+      longitude: place.point.longitude,
     );
-    if (add == true) await _addBikerPlaceToRoute(place);
+    await MapPlaceSheet.show(
+      context,
+      routeVia: _route != null,
+      data: MapPlaceSheetData(
+        title: place.name,
+        subtitle: place.address.isEmpty ? null : place.address,
+        kind: MapPlaceKind.cafe,
+        latitude: place.point.latitude,
+        longitude: place.point.longitude,
+        attribution: place.source,
+        externalUrl: place.sourceUrl,
+        isSaved: savedPoi != null,
+        sourceId: place.id,
+        sourceNamespace: 'biker_cafe',
+      ),
+      onNavigate: _routing
+          ? null
+          : () => unawaited(_addBikerPlaceToRoute(place)),
+      onToggleSave: (save) => _toggleSaveFromPlaceSheet(
+        save: save,
+        existing: savedPoi,
+        name: place.name,
+        latitude: place.point.latitude,
+        longitude: place.point.longitude,
+        category: PersonalPoiCategory.cafe,
+        notes: place.address.isEmpty ? null : place.address,
+        sourceNamespace: 'biker_cafe',
+        sourceId: place.id,
+      ),
+      onSubmitPublicSuggestion: _submitMapPlaceSuggestion,
+      onOpenLink: place.sourceUrl == null
+          ? null
+          : (url) => unawaited(
+              launchUrl(Uri.parse(url), mode: LaunchMode.externalApplication),
+            ),
+    );
   }
 
   Future<void> _addBikerPlaceToRoute(BikerPlace place) => _addPlaceToPlan(
@@ -8945,8 +10642,8 @@ class _RideMapScreenState extends State<RideMapScreen>
       );
       return;
     }
-    var category =
-        feature?.category ?? MotorcycleDiscoveryCategory.goodBikingRoad;
+    DiscoveryCategory category =
+        feature?.category ?? DiscoveryPoiCategory.bikerStop;
     var selectedAction = action;
     final name = TextEditingController(text: feature?.name ?? '');
     final reason = TextEditingController();
@@ -8968,11 +10665,15 @@ class _RideMapScreenState extends State<RideMapScreen>
                     decoration: const InputDecoration(labelText: 'Change'),
                     items: const [
                       DropdownMenuItem(
-                        value: 'correct',
+                        value: DiscoverySuggestionAction.correct,
                         child: Text('Correct entry'),
                       ),
                       DropdownMenuItem(
-                        value: 'remove',
+                        value: DiscoverySuggestionAction.stillOpen,
+                        child: Text('Confirm still open'),
+                      ),
+                      DropdownMenuItem(
+                        value: DiscoverySuggestionAction.close,
                         child: Text('Report closed, restricted or unsafe'),
                       ),
                     ],
@@ -8980,11 +10681,11 @@ class _RideMapScreenState extends State<RideMapScreen>
                       () => selectedAction = value ?? selectedAction,
                     ),
                   ),
-                DropdownButtonFormField<MotorcycleDiscoveryCategory>(
+                DropdownButtonFormField<DiscoveryCategory>(
                   initialValue: category,
                   decoration: const InputDecoration(labelText: 'Category'),
                   items: [
-                    for (final item in MotorcycleDiscoveryCategory.values)
+                    for (final item in DiscoveryCategory.values)
                       DropdownMenuItem(value: item, child: Text(item.label)),
                   ],
                   onChanged: (value) =>
@@ -9095,24 +10796,195 @@ class _RideMapScreenState extends State<RideMapScreen>
     }
   }
 
+  /// Unified, minimal menu for both Free Roam and standalone / pre-start maps.
+  ///
+  /// Actions are grouped into compact cards with zero duplication: map overlay
+  /// toggles and offline-tile clearing live in the dedicated Map layers sheet
+  /// (always one tap away in Free Roam) and Settings, keeping this sheet
+  /// scannable at a glance without scrolling.
+  Future<void> _openMapMenu() async {
+    final host = widget.hostChrome;
+    final route = _route;
+    final hasTurns = route?.maneuvers.isNotEmpty ?? false;
+    final hostActions = host?.menuActions ?? const <HostMapMenuAction>[];
+    MapMenuEntry hostEntry(HostMapMenuAction action) => MapMenuEntry(
+      key: Key(action.id),
+      icon: action.icon,
+      label: action.label,
+      onSelected: action.onSelected,
+    );
+    final routeHostEntries = [
+      for (final action in hostActions)
+        if (action.group == HostMapMenuGroup.route) hostEntry(action),
+    ];
+    final planHostEntries = [
+      for (final action in hostActions)
+        if (action.group == HostMapMenuGroup.plan) hostEntry(action),
+    ];
+    final appHostEntries = [
+      for (final action in hostActions)
+        if (action.group == HostMapMenuGroup.app) hostEntry(action),
+      if (host?.onMore case final more?)
+        MapMenuEntry(
+          key: const Key('home-more-actions'),
+          icon: Icons.more_horiz_rounded,
+          label: 'More actions',
+          onSelected: more,
+        ),
+    ];
+
+    final quickTopEntries = [...routeHostEntries, ...appHostEntries];
+
+    final sections = <MapMenuSections>[
+      [
+        if (quickTopEntries.isNotEmpty) (null, quickTopEntries),
+        if (route != null)
+          (
+            // Named, because nothing else on a Free Roam map says which it is.
+            route.name,
+            [
+              _menuEntry(
+                _MapAction.fitRoute,
+                Icons.fit_screen_rounded,
+                'Show the whole route',
+                key: 'fit-route-menu-item',
+              ),
+              if (hasTurns)
+                _menuEntry(
+                  _MapAction.maneuverList,
+                  Icons.format_list_bulleted_rounded,
+                  'All turns for this route',
+                ),
+              if (hasTurns && widget.markerFeaturesEnabled)
+                _menuEntry(
+                  _MapAction.markerPlan,
+                  Icons.pin_drop_outlined,
+                  _markerPlanVisible ? 'Hide marker plan' : 'Show marker plan',
+                ),
+              _menuEntry(
+                _MapAction.exportRoute,
+                Icons.ios_share_rounded,
+                'Navigate or export route',
+                key: 'export-route-menu-item',
+                enabled: !_exporting,
+              ),
+              _menuEntry(
+                _MapAction.downloadOffline,
+                Icons.download_for_offline_outlined,
+                _basemap.canDownloadOffline
+                    ? (_offlineMapReady
+                          ? 'Offline map ready'
+                          : 'Offline route map')
+                    : 'Offline map download unavailable',
+                enabled:
+                    _basemap.canDownloadOffline && _downloadProgress == null,
+              ),
+              if (widget.canEditRoute)
+                _menuEntry(
+                  _MapAction.removeRoute,
+                  Icons.close_rounded,
+                  'Remove route',
+                  tint: TecColors.dangerText,
+                ),
+            ],
+          ),
+        (
+          'Plan & map',
+          [
+            if (widget.canEditRoute) ...[
+              if (host == null)
+                _menuEntry(
+                  _MapAction.planDestination,
+                  Icons.add_road_rounded,
+                  'Plan a destination',
+                  enabled: !_routing,
+                ),
+              _menuEntry(
+                _MapAction.circularRide,
+                Icons.loop_rounded,
+                'Create a circular ride',
+              ),
+              ...planHostEntries,
+              _menuEntry(
+                _MapAction.importGpx,
+                Icons.upload_file_rounded,
+                route == null ? 'Import GPX route' : 'Replace GPX route',
+                enabled: !_importing,
+              ),
+              if (host?.onOpenRideLibrary != null)
+                _menuEntry(
+                  _MapAction.rideLibrary,
+                  Icons.collections_bookmark_outlined,
+                  'Ride library',
+                  key: 'home-ride-library',
+                ),
+            ],
+            _menuEntry(
+              _MapAction.myPlaces,
+              Icons.bookmarks_outlined,
+              'My places',
+              key: 'menu-my-places',
+            ),
+            _menuEntry(
+              _MapAction.discoveryLayers,
+              Icons.layers_outlined,
+              'Map layers',
+            ),
+            if (host == null &&
+                !kIsWeb &&
+                defaultTargetPlatform == TargetPlatform.android)
+              _menuEntry(
+                _MapAction.groupPip,
+                Icons.picture_in_picture_alt_outlined,
+                'Show mini-map over another app',
+              ),
+            if (host == null && widget.canEditRoute)
+              _menuEntry(
+                _MapAction.loadDemo,
+                Icons.science_outlined,
+                'Load demo route',
+              ),
+          ],
+        ),
+      ],
+    ].single;
+    await showMapMenuSheet(context, sections: sections);
+  }
+
+  MapMenuEntry _menuEntry(
+    _MapAction action,
+    IconData icon,
+    String label, {
+    String? key,
+    bool enabled = true,
+    Color? tint,
+  }) => MapMenuEntry(
+    key: key == null ? null : Key(key),
+    icon: icon,
+    label: label,
+    iconColor: tint,
+    labelColor: tint,
+    onSelected: enabled ? () => unawaited(_handleMenuAction(action)) : null,
+  );
+
   Future<void> _handleMenuAction(_MapAction action) async {
     switch (action) {
       case _MapAction.rideLibrary:
         widget.hostChrome?.onOpenRideLibrary?.call();
-      case _MapAction.hostMore:
-        widget.hostChrome?.onMore?.call();
+      case _MapAction.planDestination:
+        await _planDestination();
       case _MapAction.importGpx:
         await _importGpx();
       case _MapAction.loadDemo:
         await _loadDemoRoute();
       case _MapAction.circularRide:
         await _planCircularRide();
+      case _MapAction.myPlaces:
+        await _openMyPlacesSheet();
+      case _MapAction.saveCurrentSpot:
+        await _saveCurrentSpot();
       case _MapAction.discoveryLayers:
         await _showDiscoveryLayersSheet();
-      case _MapAction.personalRideHeatmap:
-        await _togglePersonalRideHeatmap();
-      case _MapAction.globalRideHeatmap:
-        await _toggleGlobalRideHeatmap();
       case _MapAction.speedLimitDisplay:
         if (_speedLimitDisplay.enabled) {
           await _speedLimitDisplay.setEnabled(false);
@@ -9141,6 +11013,7 @@ class _RideMapScreenState extends State<RideMapScreen>
         if (!widget.canEditRoute || !await _confirmRemoveRoute()) return;
         await _clearActiveRouteAndState();
       case _MapAction.clearOfflineTiles:
+        if (!await _confirmClearOfflineMaps()) return;
         await _mapLibreOfflineManager.clearAll();
         await widget.offlineTileCache.clearAll();
         if (mounted) setState(() => _offlineMapReady = false);
@@ -9327,10 +11200,9 @@ class _RideMapScreenState extends State<RideMapScreen>
         content: const Text(
           'When this is on, the app sends your current and recent foreground '
           'GPS positions, plus sampled points up to 1 km ahead on your route '
-          'or heading, to a Valhalla road-matching service. It works in France, '
-          'Great Britain and the Isle of Man and uses mapped OpenStreetMap '
-          'limits in the road country’s units. They may be missing or out of '
-          'date. Roadside signs always apply.',
+          'or heading, to a Valhalla road-matching service. It uses mapped '
+          'OpenStreetMap limits in the road country’s units. They may be '
+          'missing or out of date. Roadside signs always apply.',
         ),
         actions: [
           TextButton(
@@ -9358,6 +11230,7 @@ class _RideMapScreenState extends State<RideMapScreen>
     await widget.routeStore.clearActiveRoute();
     if (!mounted) return;
     _routeProgressTracker.reset();
+    _forgetSkip();
     setState(() {
       _route = null;
       _mainRouteGuidanceFloorMeters = null;
@@ -9376,6 +11249,7 @@ class _RideMapScreenState extends State<RideMapScreen>
     });
     _navigationGuidance.value = const NavigationGuidanceAssessment.noRoute();
     widget.onNavigationGuidanceChanged?.call(null);
+    _refreshCockpit();
     await _syncMapLibreSources();
     widget.onRouteChanged?.call(null);
     widget.onRouteCommitted?.call(null);
@@ -9414,6 +11288,34 @@ class _RideMapScreenState extends State<RideMapScreen>
     await _clearActiveRouteAndState();
   }
 
+  Future<bool> _confirmClearOfflineMaps() async =>
+      await showDialog<bool>(
+        context: context,
+        builder: (dialogContext) => AlertDialog(
+          title: const Text('Clear downloaded map data?'),
+          content: const Text(
+            'Every map downloaded to this phone is deleted. Without signal the '
+            'map will be blank until it is downloaded again.',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext, false),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              key: const Key('confirm-clear-offline-tiles'),
+              style: FilledButton.styleFrom(
+                backgroundColor: TecColors.danger,
+                foregroundColor: TecColors.onDanger,
+              ),
+              onPressed: () => Navigator.pop(dialogContext, true),
+              child: const Text('Clear map data'),
+            ),
+          ],
+        ),
+      ) ??
+      false;
+
   Future<bool> _confirmRemoveRoute() async =>
       await showDialog<bool>(
         context: context,
@@ -9442,7 +11344,27 @@ class _RideMapScreenState extends State<RideMapScreen>
     if (!mounted) return;
     ScaffoldMessenger.of(context)
       ..hideCurrentSnackBar()
-      ..showSnackBar(SnackBar(content: Text(message)));
+      ..showSnackBar(hudMessage(message, margin: _messageMargin));
+  }
+
+  /// Clear of the dock, of Free Roam's bar and of a standstill's Leave. A
+  /// passing message across the bottom of the screen used to cover SOS for as
+  /// long as it was up, and the first one a rider sees is that their SOS went.
+  EdgeInsets get _messageMargin {
+    final landscape =
+        MediaQuery.orientationOf(context) == Orientation.landscape;
+    final bar =
+        _overlayBottomInsetPixels - MediaQuery.paddingOf(context).bottom;
+    if (landscape && _dockKey.currentContext != null) {
+      return hudMessageMargin(
+        landscape: true,
+        leaveShown: widget.onLeaveRide != null,
+      );
+    }
+    return hudMessageMargin(
+      landscape: false,
+      below: bar + (landscape ? 0 : _measuredBottomChromeHeight),
+    );
   }
 
   // A fresh token (any non-null Object, compared by identity) means an
@@ -9613,7 +11535,10 @@ class _RideMapScreenState extends State<RideMapScreen>
       _showMessage(refusal);
       return;
     }
-    final route = _route;
+    // A leader edits the shared plan even after a personal skip.
+    final route = widget.routeAuthority == RouteAuthority.leader
+        ? _unskippedRoute ?? _route
+        : _route;
     if (route == null) {
       await _planDestination();
       return;
@@ -9648,7 +11573,10 @@ class _RideMapScreenState extends State<RideMapScreen>
       _showMessage(refusal);
       return;
     }
-    final route = _route;
+    // A leader edits the shared plan even after a personal skip.
+    final route = widget.routeAuthority == RouteAuthority.leader
+        ? _unskippedRoute ?? _route
+        : _route;
     if (route == null || route.waypoints.length < 2) {
       await _planOnSurface(
         RidePlan.toDestination(
@@ -9687,6 +11615,8 @@ class _RideMapScreenState extends State<RideMapScreen>
     await showModalBottomSheet<void>(
       context: context,
       showDragHandle: true,
+      isScrollControlled: true,
+      useSafeArea: true,
       builder: (sheetContext) => SafeArea(
         child: SingleChildScrollView(
           child: Column(
@@ -9794,21 +11724,413 @@ class _RideMapScreenState extends State<RideMapScreen>
   }
 }
 
+/// What the rider can do about the route in one press, wherever the button is.
+@immutable
+class RideMapCockpitAvailability {
+  const RideMapCockpitAvailability({
+    this.canSkipNextStop = false,
+    this.nextStopName,
+    this.offRoute = false,
+    this.canRejoinRoute = false,
+  });
+
+  static const none = RideMapCockpitAvailability();
+
+  final bool canSkipNextStop;
+  final String? nextStopName;
+  final bool offRoute;
+
+  /// Off the route with no way back being followed yet.
+  final bool canRejoinRoute;
+
+  @override
+  bool operator ==(Object other) =>
+      other is RideMapCockpitAvailability &&
+      other.canSkipNextStop == canSkipNextStop &&
+      other.nextStopName == nextStopName &&
+      other.offRoute == offRoute &&
+      other.canRejoinRoute == canRejoinRoute;
+
+  @override
+  int get hashCode =>
+      Object.hash(canSkipNextStop, nextStopName, offRoute, canRejoinRoute);
+}
+
+/// Connects a projected screen to the map that owns the rider's directions.
+///
+/// The host keeps one for the ride, passes it to `RideMapFeature`, sends
+/// [value] with its snapshot and calls the two actions when the car asks. Both
+/// throw a [FormatException] whose message can be shown to the rider, which is
+/// what `CarPlayBridge` answers the car with. With no map up, nothing is
+/// offered.
+class RideMapCockpitBridge extends ChangeNotifier
+    implements ValueListenable<RideMapCockpitAvailability> {
+  _RideMapScreenState? _map;
+  RideMapCockpitAvailability _value = RideMapCockpitAvailability.none;
+  bool _announcing = false;
+  bool _disposed = false;
+
+  @override
+  RideMapCockpitAvailability get value => _value;
+
+  /// Personal directions can diverge from the group's published route.
+  ImportedRoute? get route => _map?._route;
+  ImportedRoute? get connector => _map?._rejoinRoute;
+  NavigationGuidance? get guidance => _map?._navigationGuidance.value.guidance;
+
+  /// Leaves the next stop out of this rider's directions, not the group's.
+  Future<void> skipNextStop() async => _refuse(_attached._skipNextStop());
+
+  /// Completes once directions back to the route ahead are ready.
+  Future<void> rejoinRoute() async =>
+      _refuse(await _attached._rejoinPlannedRoute());
+
+  _RideMapScreenState get _attached =>
+      _map ??
+      (throw const FormatException(
+        'The ride map is not open. When safely parked, open it on your phone.',
+      ));
+
+  static void _refuse(String? refusal) {
+    if (refusal != null) throw FormatException(refusal);
+  }
+
+  void _attach(_RideMapScreenState map) => _map = map;
+
+  /// A new map can be up before the old one goes, and must keep the bridge.
+  void _detach(_RideMapScreenState map) {
+    if (!identical(_map, map)) return;
+    _map = null;
+    _set(RideMapCockpitAvailability.none);
+  }
+
+  void _publish(
+    _RideMapScreenState map,
+    RideMapCockpitAvailability availability,
+  ) {
+    if (identical(_map, map)) _set(availability);
+  }
+
+  /// Announced after the current build, which a host may not mark dirty.
+  void _set(RideMapCockpitAvailability next) {
+    if (_disposed || next == _value) return;
+    _value = next;
+    if (_announcing) return;
+    _announcing = true;
+    scheduleMicrotask(() {
+      _announcing = false;
+      if (!_disposed) notifyListeners();
+    });
+  }
+
+  @override
+  void dispose() {
+    _disposed = true;
+    super.dispose();
+  }
+}
+
+/// The first stop still ahead that is neither the start nor the destination.
+///
+/// None on a route drawn with waypoints rather than stopping at them.
+@visibleForTesting
+({int index, String? name, double progressMeters})? nextIntermediateStop(
+  ImportedRoute route, {
+  required List<double> waypointProgressMeters,
+  required double progressMeters,
+}) {
+  if (route.waypoints.length > denseWaypointThreshold) return null;
+  final last = math.min(route.waypoints.length, waypointProgressMeters.length);
+  for (var index = 1; index < last - 1; index += 1) {
+    // The same margin the next-stop estimate uses, so both name one stop.
+    if (waypointProgressMeters[index] <= progressMeters + 20) continue;
+    final waypoint = route.waypoints[index];
+    final name = [
+      waypoint.name?.trim(),
+      waypoint.description?.trim(),
+    ].where((text) => text != null && text.isNotEmpty).firstOrNull;
+    return (
+      index: index,
+      name: name,
+      progressMeters: waypointProgressMeters[index],
+    );
+  }
+  return null;
+}
+
+/// [route] on the same line, without the stop at [index].
+///
+/// Unlike `removeRouteWaypoint`, which is for a route about to be planned
+/// again, the directions and timing stay: this one is being ridden. An arrival
+/// that is no longer at a stop is not announced.
+@visibleForTesting
+ImportedRoute routeWithoutStop(ImportedRoute route, int index) {
+  final edited = removeRouteWaypoint(route, index);
+  return _routeWith(
+    route,
+    waypoints: edited.waypoints,
+    shapingPoints: edited.shapingPoints,
+  );
+}
+
+ImportedRoute _routeWith(
+  ImportedRoute route, {
+  DateTime? importedAt,
+  List<RoutePath>? paths,
+  List<RouteWaypoint>? waypoints,
+  List<RouteShapingPoint>? shapingPoints,
+  List<RouteManeuver>? maneuvers,
+  Duration? plannedDuration,
+}) => ImportedRoute(
+  id: route.id,
+  name: route.name,
+  description: route.description,
+  importedAt: importedAt ?? route.importedAt,
+  sourceFileName: route.sourceFileName,
+  paths: paths ?? route.paths,
+  waypoints: waypoints ?? route.waypoints,
+  shapingPoints: shapingPoints ?? route.shapingPoints,
+  maneuvers: maneuvers ?? route.maneuvers,
+  markerReview: route.markerReview,
+  preferences: route.preferences,
+  plannedDuration: plannedDuration ?? route.plannedDuration,
+  sourceRouteId: route.sourceRouteId,
+  derivedFromRouteId: route.derivedFromRouteId,
+  libraryStatus: route.libraryStatus,
+  deletedAt: route.deletedAt,
+  organisation: route.organisation,
+);
+
+int _primaryRoutePathIndex(ImportedRoute route) {
+  var selected = 0;
+  var longest = -1.0;
+  for (final (index, path) in route.paths.indexed) {
+    final length = _lineMeters(path.points);
+    if (length > longest) {
+      selected = index;
+      longest = length;
+    }
+  }
+  return selected;
+}
+
+double _lineMeters(List<GeoPoint> points) {
+  var total = 0.0;
+  for (var index = 1; index < points.length; index += 1) {
+    total += _mapDistanceMeters(points[index - 1], points[index]);
+  }
+  return total;
+}
+
+/// The line progress is measured along: the longest of the route's paths.
+@visibleForTesting
+List<GeoPoint> primaryRoutePoints(ImportedRoute route) => route.paths.isEmpty
+    ? const []
+    : route.paths[_primaryRoutePathIndex(route)].points;
+
+/// The part of [line] between two distances along it, cut where they fall.
+@visibleForTesting
+List<GeoPoint> routeSlice(
+  List<GeoPoint> line,
+  double fromMeters,
+  double toMeters,
+) {
+  final slice = <GeoPoint>[];
+  var travelled = 0.0;
+  for (var index = 1; index < line.length; index += 1) {
+    final start = line[index - 1];
+    final end = line[index];
+    final length = _mapDistanceMeters(start, end);
+    final reached = travelled + length;
+    if (length > 0 && reached >= fromMeters && travelled <= toMeters) {
+      GeoPoint at(double meters) {
+        final fraction = ((meters - travelled) / length).clamp(0.0, 1.0);
+        if (fraction == 0) return start;
+        if (fraction == 1) return end;
+        return GeoPoint(
+          latitude: start.latitude + (end.latitude - start.latitude) * fraction,
+          longitude:
+              start.longitude + (end.longitude - start.longitude) * fraction,
+        );
+      }
+
+      final first = at(fromMeters);
+      if (slice.isEmpty || _pointsDiffer(slice.last, first)) slice.add(first);
+      final last = at(toMeters);
+      if (_pointsDiffer(slice.last, last)) slice.add(last);
+    }
+    travelled = reached;
+  }
+  return slice;
+}
+
+/// The stretch of a route around a stop the rider has skipped, and the road
+/// that could replace it.
+@visibleForTesting
+class StopBypass {
+  const StopBypass._({
+    required this.departureMeters,
+    required this.arrivalMeters,
+    required this.departure,
+    required this.arrival,
+    required this.departureBearingDegrees,
+    required this.arrivalBearingDegrees,
+  });
+
+  final double departureMeters;
+  final double arrivalMeters;
+  final GeoPoint departure;
+  final GeoPoint arrival;
+
+  /// The way the planned line heads as it leaves, and as it is met again.
+  final double departureBearingDegrees;
+  final double arrivalBearingDegrees;
+
+  static const _bearingProbeMeters = 25.0;
+  static const _maximumTurnDegrees = 100.0;
+  static const _snapMeters = 75.0;
+
+  /// Null where there is no room for one: the rider is all but there, or the
+  /// next stop is.
+  static StopBypass? around(
+    ImportedRoute route, {
+    required double stopProgressMeters,
+    required double earliestDepartureMeters,
+    required double reachMeters,
+  }) {
+    final line = primaryRoutePoints(route);
+    final total = _lineMeters(line);
+    final stops = routeWaypointProgressMeters(route);
+    // Never past the stop that is now next, which is still being ridden to.
+    final nextStop = stops
+        .where((progress) => progress > stopProgressMeters + 20)
+        .fold(total, math.min);
+    final departure = math.max(
+      math.max(0.0, stopProgressMeters - reachMeters),
+      earliestDepartureMeters,
+    );
+    final arrival = math.min(stopProgressMeters + reachMeters, nextStop);
+    if (departure > stopProgressMeters - 50 ||
+        arrival < stopProgressMeters + 50) {
+      return null;
+    }
+    final leaving = routeSlice(
+      line,
+      departure,
+      departure + _bearingProbeMeters,
+    );
+    final meeting = routeSlice(line, arrival - _bearingProbeMeters, arrival);
+    if (leaving.length < 2 || meeting.length < 2) return null;
+    return StopBypass._(
+      departureMeters: departure,
+      arrivalMeters: arrival,
+      departure: leaving.first,
+      arrival: meeting.last,
+      departureBearingDegrees: _bearingDegrees(leaving.first, leaving.last),
+      arrivalBearingDegrees: _bearingDegrees(meeting.first, meeting.last),
+    );
+  }
+
+  /// [route] with [road] in place of the stretch past the stop, or null where
+  /// the planned line is the better one to keep: the road is no shorter, or it
+  /// would have the rider turn round to join or leave it.
+  ImportedRoute? apply(ImportedRoute route, RoadRouteResult road) {
+    final points = road.points;
+    if (points.length < 2) return null;
+    final replaced = arrivalMeters - departureMeters;
+    final roadMeters = _lineMeters(points);
+    if (roadMeters < _bearingProbeMeters * 2 ||
+        roadMeters > replaced * 0.95 ||
+        _mapDistanceMeters(points.first, departure) > _snapMeters ||
+        _mapDistanceMeters(points.last, arrival) > _snapMeters) {
+      return null;
+    }
+    final leaving = routeSlice(points, 0, _bearingProbeMeters);
+    final meeting = routeSlice(
+      points,
+      roadMeters - _bearingProbeMeters,
+      roadMeters,
+    );
+    bool turnsRound(List<GeoPoint> line, double bearing) =>
+        line.length < 2 ||
+        GeoCalculations.bearingDifferenceDegrees(
+              _bearingDegrees(line.first, line.last),
+              bearing,
+            ) >
+            _maximumTurnDegrees;
+    if (turnsRound(leaving, departureBearingDegrees) ||
+        turnsRound(meeting, arrivalBearingDegrees)) {
+      return null;
+    }
+
+    final primaryIndex = _primaryRoutePathIndex(route);
+    final primary = route.paths[primaryIndex];
+    final total = _lineMeters(primary.points);
+    // Placed in riding order, so a road used twice keeps its turns apart.
+    final turns = routeWaypointProgressMeters(
+      _routeWith(
+        route,
+        waypoints: [
+          for (final maneuver in route.maneuvers)
+            RouteWaypoint(point: maneuver.position),
+        ],
+      ),
+    );
+    final duration = route.plannedDuration;
+    return _routeWith(
+      route,
+      // A new line, which everything that follows progress has to notice.
+      importedAt: DateTime.now().toUtc(),
+      paths: [
+        for (final (index, path) in route.paths.indexed)
+          index != primaryIndex
+              ? path
+              : RoutePath(
+                  kind: path.kind,
+                  name: path.name,
+                  points: List.unmodifiable([
+                    ...routeSlice(primary.points, 0, departureMeters),
+                    ...points,
+                    ...routeSlice(primary.points, arrivalMeters, total),
+                  ]),
+                ),
+      ],
+      shapingPoints: [
+        for (final shaping in route.shapingPoints)
+          if (routeRejoinProgress(route, shaping.point, departureMeters)
+              case final at?
+              when at.progressMeters < departureMeters ||
+                  at.progressMeters > arrivalMeters)
+            shaping,
+      ],
+      maneuvers: [
+        for (final (index, maneuver) in route.maneuvers.indexed)
+          if (index < turns.length && turns[index] < departureMeters) maneuver,
+        for (final maneuver in road.maneuvers)
+          if (maneuver.type != 'depart' && maneuver.type != 'arrive') maneuver,
+        for (final (index, maneuver) in route.maneuvers.indexed)
+          if (index < turns.length && turns[index] >= arrivalMeters) maneuver,
+      ],
+      plannedDuration: duration == null || total <= 0
+          ? null
+          : duration * ((total - replaced) / total) + road.duration,
+    );
+  }
+}
+
 enum _MapAction {
   rideLibrary,
-  hostMore,
+  planDestination,
   importGpx,
   loadDemo,
   circularRide,
+  myPlaces,
+  saveCurrentSpot,
   discoveryLayers,
-  personalRideHeatmap,
-  globalRideHeatmap,
   speedLimitDisplay,
   maneuverList,
   markerPlan,
 
-  /// Both only reach the menu when a host is sharing the app bar and the icon
-  /// buttons for them were dropped to make room (#600).
   fitRoute,
   exportRoute,
   groupPip,
@@ -10378,7 +12700,7 @@ class _EmptyRoutePrompt extends StatelessWidget {
                           'A route is optional. Continue to the live group map '
                           'without navigation, or add directions using a '
                           'destination, saved route or GPX file.',
-                          style: TextStyle(color: Color(0xFF98A3B1)),
+                          style: TextStyle(color: TecColors.textMuted),
                         ),
                         const SizedBox(height: 20),
                         FilledButton.icon(
@@ -10402,9 +12724,6 @@ class _EmptyRoutePrompt extends StatelessWidget {
                           label: const Text('Enter destination'),
                         ),
                         const SizedBox(height: 8),
-                        // Stored geometry is a route source in its own right,
-                        // offered here beside the file picker rather than
-                        // buried behind it (#155).
                         OutlinedButton.icon(
                           key: const Key('use-stored-route-empty-button'),
                           onPressed: importing ? null : onUseStoredRoute,
@@ -10467,7 +12786,7 @@ class _WaitingForLeaderRoutePrompt extends StatelessWidget {
                 'This ride has no group route yet. It will appear here when '
                 'the leader shares one. The leader can also start without a '
                 'route.',
-                style: TextStyle(color: Color(0xFF98A3B1)),
+                style: TextStyle(color: TecColors.textMuted),
               ),
               const SizedBox(height: 16),
               FilledButton.icon(
@@ -10509,6 +12828,9 @@ String emergencyMessageBody(GeoPoint? position) {
 class _EmergencyActionsSheet extends StatefulWidget {
   const _EmergencyActionsSheet({
     required this.contacts,
+    required this.stopped,
+    required this.onStandDown,
+    required this.onSendAgain,
     required this.onIssueSelected,
     required this.onOpenMessages,
     required this.onCallContact,
@@ -10516,6 +12838,13 @@ class _EmergencyActionsSheet extends StatefulWidget {
   });
 
   final List<MapEmergencyContact> contacts;
+
+  /// Whether the bike is at a standstill, which is all the title claims.
+  final bool stopped;
+
+  /// Takes the SOS back. Null where the ride cannot carry the message.
+  final Future<void> Function()? onStandDown;
+  final Future<void> Function() onSendAgain;
   final Future<void> Function(QuickMessage message) onIssueSelected;
   final Future<void> Function() onOpenMessages;
   final Future<void> Function(MapEmergencyContact contact) onCallContact;
@@ -10537,6 +12866,14 @@ class _EmergencyActionsSheetState extends State<_EmergencyActionsSheet> {
     } finally {
       if (mounted) setState(() => _sending = false);
     }
+  }
+
+  /// Closes first, so what [action] reports is said on the map and not under
+  /// the sheet.
+  Future<void> _closeAfter(Future<void> Function() action) async {
+    if (_sending) return;
+    Navigator.of(context).pop();
+    await action();
   }
 
   Future<void> _openMessages() async {
@@ -10564,6 +12901,20 @@ class _EmergencyActionsSheetState extends State<_EmergencyActionsSheet> {
     }
   }
 
+  /// One of the four things a stopped rider asks for, in half of a row so that
+  /// all four are the same size.
+  Widget _issueButton(QuickMessage message) => OutlinedButton.icon(
+    style: OutlinedButton.styleFrom(
+      padding: const EdgeInsets.symmetric(horizontal: 10),
+    ),
+    onPressed: _sending ? null : () => unawaited(_selectIssue(message)),
+    icon: Icon(quickMessageIcon(message)),
+    label: FittedBox(
+      fit: BoxFit.scaleDown,
+      child: Text(message.label, maxLines: 1),
+    ),
+  );
+
   @override
   Widget build(BuildContext context) {
     final contacts = widget.contacts;
@@ -10590,43 +12941,64 @@ class _EmergencyActionsSheetState extends State<_EmergencyActionsSheet> {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               Text(
-                'You are stopped',
+                widget.stopped ? 'You are stopped' : 'SOS sent',
                 style: Theme.of(context).textTheme.headlineSmall,
               ),
               const SizedBox(height: 6),
               Text('The emergency alert has been sent to $recipientLabel.'),
+              const SizedBox(height: 16),
+              // First, and the biggest thing here. A gloved hand that hit SOS on
+              // the way to something else has to be able to undo it at once.
+              if (widget.onStandDown case final standDown?) ...[
+                FilledButton.icon(
+                  key: const Key('emergency-stand-down'),
+                  style: FilledButton.styleFrom(
+                    minimumSize: const Size(0, TecSize.riding),
+                    backgroundColor: TecColors.surface3,
+                    foregroundColor: TecColors.text,
+                  ),
+                  onPressed: _sending
+                      ? null
+                      : () => unawaited(_closeAfter(standDown)),
+                  icon: const Icon(Icons.task_alt_rounded),
+                  label: const Text("I'm OK, cancel the SOS"),
+                ),
+                const SizedBox(height: 8),
+              ],
+              OutlinedButton.icon(
+                key: const Key('emergency-send-again'),
+                onPressed: _sending
+                    ? null
+                    : () => unawaited(_closeAfter(widget.onSendAgain)),
+                icon: const Icon(Icons.replay_rounded),
+                label: const Text('Send the SOS again'),
+              ),
               const SizedBox(height: 20),
               Text(
                 'What do you need?',
                 style: Theme.of(context).textTheme.titleMedium,
               ),
-              const SizedBox(height: 10),
-              Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                children: [
-                  for (final message in const [
-                    QuickMessage.mechanical,
-                    QuickMessage.assistance,
-                    QuickMessage.routeBlocked,
-                    QuickMessage.fuel,
-                  ])
-                    OutlinedButton.icon(
-                      onPressed: _sending
-                          ? null
-                          : () => unawaited(_selectIssue(message)),
-                      icon: Icon(quickMessageIcon(message), size: 18),
-                      label: Text(message.label),
-                    ),
-                ],
-              ),
+              const SizedBox(height: TecSize.gap),
+              for (final (index, pair) in const [
+                (QuickMessage.mechanical, QuickMessage.assistance),
+                (QuickMessage.routeBlocked, QuickMessage.fuel),
+              ].indexed) ...[
+                if (index > 0) const SizedBox(height: TecSize.gap),
+                Row(
+                  children: [
+                    Expanded(child: _issueButton(pair.$1)),
+                    const SizedBox(width: TecSize.gap),
+                    Expanded(child: _issueButton(pair.$2)),
+                  ],
+                ),
+              ],
               if (contacts.isNotEmpty) ...[
                 const SizedBox(height: 20),
                 Text(
                   'Reach them directly',
                   style: Theme.of(context).textTheme.titleMedium,
                 ),
-                const SizedBox(height: 10),
+                const SizedBox(height: TecSize.gap),
                 // Every leader and TEC is listed whether or not a number is
                 // held: "they have not shared one" is information, and hiding
                 // the row would leave a rider guessing whether the app had
@@ -10640,10 +13012,10 @@ class _EmergencyActionsSheetState extends State<_EmergencyActionsSheet> {
                     onMessage: () =>
                         unawaited(_dial(widget.onMessageContact, contact)),
                   ),
-                  const SizedBox(height: 10),
+                  const SizedBox(height: TecSize.gap),
                 ],
-              ],
-              const SizedBox(height: 8),
+              ] else
+                const SizedBox(height: TecSize.gap),
               OutlinedButton.icon(
                 key: const Key('emergency-open-messages-button'),
                 onPressed: _sending ? null : () => unawaited(_openMessages()),
@@ -10661,7 +13033,7 @@ class _EmergencyActionsSheetState extends State<_EmergencyActionsSheet> {
                 'Your position is filled in ready to send. Pick who to text - '
                 'the leader and TEC have already had the alert in the app.',
                 textAlign: TextAlign.center,
-                style: TextStyle(color: Color(0xFF98A3B1), fontSize: 12),
+                style: TextStyle(color: TecColors.textMuted, fontSize: 12),
               ),
             ],
           ),
@@ -10696,8 +13068,8 @@ class _EmergencyContactRow extends StatelessWidget {
     key: Key('emergency-contact-${contact.riderId}'),
     padding: const EdgeInsets.all(12),
     decoration: BoxDecoration(
-      border: Border.all(color: const Color(0xFF2A2E38)),
-      borderRadius: BorderRadius.circular(14),
+      color: TecColors.surface2,
+      borderRadius: BorderRadius.circular(TecRadius.control),
     ),
     child: Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -10729,7 +13101,7 @@ class _EmergencyContactRow extends StatelessWidget {
           Text(
             '${contact.displayName} has not shared a phone number. '
             'The alert has reached them in the app.',
-            style: const TextStyle(color: Color(0xFF98A3B1), fontSize: 12),
+            style: const TextStyle(color: TecColors.textMuted, fontSize: 12),
           ),
       ],
     ),
@@ -10752,6 +13124,7 @@ class _GroupMiniMap extends StatefulWidget {
     required this.localColor,
     required this.localOutline,
     required this.onTap,
+    required this.distanceUnit,
     required this.renderer,
     required this.mapStyleUrl,
     required this.mapStyleString,
@@ -10777,6 +13150,7 @@ class _GroupMiniMap extends StatefulWidget {
   /// The local rider's shape: a star while they lead or sweep (#845).
   final RiderMarkerOutline localOutline;
   final VoidCallback? onTap;
+  final DistanceUnit distanceUnit;
   final GroupMiniMapRenderer renderer;
   final String mapStyleUrl;
   final String mapStyleString;
@@ -10926,37 +13300,32 @@ class _GroupMiniMapState extends State<_GroupMiniMap> {
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
         onTap: widget.onTap,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            _buildMiniMapCanvas(visibleRoutePaths),
-            const SizedBox(height: 4),
-            Padding(
-              padding: const EdgeInsets.only(left: 7),
-              child: DecoratedBox(
-                decoration: BoxDecoration(
-                  color: const Color(0xD90D1117),
-                  borderRadius: BorderRadius.circular(9),
-                ),
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 7,
-                    vertical: 3,
-                  ),
-                  child: Text(
-                    '$riderCount RIDERS',
-                    style: const TextStyle(
-                      color: Colors.white,
-                      fontSize: 10,
-                      fontWeight: FontWeight.w800,
-                      letterSpacing: 0.8,
+        child: DecoratedBox(
+          decoration: tecHudPanel,
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(TecRadius.card),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                _buildMiniMapCanvas(visibleRoutePaths),
+                SizedBox(
+                  width: widget.width,
+                  height: 24,
+                  child: Center(
+                    child: Text(
+                      '$riderCount riders',
+                      style: const TextStyle(
+                        color: TecColors.text,
+                        fontSize: 13,
+                        height: 1,
+                        fontWeight: FontWeight.w700,
+                      ),
                     ),
                   ),
                 ),
-              ),
+              ],
             ),
-          ],
+          ),
         ),
       ),
     );
@@ -10968,20 +13337,8 @@ class _GroupMiniMapState extends State<_GroupMiniMap> {
         key: const Key('group-mini-map-canvas'),
         width: widget.width,
         height: widget.height,
-        decoration: BoxDecoration(
-          color: const Color(0xF2111820),
-          borderRadius: BorderRadius.circular(14),
-          border: Border.all(color: const Color(0xFF566273), width: 1.5),
-          boxShadow: const [
-            BoxShadow(
-              color: Colors.black54,
-              blurRadius: 8,
-              offset: Offset(0, 2),
-            ),
-          ],
-        ),
+        color: TecColors.surface2,
         child: ClipRRect(
-          borderRadius: BorderRadius.circular(12),
           child: Stack(
             children: [
               Positioned.fill(
@@ -11026,6 +13383,7 @@ class _GroupMiniMapState extends State<_GroupMiniMap> {
                 bottom: 6,
                 child: _MiniMapScaleBar(
                   width: widget.width,
+                  distanceUnit: widget.distanceUnit,
                   points: [
                     ?widget.currentPosition,
                     ...widget.riders.map((rider) => rider.point),
@@ -11530,7 +13888,6 @@ class _MiniMapBadge extends StatelessWidget {
     decoration: BoxDecoration(
       color: const Color(0xD90D1117),
       borderRadius: BorderRadius.circular(7),
-      border: Border.all(color: const Color(0x80566273)),
     ),
     child: Padding(
       padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 3),
@@ -11563,10 +13920,80 @@ class _MiniMapBadge extends StatelessWidget {
   );
 }
 
+/// Says when the screen it is on is in front again.
+///
+/// A widget of its own so that a sheet opening over the map rebuilds this and
+/// not the map.
+class _RouteReturnListener extends StatefulWidget {
+  const _RouteReturnListener({required this.onReturned});
+
+  final VoidCallback onReturned;
+
+  @override
+  State<_RouteReturnListener> createState() => _RouteReturnListenerState();
+}
+
+class _RouteReturnListenerState extends State<_RouteReturnListener> {
+  bool _inFront = true;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final inFront = ModalRoute.isCurrentOf(context) ?? true;
+    if (inFront && !_inFront) widget.onReturned();
+    _inFront = inFront;
+  }
+
+  @override
+  Widget build(BuildContext context) => const SizedBox.shrink();
+}
+
 class _MiniMapScaleBar extends StatelessWidget {
-  const _MiniMapScaleBar({required this.width, required this.points});
+  const _MiniMapScaleBar({
+    required this.width,
+    required this.distanceUnit,
+    required this.points,
+  });
+
+  static const _metric = <(String, double)>[
+    ('10 m', 10),
+    ('20 m', 20),
+    ('50 m', 50),
+    ('100 m', 100),
+    ('200 m', 200),
+    ('500 m', 500),
+    ('1 km', 1000),
+    ('2 km', 2000),
+    ('5 km', 5000),
+    ('10 km', 10000),
+    ('20 km', 20000),
+    ('50 km', 50000),
+    ('100 km', 100000),
+    ('200 km', 200000),
+    ('500 km', 500000),
+  ];
+
+  /// Yards below half a mile, as every other distance on the map is.
+  static const _imperial = <(String, double)>[
+    ('10 yd', 9.144),
+    ('20 yd', 18.288),
+    ('50 yd', 45.72),
+    ('100 yd', 91.44),
+    ('200 yd', 182.88),
+    ('500 yd', 457.2),
+    ('0.5 mi', 804.672),
+    ('1 mi', 1609.344),
+    ('2 mi', 3218.688),
+    ('5 mi', 8046.72),
+    ('10 mi', 16093.44),
+    ('20 mi', 32186.88),
+    ('50 mi', 80467.2),
+    ('100 mi', 160934.4),
+    ('200 mi', 321868.8),
+  ];
 
   final double width;
+  final DistanceUnit distanceUnit;
   final List<GeoPoint> points;
 
   @override
@@ -11589,7 +14016,8 @@ class _MiniMapScaleBar extends StatelessWidget {
                 scale.label,
                 style: const TextStyle(
                   color: Colors.white,
-                  fontSize: 7,
+                  fontSize: 11,
+                  height: 1.1,
                   fontWeight: FontWeight.w800,
                 ),
               ),
@@ -11611,7 +14039,8 @@ class _MiniMapScaleBar extends StatelessWidget {
   }
 
   ({String label, double width}) _scale() {
-    if (points.isEmpty) return (label: '50 m', width: 32);
+    final candidates = distanceUnit == DistanceUnit.miles ? _imperial : _metric;
+    if (points.isEmpty) return (label: candidates[2].$1, width: 32);
     var south = points.first.latitude;
     var north = south;
     var west = points.first.longitude;
@@ -11631,32 +14060,12 @@ class _MiniMapScaleBar extends StatelessWidget {
       GeoPoint(latitude: latitudeCenter, longitude: west),
       GeoPoint(latitude: latitudeCenter, longitude: east),
     );
-    const candidates = <double>[
-      10,
-      20,
-      50,
-      100,
-      200,
-      500,
-      1000,
-      2000,
-      5000,
-      10000,
-      20000,
-      50000,
-      100000,
-      200000,
-      500000,
-    ];
     final maximumScaleMeters = mapWidthMeters * 0.32;
-    final scaleMeters = candidates.lastWhere(
-      (candidate) => candidate <= maximumScaleMeters,
+    final (label, scaleMeters) = candidates.lastWhere(
+      (candidate) => candidate.$2 <= maximumScaleMeters,
       orElse: () => candidates.first,
     );
     final barWidth = (width * scaleMeters / mapWidthMeters).clamp(18.0, 58.0);
-    final label = scaleMeters >= 1000
-        ? '${(scaleMeters / 1000).toStringAsFixed(scaleMeters % 1000 == 0 ? 0 : 1)} km'
-        : '${scaleMeters.round()} m';
     return (label: label, width: barWidth);
   }
 }
@@ -12019,12 +14428,10 @@ class _SpeedLimitOptInChip extends StatelessWidget {
       key: const Key('speed-limit-opt-in-chip'),
       onPressed: onPressed,
       style: FilledButton.styleFrom(
-        backgroundColor: const Color(0xE6252E39),
-        foregroundColor: const Color(0xFFE4E9EF),
-        padding: const EdgeInsets.fromLTRB(7, 5, 11, 5),
-        minimumSize: const Size(0, 40),
-        side: const BorderSide(color: Color(0xFF445262)),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+        backgroundColor: TecColors.surface1,
+        foregroundColor: TecColors.text,
+        padding: const EdgeInsets.fromLTRB(10, 0, 14, 0),
+        elevation: 4,
       ),
       icon: Container(
         width: 30,
@@ -12047,179 +14454,7 @@ class _SpeedLimitOptInChip extends StatelessWidget {
       ),
       label: const Text(
         'Limits off',
-        style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800),
-      ),
-    ),
-  );
-}
-
-/// The fixed square every action target's leading glyph sits in.
-///
-/// A `CircularProgressIndicator` sized for a button is 20 pixels where a
-/// Material icon is 24, so sending an alert used to narrow SOS by four pixels
-/// before the label had even changed. The slot is the icon's own size, so no
-/// state can alter it (#142).
-class _ActionIconSlot extends StatelessWidget {
-  const _ActionIconSlot({required this.child});
-
-  final Widget child;
-
-  @override
-  Widget build(BuildContext context) =>
-      SizedBox.square(dimension: 24, child: Center(child: child));
-}
-
-/// An action label in a slot sized for the widest string the control can show.
-///
-/// The width is measured from [widest] in the text style, font, locale and text
-/// scale actually in effect - the style a `FloatingActionButton` puts on its
-/// label reaches this widget through the enclosing `DefaultTextStyle` - so it is
-/// right on a device and in a test without a hard-coded pixel count, which would
-/// be wrong in one of the two. #139 let the current label drive the width, and
-/// SOS turning into "ALERT SENT" widened the control enough to push REPORT onto
-/// a run of its own (#142).
-///
-/// Beyond [_maximumSlotWidth] the text scales down inside the slot rather than
-/// widening it, which is the contract REPORT's caption already keeps: at the
-/// largest accessibility text sizes a rider keeps a full-size target and a
-/// smaller word, not a target that has shoved its neighbours off the rail.
-class _ActionLabel extends StatelessWidget {
-  const _ActionLabel(this.text, {required this.widest, this.slotWidth});
-
-  final String text;
-
-  /// The longest string this control can ever show, including the current one.
-  final String widest;
-
-  /// A slot width to use instead of measuring [widest]. Landscape sets one so the
-  /// three-across row's width is fixed in every font and at every text size; the
-  /// label scales down inside it rather than widening it, which is the contract
-  /// REPORT's caption already keeps.
-  final double? slotWidth;
-
-  /// The widest a measured slot may become before the label gives way instead.
-  /// Portrait has the room; this only guards the largest accessibility sizes.
-  static const double _maximumSlotWidth = 150;
-
-  @override
-  Widget build(BuildContext context) {
-    final fixed = slotWidth;
-    double width;
-    if (fixed != null) {
-      width = fixed;
-    } else {
-      final painter = TextPainter(
-        text: TextSpan(text: widest, style: DefaultTextStyle.of(context).style),
-        textDirection: Directionality.of(context),
-        textScaler: MediaQuery.textScalerOf(context),
-        maxLines: 1,
-      )..layout();
-      width = math.min(painter.width, _maximumSlotWidth);
-      painter.dispose();
-    }
-    return SizedBox(
-      width: width,
-      child: FittedBox(
-        fit: BoxFit.scaleDown,
-        child: Text(text, maxLines: 1, softWrap: false),
-      ),
-    );
-  }
-}
-
-/// The map control that alerts the group with one tap (#849).
-///
-/// 96 px square, in both orientations, up from 62 (#125 had called 62 "a
-/// deliberate glove size"; a tester asked for it bigger). It still sits over the
-/// map for the whole ride, so it is no larger than the pair of targets beside it
-/// is tall in portrait - 56 + 8 + 56 = 120 - which keeps the bottom band the camera
-/// measures exactly as high as it was. Amber on a dark ink, because it must read
-/// through a visor and must not be mistaken for SOS, which is red.
-///
-/// The label stays REPORT: ALERT is already the SOS control's own word, and two
-/// controls side by side with the same name is how the wrong one gets pressed.
-/// What the *group* sees is "Alert".
-class _ReportSightingButton extends StatelessWidget {
-  const _ReportSightingButton({
-    required this.onPressed,
-    this.sent = false,
-    this.compact = false,
-  });
-
-  /// The same target at half the height, for the leader's portrait stack with
-  /// TELL GROUP: 96 wide, 56 high, so the pair is exactly as tall as the
-  /// SOS-over-LEAVE pair beside it.
-  final bool compact;
-
-  /// Null while an alert is being stored, so a second tap cannot queue behind it.
-  final VoidCallback? onPressed;
-
-  /// Whether the last tap has just gone through. Same box, different contents:
-  /// the footprint must not move when the state changes (#142).
-  final bool sent;
-
-  /// The square the target occupies, in every state and both orientations.
-  static const double side = 96;
-
-  /// The height of the compact target, which matches SOS and LEAVE.
-  static const double compactHeight = 56;
-
-  static const _fill = Color(0xFFFFC857);
-  static const _ink = Color(0xFF1A1200);
-
-  @override
-  Widget build(BuildContext context) => Semantics(
-    button: true,
-    enabled: onPressed != null,
-    label: sent ? 'Alert sent to the group' : 'Alert the group',
-    onTap: onPressed,
-    excludeSemantics: true,
-    child: Tooltip(
-      message: 'Alert the group',
-      child: Material(
-        color: sent ? const Color(0xFF6ED89A) : _fill,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(22),
-          side: const BorderSide(color: Color(0xFF3A2A00), width: 2),
-        ),
-        clipBehavior: Clip.antiAlias,
-        child: InkWell(
-          key: const Key('report-sighting-button'),
-          onTap: onPressed,
-          child: SizedBox(
-            width: side,
-            height: compact ? compactHeight : side,
-            child: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                Icon(
-                  sent ? Icons.check_circle_rounded : Icons.add_alert_rounded,
-                  size: compact ? 26 : 44,
-                  color: _ink,
-                ),
-                SizedBox(height: compact ? 2 : 4),
-                // The box keeps its 96 pixels at every text size, so the caption
-                // is what gives way rather than the box overflowing: the icon is
-                // what a rider aims at, and the word underneath only names it.
-                Flexible(
-                  child: FittedBox(
-                    fit: BoxFit.scaleDown,
-                    child: Text(
-                      sent ? 'SENT' : 'REPORT',
-                      style: TextStyle(
-                        color: _ink,
-                        fontSize: compact ? 12 : 15,
-                        height: 1,
-                        fontWeight: FontWeight.w900,
-                        letterSpacing: 0.8,
-                      ),
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
+        style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700),
       ),
     ),
   );
@@ -12274,6 +14509,8 @@ class _EnforcementAlertLayer extends StatefulWidget {
     required this.distanceUnit,
     required this.topInset,
     required this.onDismiss,
+    this.leftInset = 0,
+    this.rightInset = 0,
   });
 
   final EnforcementAlert alert;
@@ -12281,6 +14518,10 @@ class _EnforcementAlertLayer extends StatefulWidget {
 
   /// Safe-area inset, so the bubble follows a notch or Dynamic Island.
   final double topInset;
+
+  /// What the landscape column and the speed sign take from either side.
+  final double leftInset;
+  final double rightInset;
 
   final VoidCallback onDismiss;
 
@@ -12347,8 +14588,8 @@ class _EnforcementAlertLayerState extends State<_EnforcementAlertLayer> {
         ),
         if (stage == EnforcementAlertStage.announcing)
           Positioned(
-            left: 0,
-            right: 0,
+            left: widget.leftInset,
+            right: widget.rightInset,
             top: widget.topInset + 12,
             child: Align(
               alignment: Alignment.topCenter,
@@ -12573,6 +14814,31 @@ class _EnforcementEmphasis extends StatelessWidget {
   }
 }
 
+/// The height of the speed tile, and so the least the card beside it may have. A
+/// row whose two halves end at different heights looks like a mistake.
+const double _speedTileHeight = 102;
+
+/// The opaque tile a riding figure sits on, so it reads the same over a dark
+/// forest and a white town.
+class _HudTile extends StatelessWidget {
+  const _HudTile({required this.child, this.minHeight = 0});
+
+  final Widget child;
+  final double minHeight;
+
+  @override
+  Widget build(BuildContext context) => DecoratedBox(
+    decoration: tecHudPanel,
+    child: ConstrainedBox(
+      constraints: BoxConstraints(minHeight: minHeight),
+      child: Padding(
+        padding: const EdgeInsets.all(7),
+        child: Center(widthFactor: 1, heightFactor: 1, child: child),
+      ),
+    ),
+  );
+}
+
 class _PostedSpeedLimitBadge extends StatelessWidget {
   const _PostedSpeedLimitBadge({
     required this.status,
@@ -12617,7 +14883,7 @@ class _PostedSpeedLimitBadge extends StatelessWidget {
         ? reading.unlimited
               ? '∞'
               : '${reading.signValue}'
-        : '–';
+        : '--';
     // The rider-speed readout uses the posted sign's unit. Two units under one
     // sign would invite a dangerous misread.
     final speed = riderSpeedMetersPerSecond;
@@ -12628,13 +14894,25 @@ class _PostedSpeedLimitBadge extends StatelessWidget {
         ? (speed * (usesKilometresPerHour ? 3.6 : 2.236936)).round()
         : null;
     final speedValue = riderSpeed == null ? '–' : '$riderSpeed';
+    final limitValue = known && !reading.unlimited ? reading.signValue : null;
+    final overspeedDelta = limitValue != null && riderSpeed != null
+        ? riderSpeed - limitValue
+        : 0;
+    final riderSpeedBaseColor = overspeedDelta > 5
+        ? const Color(0xFFFF5A5F)
+        : overspeedDelta > 0
+        ? const Color(0xFFFFB020)
+        : const Color(0xFFFFFFFF);
     final checkedAt = known
         ? MaterialLocalizations.of(
             context,
           ).formatTimeOfDay(TimeOfDay.fromDateTime(reading.checkedAt.toLocal()))
         : null;
     final detail = known
-        ? reading.roadName == null
+        ? reading.isStatutoryDefault
+              ? '${reading.statutoryBasis ?? 'National statutory default'} · '
+                    'unmapped road · check roadside signs'
+              : reading.roadName == null
               ? 'Checked $checkedAt · mapped · not live'
               : '${reading.roadName} · checked $checkedAt · mapped · not live'
         : switch (status) {
@@ -12648,7 +14926,7 @@ class _PostedSpeedLimitBadge extends StatelessWidget {
             },
             _ => switch (outcome) {
               SpeedLimitLookupOutcome.unsupportedRegion =>
-                'France, Great Britain and Isle of Man only',
+                'Speed limits not supported here',
               SpeedLimitLookupOutcome.noTaggedLimit => 'No mapped limit',
               _ => 'Limit unavailable',
             },
@@ -12673,6 +14951,8 @@ class _PostedSpeedLimitBadge extends StatelessWidget {
               'Roadside signs apply.'
         : 'Mapped speed limit unavailable: $detail. $riderSpeedLabel '
               'Roadside signs apply.';
+    final isMutcd = known && reading.signStyle == SpeedSignStyle.mutcdRectangle;
+    final isDefault = known && reading.isStatutoryDefault;
     return Semantics(
       key: const Key('posted-speed-limit-badge'),
       container: true,
@@ -12695,32 +14975,90 @@ class _PostedSpeedLimitBadge extends StatelessWidget {
             children: [
               Container(
                 width: signDiameter,
-                height: signDiameter,
+                height: isMutcd ? signDiameter * 1.18 : signDiameter,
                 alignment: Alignment.center,
+                padding: isMutcd
+                    ? EdgeInsets.symmetric(
+                        horizontal: 4 * scale,
+                        vertical: 3 * scale,
+                      )
+                    : EdgeInsets.zero,
                 decoration: BoxDecoration(
-                  color: Colors.white,
-                  shape: BoxShape.circle,
+                  // Only a limit gets a road sign. A dash in a white ringed
+                  // disc is "no entry" at a glance.
+                  color: known ? Colors.white : TecColors.surface2,
+                  shape: isMutcd ? BoxShape.rectangle : BoxShape.circle,
+                  borderRadius: isMutcd
+                      ? BorderRadius.circular(6 * scale)
+                      : null,
                   border: Border.all(
-                    color: known
-                        ? const Color(0xFFD71920)
-                        : const Color(0xFF8993A0),
-                    width: 6 * scale,
+                    color: isMutcd
+                        ? const Color(0xFF111111)
+                        : known
+                        ? (isDefault
+                              ? const Color(0xFFD97706)
+                              : const Color(0xFFD71920))
+                        : TecColors.hairline,
+                    width:
+                        (isMutcd
+                            ? 2.5
+                            : known
+                            ? 6
+                            : 2) *
+                        scale,
                   ),
-                  boxShadow: const [
-                    BoxShadow(
-                      color: Color(0x66000000),
-                      blurRadius: 8,
-                      offset: Offset(0, 2),
-                    ),
-                  ],
+                  boxShadow: known
+                      ? const [
+                          BoxShadow(
+                            color: Color(0x66000000),
+                            blurRadius: 8,
+                            offset: Offset(0, 2),
+                          ),
+                        ]
+                      : null,
                 ),
                 child: status == SpeedLimitDisplayStatus.checking
                     ? const SizedBox.square(
                         dimension: 22,
                         child: CircularProgressIndicator(
                           strokeWidth: 3,
-                          color: Color(0xFF30343B),
+                          color: TecColors.textMuted,
                         ),
+                      )
+                    : isMutcd
+                    ? Column(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(
+                            'SPEED\nLIMIT',
+                            textAlign: TextAlign.center,
+                            style: TextStyle(
+                              color: const Color(0xFF111111),
+                              fontSize: 7.5 * scale,
+                              height: 0.95,
+                              fontWeight: FontWeight.w900,
+                              letterSpacing: 0.3,
+                            ),
+                          ),
+                          Expanded(
+                            child: FittedBox(
+                              fit: BoxFit.scaleDown,
+                              child: Text(
+                                value,
+                                key: const Key('posted-speed-limit-value'),
+                                maxLines: 1,
+                                softWrap: false,
+                                style: TextStyle(
+                                  color: const Color(0xFF111111),
+                                  fontSize: 25 * scale,
+                                  height: 1,
+                                  fontWeight: FontWeight.w900,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ],
                       )
                     : FittedBox(
                         fit: BoxFit.scaleDown,
@@ -12730,7 +15068,9 @@ class _PostedSpeedLimitBadge extends StatelessWidget {
                           maxLines: 1,
                           softWrap: false,
                           style: TextStyle(
-                            color: const Color(0xFF111111),
+                            color: known
+                                ? const Color(0xFF111111)
+                                : TecColors.textMuted,
                             fontSize: 26 * scale,
                             height: 1,
                             fontWeight: FontWeight.w900,
@@ -12749,8 +15089,8 @@ class _PostedSpeedLimitBadge extends StatelessWidget {
                   // (#125 removed the caption; #210 is why the difference has to
                   // be visible at all).
                   color: riderSpeedIsAgeing
-                      ? const Color(0xFFFFFFFF).withValues(alpha: 0.55)
-                      : const Color(0xFFFFFFFF),
+                      ? riderSpeedBaseColor.withValues(alpha: 0.55)
+                      : riderSpeedBaseColor,
                   // The rider's own speed grows with the sign: the pair is what
                   // the report asked to be readable on the approach, and a
                   // large limit beside a small speed invites reading one for
@@ -12784,14 +15124,12 @@ class _RideCompass extends StatelessWidget {
   const _RideCompass({
     required this.bearingDegrees,
     required this.diameter,
-    required this.darkMap,
     required this.orientation,
     required this.onTap,
   });
 
   final double bearingDegrees;
   final double diameter;
-  final bool darkMap;
   final NavigationMapOrientation orientation;
   final VoidCallback onTap;
 
@@ -12809,34 +15147,24 @@ class _RideCompass extends StatelessWidget {
       child: Container(
         width: diameter,
         height: diameter,
-        decoration: BoxDecoration(
-          color: darkMap ? const Color(0xD9252E39) : const Color(0xE6FFFFFF),
+        decoration: const BoxDecoration(
+          color: TecColors.surface1,
           shape: BoxShape.circle,
-          border: Border.all(
-            color: darkMap ? const Color(0xFF8993A0) : const Color(0xFF30343B),
-            width: 2,
-          ),
-          boxShadow: const [
-            BoxShadow(
-              color: Color(0x66000000),
-              blurRadius: 8,
-              offset: Offset(0, 2),
-            ),
-          ],
+          boxShadow: tecHudShadow,
         ),
         child: Transform.rotate(
           angle: -bearingDegrees * math.pi / 180,
           child: Stack(
             alignment: Alignment.center,
             children: [
-              Positioned(
+              const Positioned(
                 top: 6,
                 child: Text(
                   'N',
                   style: TextStyle(
-                    color: darkMap ? Colors.white : Colors.black,
-                    fontSize: 11,
-                    fontWeight: FontWeight.w900,
+                    color: TecColors.text,
+                    fontSize: 12,
+                    fontWeight: FontWeight.w800,
                     height: 1,
                   ),
                 ),
@@ -12844,7 +15172,7 @@ class _RideCompass extends StatelessWidget {
               Icon(
                 Icons.navigation,
                 size: diameter * 0.42,
-                color: const Color(0xFFD9304F),
+                color: TecColors.dangerText,
               ),
             ],
           ),
@@ -12858,14 +15186,12 @@ class _RouteStartBanner extends StatelessWidget {
   const _RouteStartBanner({
     required this.distanceMeters,
     required this.distanceUnit,
-    required this.compact,
     required this.routing,
     required this.onNavigate,
   });
 
   final double distanceMeters;
   final DistanceUnit distanceUnit;
-  final bool compact;
   final bool routing;
   final VoidCallback? onNavigate;
 
@@ -12884,62 +15210,34 @@ class _RouteStartBanner extends StatelessWidget {
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 560),
           child: Container(
-            padding: EdgeInsets.symmetric(
-              horizontal: compact ? 8 : 10,
-              vertical: compact ? 6 : 8,
-            ),
-            decoration: BoxDecoration(
-              color: rideMapPrimaryPanelFill,
-              borderRadius: BorderRadius.circular(14),
-              border: Border.all(color: const Color(0xFF445262)),
-              boxShadow: const [
-                BoxShadow(
-                  color: Color(0x55000000),
-                  blurRadius: 10,
-                  offset: Offset(0, 3),
-                ),
-              ],
-            ),
-            child: Row(
+            padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
+            decoration: tecHudPanel,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                const Icon(
-                  Icons.route_rounded,
-                  color: Color(0xFF68A9FF),
-                  size: 26,
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Text(
-                    'Planned route starts $distance away',
-                    maxLines: compact ? 1 : 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontSize: compact ? 13 : 15,
-                      fontWeight: FontWeight.w800,
-                    ),
+                Text(
+                  'Planned route starts $distance away',
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    color: TecColors.text,
+                    fontSize: 17,
+                    height: 1.2,
+                    fontWeight: FontWeight.w700,
                   ),
                 ),
-                const SizedBox(width: 8),
-                FilledButton.tonalIcon(
+                const SizedBox(height: 10),
+                FilledButton.icon(
                   key: const Key('navigate-to-route-start'),
                   onPressed: onNavigate,
-                  style: FilledButton.styleFrom(
-                    padding: EdgeInsets.symmetric(horizontal: compact ? 9 : 12),
-                    visualDensity: VisualDensity.compact,
-                  ),
                   icon: routing
                       ? const SizedBox.square(
-                          dimension: 16,
+                          dimension: 18,
                           child: CircularProgressIndicator(strokeWidth: 2),
                         )
-                      : const Icon(Icons.navigation_rounded, size: 18),
-                  label: Text(
-                    routing
-                        ? 'Planning…'
-                        : compact
-                        ? 'To start'
-                        : 'Navigate to start',
-                  ),
+                      : const Icon(Icons.navigation_rounded),
+                  label: Text(routing ? 'Planning…' : 'Navigate to start'),
                 ),
               ],
             ),
@@ -12975,8 +15273,11 @@ class NavigationGuidanceBanner extends StatelessWidget {
     required this.guidance,
     required this.distanceUnit,
     required this.compact,
+    this.minHeight = 0,
   });
 
+  /// What stands beside the card, when something does.
+  final double minHeight;
   final NavigationGuidance guidance;
   final DistanceUnit distanceUnit;
   final bool compact;
@@ -12989,6 +15290,9 @@ class NavigationGuidanceBanner extends StatelessWidget {
     final formatter = MeasurementFormatter(distanceUnit);
     final distance = formatter.distance(guidance.distanceMeters);
     final instruction = guidance.instruction;
+    final arrival = guidance.atArrival
+        ? instruction.text.replaceFirst('Arrive at ', 'Arrived at ')
+        : null;
     final following = guidance.followingInstruction;
     final showLanes = maneuverLanesAreShowable(instruction.lanes);
     final followingDistance = guidance.followingDistanceMeters == null
@@ -12997,7 +15301,10 @@ class NavigationGuidanceBanner extends StatelessWidget {
     // Spoken rather than seen, so the wording names the junction the symbol
     // shows: standaloneText, not the text drawn beside the symbol.
     final semanticLabel = [
-      '${instruction.standaloneText} in $distance.',
+      if (arrival != null)
+        '$arrival.'
+      else
+        '${instruction.standaloneText} in $distance.',
       if (showLanes) maneuverLaneSummary(instruction.lanes),
       if (following != null)
         'Then ${following.standaloneText}'
@@ -13015,30 +15322,17 @@ class NavigationGuidanceBanner extends StatelessWidget {
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 560),
           child: Container(
-            padding: EdgeInsets.symmetric(
-              horizontal: compact ? 8 : 10,
-              vertical: 4,
-            ),
-            decoration: BoxDecoration(
-              color: rideMapPrimaryPanelFill,
-              borderRadius: BorderRadius.circular(14),
-              border: Border.all(color: const Color(0xFF445262)),
-              boxShadow: const [
-                BoxShadow(
-                  color: Color(0x55000000),
-                  blurRadius: 10,
-                  offset: Offset(0, 3),
-                ),
-              ],
-            ),
+            constraints: BoxConstraints(minHeight: minHeight),
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+            decoration: tecHudPanel,
             child: Row(
               children: [
                 ManeuverSymbolView(
                   instruction: instruction,
-                  size: (compact ? 40 : 50) * scale,
-                  color: const Color(0xFF68A9FF),
+                  size: (compact ? 48 : 56) * scale,
+                  color: TecColors.navigation,
                 ),
-                const SizedBox(width: 10),
+                const SizedBox(width: 12),
                 Expanded(
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
@@ -13062,26 +15356,32 @@ class NavigationGuidanceBanner extends StatelessWidget {
                       //
                       // Keyed on the manoeuvre so a new junction starts its own
                       // count instead of gliding down from the last one's.
-                      SmoothCountdown(
-                        key: ValueKey(instruction.maneuver.identity),
-                        meters: guidance.distanceMeters,
-                        builder: (context, meters) => Text(
-                          formatter.distance(meters),
-                          maxLines: 1,
-                          style: TextStyle(
-                            fontSize: (compact ? 26 : 30) * scale,
-                            fontWeight: FontWeight.w900,
-                            // Tight leading: the number is one line and every
-                            // point of height here is paid for out of the band
-                            // the camera's forward bias has to clear.
-                            height: 1.0,
+                      if (arrival == null)
+                        SmoothCountdown(
+                          key: ValueKey(instruction.maneuver.identity),
+                          meters: guidance.distanceMeters,
+                          builder: (context, meters) => Text(
+                            formatter.distance(meters),
+                            maxLines: 1,
+                            style: TextStyle(
+                              color: TecColors.text,
+                              fontSize: (compact ? 32 : 36) * scale,
+                              fontWeight: FontWeight.w800,
+                              fontFeatures: const [
+                                FontFeature.tabularFigures(),
+                              ],
+                              // Tight leading: the number is one line and every
+                              // point of height here is paid for out of the band
+                              // the camera's forward bias has to clear.
+                              height: 1.0,
+                            ),
                           ),
                         ),
-                      ),
                       Text(
-                        enlarged
-                            ? _enlargedInstructionText(instruction)
-                            : instruction.text,
+                        arrival ??
+                            (enlarged
+                                ? _enlargedInstructionText(instruction)
+                                : instruction.text),
                         // Never ellipsize the action in an enlarged display.
                         // Long roundabout exit wording can occupy three lines
                         // on a narrow phone with larger accessibility text.
@@ -13091,9 +15391,10 @@ class NavigationGuidanceBanner extends StatelessWidget {
                             : TextOverflow.ellipsis,
                         softWrap: true,
                         style: TextStyle(
-                          fontSize: (compact ? 16 : 18) * scale,
-                          fontWeight: FontWeight.w800,
-                          height: 1.1,
+                          color: TecColors.text,
+                          fontSize: (compact ? 18 : 20) * scale,
+                          fontWeight: FontWeight.w700,
+                          height: 1.15,
                         ),
                       ),
                       if (showLanes) ...[
@@ -13111,7 +15412,7 @@ class NavigationGuidanceBanner extends StatelessWidget {
                             ManeuverSymbolView(
                               instruction: following,
                               size: compact ? 20 : 22,
-                              color: const Color(0xFFFFC857),
+                              color: TecColors.textMuted,
                             ),
                             const SizedBox(width: 6),
                             Expanded(
@@ -13123,23 +15424,23 @@ class NavigationGuidanceBanner extends StatelessWidget {
                                 overflow: TextOverflow.ellipsis,
                                 softWrap: true,
                                 style: TextStyle(
-                                  fontSize: compact ? 14 : 15,
-                                  fontWeight: FontWeight.w800,
-                                  color: const Color(0xFFFFD77D),
+                                  fontSize: 15,
+                                  fontWeight: FontWeight.w600,
+                                  color: TecColors.textMuted,
                                 ),
                               ),
                             ),
                           ],
                         ),
                       ],
-                      if (!enlarged && guidance.roadLabel.isNotEmpty)
+                      if (guidance.roadLabel.isNotEmpty)
                         Text(
                           guidance.roadLabel,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: TextStyle(
-                            fontSize: compact ? 13 : 14,
-                            color: const Color(0xFFB7C2CF),
+                            fontSize: 14,
+                            color: TecColors.textMuted,
                           ),
                         ),
                     ],
@@ -13169,11 +15470,11 @@ String _enlargedInstructionText(ManeuverInstruction instruction) {
 class _NavigationGuidanceStatusBanner extends StatelessWidget {
   const _NavigationGuidanceStatusBanner({
     required this.assessment,
-    required this.compact,
+    required this.minHeight,
   });
 
   final NavigationGuidanceAssessment assessment;
-  final bool compact;
+  final double minHeight;
 
   @override
   Widget build(BuildContext context) {
@@ -13216,34 +15517,25 @@ class _NavigationGuidanceStatusBanner extends StatelessWidget {
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 560),
           child: Container(
-            padding: EdgeInsets.symmetric(
-              horizontal: compact ? 10 : 12,
-              vertical: compact ? 7 : 9,
+            constraints: BoxConstraints(
+              minHeight: math.max(TecSize.control, minHeight),
             ),
-            decoration: BoxDecoration(
-              color: rideMapPrimaryPanelFill,
-              borderRadius: BorderRadius.circular(14),
-              border: Border.all(color: const Color(0xFF445262)),
-              boxShadow: const [
-                BoxShadow(
-                  color: Color(0x55000000),
-                  blurRadius: 10,
-                  offset: Offset(0, 3),
-                ),
-              ],
-            ),
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+            decoration: tecHudPanel,
             child: Row(
               children: [
-                Icon(icon, size: compact ? 20 : 22, color: color),
-                const SizedBox(width: 6),
+                Icon(icon, size: 26, color: color),
+                const SizedBox(width: 10),
                 Expanded(
                   child: Text(
                     assessment.message,
-                    maxLines: 1,
+                    maxLines: 2,
                     overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontSize: compact ? 12 : 13,
-                      fontWeight: FontWeight.w800,
+                    style: const TextStyle(
+                      color: TecColors.text,
+                      fontSize: 17,
+                      height: 1.2,
+                      fontWeight: FontWeight.w700,
                     ),
                   ),
                 ),
@@ -13321,7 +15613,6 @@ String describeQuickMessageOrigin(
 class _QuickMessageAlertCard extends StatelessWidget {
   const _QuickMessageAlertCard({
     required this.alert,
-    required this.compact,
     required this.distanceUnit,
     required this.outstandingCount,
     required this.acknowledging,
@@ -13330,7 +15621,6 @@ class _QuickMessageAlertCard extends StatelessWidget {
   });
 
   final RideQuickMessageAlert alert;
-  final bool compact;
   final DistanceUnit distanceUnit;
 
   /// How many other riders' messages are outstanding, including this one.
@@ -13343,20 +15633,15 @@ class _QuickMessageAlertCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final message = alert.message;
     final receipt = message.raisedFromLocalRider;
-    // Critical takes the off-course banner's red, which #133 measured at 5.65:1
-    // for white body text - the same ink on the same fill, so no new colour has
-    // to be argued for. Everything else takes the panel the paused banner and
-    // REPORT already use, with the accent carrying the urgency instead of the
-    // fill: a routine "Need fuel" must read as information, not as an emergency.
+    // Red is for the critical band only. Everything else keeps the panel every
+    // other notice has, with the icon carrying the urgency instead of the fill:
+    // a routine "Need fuel" must read as information, not as an emergency.
     final critical = message.interrupts && !receipt;
-    final fill = critical ? const Color(0xFFC42741) : const Color(0xF21C2530);
-    final accent = critical
-        ? Colors.white
-        : receipt
-        ? const Color(0xFF6ED89A)
+    final accent = receipt
+        ? TecColors.ok
         : message.isPressing
-        ? const Color(0xFFFFC857)
-        : const Color(0xFF8FC4F5);
+        ? TecColors.caution
+        : TecColors.navigation;
     final headline = receipt
         // Reads correctly whatever the label says: "saw your need fuel alert"
         // does not, and a label can come from a build this one does not know.
@@ -13371,19 +15656,18 @@ class _QuickMessageAlertCard extends StatelessWidget {
         : '${describeQuickMessageOrigin(alert.origin, distanceUnit)} · '
               '${_quickMessageAge(message.raisedAt, DateTime.now())}';
     final action = receipt
-        ? _QuickMessageActionButton(
+        ? HudNoticeAction(
             key: const Key('quick-message-receipt-dismiss'),
             label: 'OK',
             onPressed: onDismissReceipt,
-            emphasised: false,
           )
         // An embedder with nowhere to record an acknowledgement gets no target
         // rather than a dead one, and the row still says who needs what.
         : onAcknowledge == null
         ? null
-        : _QuickMessageActionButton(
+        : HudNoticeAction(
             key: const Key('quick-message-acknowledge'),
-            label: 'SEEN',
+            label: 'Seen',
             busy: acknowledging,
             onPressed: acknowledging ? null : onAcknowledge,
             emphasised: critical,
@@ -13392,127 +15676,24 @@ class _QuickMessageAlertCard extends StatelessWidget {
       container: true,
       liveRegion: true,
       label: '$headline. $detail.',
-      child: Card(
+      child: HudNotice(
         key: const Key('quick-message-alert'),
-        color: fill,
-        margin: EdgeInsets.zero,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(14),
-          side: critical
-              ? BorderSide.none
-              : BorderSide(color: accent.withValues(alpha: 0.6)),
-        ),
-        child: Padding(
-          padding: EdgeInsets.symmetric(
-            horizontal: compact ? 8 : 12,
-            vertical: compact ? 6 : 8,
-          ),
-          child: Row(
-            children: [
-              Icon(
-                receipt
-                    ? Icons.visibility_rounded
-                    : quickMessageIcon(message.message),
-                color: accent,
-                size: compact ? 22 : 26,
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      headline,
-                      key: const Key('quick-message-headline'),
-                      // Two lines are free: the row's height is set by the
-                      // glove-sized target beside it, not by the sentence.
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        color: Colors.white,
-                        fontSize: compact ? 14 : 16,
-                        height: 1.15,
-                        fontWeight: FontWeight.w900,
-                      ),
-                    ),
-                    Text(
-                      outstandingCount > 1 && !receipt
-                          ? '$detail · +${outstandingCount - 1} more'
-                          : detail,
-                      key: const Key('quick-message-detail'),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        color: const Color(0xFFE4E9EF),
-                        fontSize: compact ? 12 : 13,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              if (action != null) ...[const SizedBox(width: 10), action],
-            ],
-          ),
-        ),
+        icon: receipt
+            ? Icons.visibility_rounded
+            : quickMessageIcon(message.message),
+        accent: accent,
+        critical: critical,
+        title: headline,
+        titleKey: const Key('quick-message-headline'),
+        detail: outstandingCount > 1 && !receipt
+            // First, because the end of the line is what a narrow phone loses.
+            ? '+${outstandingCount - 1} more · $detail'
+            : detail,
+        detailKey: const Key('quick-message-detail'),
+        actions: [?action],
       ),
     );
   }
-}
-
-/// A glove-sized target on a status card.
-///
-/// Fixed width in every state so a busy spinner replacing the word cannot change
-/// what the card occupies, the same contract `_ActionLabel` keeps for the action
-/// row (#142).
-class _QuickMessageActionButton extends StatelessWidget {
-  const _QuickMessageActionButton({
-    super.key,
-    required this.label,
-    required this.onPressed,
-    required this.emphasised,
-    this.busy = false,
-  });
-
-  final String label;
-  final VoidCallback? onPressed;
-  final bool emphasised;
-  final bool busy;
-
-  @override
-  Widget build(BuildContext context) => Material(
-    color: emphasised ? Colors.white : const Color(0xFF3B4757),
-    borderRadius: BorderRadius.circular(12),
-    clipBehavior: Clip.antiAlias,
-    child: InkWell(
-      onTap: onPressed,
-      child: SizedBox(
-        width: 72,
-        height: 48,
-        child: Center(
-          child: busy
-              ? SizedBox.square(
-                  dimension: 18,
-                  child: CircularProgressIndicator(
-                    strokeWidth: 2,
-                    color: emphasised ? const Color(0xFFC42741) : Colors.white,
-                  ),
-                )
-              : Text(
-                  label,
-                  style: TextStyle(
-                    color: emphasised
-                        ? const Color(0xFFC42741)
-                        : const Color(0xFFF2F5F8),
-                    fontWeight: FontWeight.w900,
-                    letterSpacing: 0.8,
-                  ),
-                ),
-        ),
-      ),
-    ),
-  );
 }
 
 /// The transient interrupt for a critical quick message.
@@ -13653,14 +15834,9 @@ class _QuickMessageInterruptOverlay extends StatelessWidget {
 }
 
 class _OffCourseBanner extends StatelessWidget {
-  const _OffCourseBanner({
-    required this.alerts,
-    required this.compact,
-    required this.distanceUnit,
-  });
+  const _OffCourseBanner({required this.alerts, required this.distanceUnit});
 
   final List<LeaderOffCourseAlert> alerts;
-  final bool compact;
   final DistanceUnit distanceUnit;
 
   @override
@@ -13670,69 +15846,46 @@ class _OffCourseBanner extends StatelessWidget {
     final message = alerts.length == 1
         ? '${first.displayName} is clearly off course'
         : '${alerts.length} riders are clearly off course';
-    return Card(
+    return HudNotice(
       key: const Key('leader-off-course-alert'),
-      // Darker than the #E2445C it replaces, which left its own white text at
-      // 4.03:1 - short of WCAG AA for body text, on the most urgent status
-      // surface on the map. #C42741 takes that to 5.65:1 without touching the
-      // hue, so the banner still reads as the same alert (#133).
-      color: const Color(0xFFC42741),
-      margin: EdgeInsets.zero,
-      child: Padding(
-        padding: EdgeInsets.symmetric(
-          horizontal: compact ? 10 : 14,
-          vertical: compact ? 6 : 11,
-        ),
-        child: Row(
-          children: [
-            const Icon(Icons.warning_rounded, color: Colors.white),
-            const SizedBox(width: 10),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    message,
-                    style: const TextStyle(
-                      color: Colors.white,
-                      fontWeight: FontWeight.w800,
-                    ),
-                  ),
-                  if (alerts.length == 1 && distance != null)
-                    Text(
-                      '${MeasurementFormatter(distanceUnit).distance(distance)} from the planned route',
-                      style: const TextStyle(color: Colors.white),
-                    ),
-                ],
-              ),
-            ),
-          ],
-        ),
-      ),
+      icon: Icons.warning_rounded,
+      critical: true,
+      title: message,
+      detail: alerts.length == 1 && distance != null
+          ? '${MeasurementFormatter(distanceUnit).distance(distance)} from the '
+                'planned route'
+          : null,
     );
   }
 }
 
-/// The trend, as a shape and a word rather than a colour.
+/// How the gap to the Tail End Charlie is going, in one word.
 ///
-/// Never colour alone: riders wear tinted visors in direct sunlight - the
-/// condition #107 and #143 exist for - and some riders cannot distinguish the
-/// colours at all. Empty while the trend is unknown, so a leader is not told
-/// something the app does not know (#181).
-String _trendSuffix(TecGapTrend trend) =>
-    trend == TecGapTrend.unknown ? '' : ' · ${trend.arrow} ${trend.label}';
+/// A word and not an arrow or a colour: riders wear tinted visors in direct
+/// sunlight - the condition #107 and #143 exist for - some cannot distinguish the
+/// colours at all, and an up arrow beside a distance does not say which way is
+/// bad. Null while the trend is unknown, so a leader is not told something the
+/// app does not know (#181).
+String? _trendWord(TecGapTrend trend) => switch (trend) {
+  TecGapTrend.unknown => null,
+  TecGapTrend.stopped => 'stopped',
+  TecGapTrend.closing => 'closing',
+  TecGapTrend.holding => 'holding',
+  TecGapTrend.opening => 'widening',
+};
 
-class _TecGapCard extends StatelessWidget {
-  const _TecGapCard({
+/// The gap to the Tail End Charlie, as one line of the dock.
+class _TecGapLine extends StatelessWidget {
+  const _TecGapLine({
     required this.status,
-    required this.compact,
     required this.distanceUnit,
+    required this.displaySize,
     this.trend = TecGapTrend.unknown,
   });
 
   final LeaderRideStatus status;
-  final bool compact;
   final DistanceUnit distanceUnit;
+  final RidingDisplaySize displaySize;
 
   /// Which way the gap is going. A distance alone told a leader almost nothing
   /// - on a fast road 1.2 miles is normal, in town it means the group has split
@@ -13746,101 +15899,48 @@ class _TecGapCard extends StatelessWidget {
     // never reported a position is never dressed up as a fresh or merely stale
     // one, and no state borrows an age it does not have.
     final formatter = MeasurementFormatter(distanceUnit);
-    final name = status.tecName ?? 'Tail End Charlie';
     final distance = status.distanceToTecMeters;
     final eta = status.estimatedTimeToTec;
     final age = status.tecLocationAge;
-    final detail = switch (status.tecAvailability) {
-      TecAvailability.tracking when distance != null && eta != null =>
-        '$name · ${formatter.distance(distance)} · about ${_durationLabel(eta)}'
-            '${_trendSuffix(trend)}',
-      TecAvailability.stale when age != null =>
-        '$name · last update ${_ageLabel(age)}',
-      _ => '$name · waiting for location',
-    };
-    if (compact) {
-      final compactDetail = switch (status.tecAvailability) {
-        TecAvailability.tracking when distance != null && eta != null =>
-          '${formatter.distance(distance)} · ~${_durationLabel(eta)}'
-              '${_trendSuffix(trend)}',
-        TecAvailability.stale when age != null =>
-          'Last update ${_ageLabel(age)}',
-        _ => 'Waiting for location',
-      };
-      return Align(
-        alignment: Alignment.centerLeft,
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 360),
-          child: Card(
-            key: const Key('leader-tec-gap'),
-            margin: EdgeInsets.zero,
-            color: rideMapPrimaryPanelFill,
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-              child: Row(
-                children: [
-                  const Icon(
-                    Icons.two_wheeler,
-                    size: 18,
-                    color: Color(0xFF6ED89A),
-                  ),
-                  const SizedBox(width: 7),
-                  const Text(
-                    'TEC',
-                    style: TextStyle(
-                      color: Color(0xFFB7C2CF),
-                      fontWeight: FontWeight.w800,
-                      fontSize: 11,
-                      letterSpacing: 0.8,
-                    ),
-                  ),
-                  const SizedBox(width: 7),
-                  Expanded(
-                    child: Text(
-                      compactDetail,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ),
-      );
-    }
-    return Card(
+    final tracking =
+        status.tecAvailability == TecAvailability.tracking &&
+        distance != null &&
+        eta != null;
+    final detail = tracking
+        ? '${formatter.distance(distance)} · ${_durationLabel(eta)}'
+        : status.tecAvailability == TecAvailability.stale && age != null
+        ? 'last update ${_ageLabel(age)}'
+        : 'waiting for location';
+    final word = tracking ? _trendWord(trend) : null;
+    final style = TextStyle(
+      color: TecColors.textMuted,
+      fontSize: 14 * displaySize.scale,
+      height: 1.3,
+      fontWeight: FontWeight.w600,
+      fontFeatures: const [FontFeature.tabularFigures()],
+    );
+    return Semantics(
       key: const Key('leader-tec-gap'),
-      margin: EdgeInsets.zero,
-      color: rideMapPrimaryPanelFill,
-      child: Padding(
-        padding: EdgeInsets.symmetric(
-          horizontal: compact ? 10 : 14,
-          vertical: compact ? 5 : 10,
-        ),
-        child: Row(
-          children: [
-            const Icon(Icons.two_wheeler, color: Color(0xFF6ED89A)),
-            const SizedBox(width: 10),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  const Text(
-                    'TEC GAP',
-                    style: TextStyle(
-                      color: Color(0xFFB7C2CF),
-                      fontWeight: FontWeight.w800,
-                      fontSize: 11,
-                      letterSpacing: 1.1,
-                    ),
-                  ),
-                  Text(detail, maxLines: 1, overflow: TextOverflow.ellipsis),
-                ],
+      container: true,
+      label:
+          '${status.tecName ?? 'Tail End Charlie'}, $detail'
+          '${word == null ? '' : ', $word'}',
+      excludeSemantics: true,
+      child: Wrap(
+        spacing: 6,
+        children: [
+          Text('TEC $detail', style: style),
+          if (word != null)
+            Text(
+              word,
+              style: style.copyWith(
+                color: trend == TecGapTrend.opening
+                    ? TecColors.caution
+                    : TecColors.textMuted,
+                fontWeight: FontWeight.w800,
               ),
             ),
-          ],
-        ),
+        ],
       ),
     );
   }
@@ -13859,29 +15959,6 @@ String _ageLabel(Duration? age) {
   if (age == null || age.inSeconds < 30) return 'just now';
   if (age.inMinutes < 1) return '${age.inSeconds}s ago';
   return '${age.inMinutes} min ago';
-}
-
-class _DownloadProgress extends StatelessWidget {
-  const _DownloadProgress({required this.progress, required this.onCancel});
-
-  final TileDownloadProgress progress;
-  final VoidCallback? onCancel;
-
-  @override
-  Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.fromLTRB(14, 8, 14, 8),
-    child: Row(
-      children: [
-        Expanded(child: LinearProgressIndicator(value: progress.fraction)),
-        const SizedBox(width: 10),
-        Text(
-          '${(progress.fraction.clamp(0.0, 1.0) * 100).round()}% · '
-          '${(progress.downloadedBytes / (1024 * 1024)).toStringAsFixed(1)} MB',
-        ),
-        TextButton(onPressed: onCancel, child: const Text('Cancel')),
-      ],
-    ),
-  );
 }
 
 class _CurrentPositionMarker extends StatelessWidget {
@@ -13963,8 +16040,8 @@ class _BasemapStatusBadge extends StatelessWidget {
   final BasemapStatus status;
   final VoidCallback? onTap;
 
-  /// Route-only is expected and unremarkable; the rest are faults and are
-  /// outlined so they read as one at a glance on a moving map.
+  /// Route-only is expected and unremarkable; the rest are faults and carry the
+  /// caution colour so they read as one at a glance on a moving map.
   bool get _isFailure => status.isFault && status != BasemapStatus.routeOnly;
 
   @override
@@ -13974,33 +16051,12 @@ class _BasemapStatusBadge extends StatelessWidget {
     // rider having to open the message to find out what the label means.
     label: '${status.badgeLabel}. ${status.explanation}',
     excludeSemantics: true,
-    child: GestureDetector(
+    child: HudNotice(
       key: const Key('basemap-status-badge'),
+      icon: _isFailure ? Icons.layers_clear_outlined : Icons.layers_outlined,
+      accent: _isFailure ? TecColors.caution : TecColors.textMuted,
+      title: status.badgeLabel,
       onTap: onTap,
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
-        decoration: BoxDecoration(
-          color: const Color(0xDD171D25),
-          borderRadius: BorderRadius.circular(9),
-          border: _isFailure
-              ? Border.all(color: const Color(0xFFFF8A6B))
-              : null,
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            if (_isFailure) ...[
-              const Icon(
-                Icons.layers_clear_outlined,
-                size: 12,
-                color: Color(0xFFFF8A6B),
-              ),
-              const SizedBox(width: 5),
-            ],
-            Text(status.badgeLabel, style: const TextStyle(fontSize: 10)),
-          ],
-        ),
-      ),
     ),
   );
 }
@@ -14014,29 +16070,11 @@ class _NoLeaderBanner extends StatelessWidget {
   const _NoLeaderBanner();
 
   @override
-  Widget build(BuildContext context) => Center(
-    child: DecoratedBox(
-      decoration: BoxDecoration(
-        color: const Color(0xE6252E39),
-        borderRadius: BorderRadius.circular(99),
-        border: Border.all(color: const Color(0xFFFF8A6B)),
-      ),
-      child: const Padding(
-        padding: EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(Icons.flag_outlined, color: Color(0xFFFF8A6B)),
-            SizedBox(width: 8),
-            Text(
-              'NO RIDE LEADER',
-              key: Key('no-leader-banner'),
-              style: TextStyle(fontWeight: FontWeight.w900, letterSpacing: 0.7),
-            ),
-          ],
-        ),
-      ),
-    ),
+  Widget build(BuildContext context) => const HudNotice(
+    icon: Icons.flag_outlined,
+    accent: TecColors.caution,
+    title: 'No ride leader',
+    titleKey: Key('no-leader-banner'),
   );
 }
 
@@ -14044,34 +16082,10 @@ class _RidePausedBanner extends StatelessWidget {
   const _RidePausedBanner();
 
   @override
-  Widget build(BuildContext context) => Center(
-    child: FittedBox(
-      fit: BoxFit.scaleDown,
-      child: DecoratedBox(
-        decoration: BoxDecoration(
-          color: const Color(0xE6252E39),
-          borderRadius: BorderRadius.circular(99),
-          border: Border.all(color: const Color(0xFFFFC857)),
-        ),
-        child: const Padding(
-          padding: EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(Icons.pause_circle_filled, color: Color(0xFFFFC857)),
-              SizedBox(width: 8),
-              Text(
-                'GROUP RIDE PAUSED',
-                style: TextStyle(
-                  fontWeight: FontWeight.w900,
-                  letterSpacing: 0.7,
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    ),
+  Widget build(BuildContext context) => const HudNotice(
+    icon: Icons.pause_circle_filled,
+    accent: TecColors.caution,
+    title: 'Group ride paused',
   );
 }
 
@@ -14109,77 +16123,36 @@ class _ErrorState extends StatelessWidget {
 class _RideCompletionSuggestion extends StatelessWidget {
   const _RideCompletionSuggestion({
     required this.assessment,
-    required this.compact,
     this.onEndForEveryone,
     this.onDismiss,
   });
 
   final RideCompletionAssessment assessment;
-  final bool compact;
   final VoidCallback? onEndForEveryone;
   final VoidCallback? onDismiss;
 
   @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    return Card(
-      key: const Key('ride-completion-suggestion'),
-      margin: EdgeInsets.zero,
-      color: theme.colorScheme.surfaceContainerHighest,
-      child: Padding(
-        padding: EdgeInsets.symmetric(
-          horizontal: 12,
-          vertical: compact ? 2 : 4,
-        ),
-        child: Row(
-          children: [
-            Icon(
-              Icons.flag_circle_outlined,
-              size: compact ? 18 : 20,
-              color: theme.colorScheme.onSurfaceVariant,
-            ),
-            const SizedBox(width: 8),
-            Expanded(
-              child: Text(
-                // The counts the dialog spelled out are the leader's evidence,
-                // not the rider's question, and at a glance on a bike the
-                // question is the only part that can be read. The detail stays
-                // one tap away in the confirmation.
-                'All ${assessment.riderCount} riders have finished.',
-                style: (compact
-                    ? theme.textTheme.bodyMedium
-                    : theme.textTheme.bodyLarge),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-              ),
-            ),
-            const SizedBox(width: 8),
-            // Dense on purpose. This sits in a band that is already close to
-            // its cap, and the whole point of #380 was to cost the rider less
-            // screen than the modal did, not more.
-            TextButton(
-              key: const Key('continue-completed-ride'),
-              onPressed: onDismiss,
-              style: TextButton.styleFrom(
-                visualDensity: VisualDensity.compact,
-                padding: const EdgeInsets.symmetric(horizontal: 12),
-              ),
-              child: const Text('Not yet'),
-            ),
-            FilledButton(
-              key: const Key('confirm-completed-ride'),
-              onPressed: onEndForEveryone,
-              style: FilledButton.styleFrom(
-                visualDensity: VisualDensity.compact,
-                padding: const EdgeInsets.symmetric(horizontal: 12),
-              ),
-              child: const Text('End ride'),
-            ),
-          ],
-        ),
+  Widget build(BuildContext context) => HudNotice(
+    key: const Key('ride-completion-suggestion'),
+    icon: Icons.flag_circle_outlined,
+    accent: TecColors.ok,
+    // The counts the dialog spelled out are the leader's evidence, not the
+    // rider's question, and at a glance on a bike the question is the only part
+    // that can be read. The detail stays one tap away in the confirmation.
+    title: 'All ${assessment.riderCount} riders have finished.',
+    actions: [
+      HudNoticeAction(
+        key: const Key('continue-completed-ride'),
+        label: 'Not yet',
+        onPressed: onDismiss,
       ),
-    );
-  }
+      HudNoticeAction(
+        key: const Key('confirm-completed-ride'),
+        label: 'End ride',
+        onPressed: onEndForEveryone,
+      ),
+    ],
+  );
 }
 
 /// A fuel station or charger on the flutter_map renderer, with its price and
@@ -14232,7 +16205,7 @@ class _FuelPin extends StatelessWidget {
                     fontSize: 10,
                     color: label.current
                         ? const Color(0xFFF5F7FA)
-                        : const Color(0xFF98A3B1),
+                        : TecColors.textMuted,
                   ),
                 ),
               ),
@@ -14241,4 +16214,42 @@ class _FuelPin extends StatelessWidget {
       ),
     );
   }
+}
+
+/// The rain radar for the Flutter renderer.
+///
+/// It keeps one tile provider for as long as it is up. The map above it is
+/// rebuilt for every fix, and a provider opens a connection of its own.
+class _RainRadarTileLayer extends StatefulWidget {
+  const _RainRadarTileLayer({
+    super.key,
+    required this.urlTemplate,
+    required this.opacity,
+    required this.maxNativeZoom,
+  });
+
+  final String urlTemplate;
+  final double opacity;
+  final int maxNativeZoom;
+
+  @override
+  State<_RainRadarTileLayer> createState() => _RainRadarTileLayerState();
+}
+
+class _RainRadarTileLayerState extends State<_RainRadarTileLayer> {
+  // Disposed by the TileLayer. A tile that will not load is a gap in the rain,
+  // and frames are too short-lived to be worth keeping on the phone.
+  final _tiles = NetworkTileProvider(
+    silenceExceptions: true,
+    cachingProvider: const DisabledMapCachingProvider(),
+  );
+
+  @override
+  Widget build(BuildContext context) => TileLayer(
+    urlTemplate: widget.urlTemplate,
+    userAgentPackageName: 'me.osholt.ride_relay',
+    maxNativeZoom: widget.maxNativeZoom,
+    tileProvider: _tiles,
+    tileDisplay: TileDisplay.instantaneous(opacity: widget.opacity),
+  );
 }

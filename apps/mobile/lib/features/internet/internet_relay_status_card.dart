@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../../app/tec_theme.dart';
 import '../../controllers/internet_relay_controller.dart';
 import '../../internet/internet_relay_worker.dart';
 import '../../services/build_identity.dart';
@@ -39,24 +40,24 @@ class InternetRelayStatusCard extends StatelessWidget {
           : build.updateDestination(status.actionUrl);
       return Card(
         child: Padding(
-          padding: const EdgeInsets.all(18),
+          padding: const EdgeInsets.all(16),
           child: Row(
             children: [
-              Icon(presentation.icon, color: presentation.color, size: 28),
-              const SizedBox(width: 14),
+              Icon(presentation.icon, color: presentation.color),
+              const SizedBox(width: 16),
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
                       presentation.title,
-                      style: Theme.of(context).textTheme.titleMedium,
+                      style: Theme.of(context).textTheme.bodyLarge,
                     ),
                     const SizedBox(height: 3),
                     Text(
                       _detail(status),
-                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                        color: const Color(0xFF9AA6B5),
+                      style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                        color: TecColors.textMuted,
                       ),
                     ),
                     // A partial degradation is named here rather than left as an
@@ -131,12 +132,12 @@ class InternetRelayStatusCard extends StatelessWidget {
         InternetRelayPhase.unconfigured => const _InternetPresentation(
           title: 'Internet relay not configured',
           icon: Icons.cloud_off_outlined,
-          color: Color(0xFF8D98A7),
+          color: TecColors.textMuted,
         ),
         InternetRelayPhase.stopped => const _InternetPresentation(
           title: 'Internet relay stopped',
           icon: Icons.cloud_off_outlined,
-          color: Color(0xFF8D98A7),
+          color: TecColors.textMuted,
         ),
         InternetRelayPhase.syncing => const _InternetPresentation(
           title: 'Internet relay synchronizing',

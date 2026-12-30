@@ -4,6 +4,7 @@ import 'dart:math' as math;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
+import 'package:ride_relay/domain/bike_profile.dart';
 import 'package:ride_relay/domain/distance_unit.dart';
 import 'package:ride_relay/domain/imported_route.dart';
 import 'package:ride_relay/services/road_routing.dart';
@@ -28,6 +29,131 @@ void main() {
     final recorded = trace(name);
     return classifyRouteEdges(recorded.edges, recorded.shape, preferences);
   }
+
+  group('motorcycle profile checks', () {
+    test('domestic trips get profile warnings only when provided', () {
+      const verification = RouteVerification(
+        preferences: RoutePreferences.defaults,
+        checked: true,
+        countryCodes: [' at '],
+      );
+      expect(verification.notices(DistanceUnit.miles), isEmpty);
+      expect(
+        verification.notices(
+          DistanceUnit.miles,
+          bikeProfile: const BikeProfile(stationaryNoiseDb: 96),
+        ),
+        [
+          'Tirol 95 dB(A) noise ban (Apr–Oct): your bike is listed at 96 dB(A). Check restricted valleys.',
+        ],
+      );
+    });
+
+    test('crossings deduplicate shared warnings but keep each turn rule', () {
+      const bike = BikeProfile(
+        displacementClass: BikeDisplacementClass.moped50,
+        emissionBadge: BikeEmissionBadge.preEuro3,
+      );
+      final notices = verifyRouteForBikeProfile(bike, [
+        'FR',
+        'BE',
+        'ES',
+        'IT',
+        'jp',
+        'JP',
+        ' TW ',
+        'PH',
+        'KR',
+      ]);
+      expect(notices, hasLength(5));
+      expect(
+        notices.where((text) => text.contains('Low-emission')),
+        hasLength(1),
+      );
+      expect(notices, contains(contains('Japan')));
+      expect(notices, contains(contains('Taiwan')));
+      expect(notices, contains(contains('400cc+')));
+      expect(
+        notices,
+        contains('Check motorway access for your 50cc moped profile.'),
+      );
+      expect(verifyRouteForBikeProfile(bike, [' ']), isEmpty);
+      expect(
+        verifyRouteForBikeProfile(
+          const BikeProfile(
+            displacementClass: BikeDisplacementClass.large400Plus,
+          ),
+          ['FR', 'TW', 'PH', 'JP', 'AT'],
+        ),
+        isEmpty,
+      );
+    });
+
+    test(
+      'gravel tolerance keeps access checks and catches an unexpected crossing',
+      () {
+        const prefs = RoutePreferences(
+          bikeClass: BikeDisplacementClass.mid250,
+          roadSuitability: RoadSuitabilityPreference.gravelAdventureOk,
+        );
+        expect(classify('trace_track_approach.json', prefs), isEmpty);
+        final concerns = classifyRouteEdges(
+          const [
+            RouteEdge(
+              lengthMeters: 100,
+              beginShapeIndex: 0,
+              endShapeIndex: 1,
+              use: 'track',
+              unpaved: true,
+              motorcycleAccess: false,
+            ),
+            RouteEdge(
+              lengthMeters: 100,
+              beginShapeIndex: 1,
+              endShapeIndex: 2,
+              roadClass: 'motorway',
+              countryCode: 'TW',
+            ),
+          ],
+          const [],
+          prefs,
+        );
+        expect(
+          concerns.map((item) => item.kind),
+          unorderedEquals([
+            RouteConcernKind.motorcycleRestricted,
+            RouteConcernKind.motorway,
+          ]),
+        );
+      },
+    );
+
+    test('narrow lanes accept confirmed paving but still flag dirt', () {
+      const prefs = RoutePreferences(
+        roadSuitability: RoadSuitabilityPreference.narrowLanesOk,
+      );
+      expect(
+        classifyRouteEdges(
+          const [
+            RouteEdge(
+              lengthMeters: 100,
+              beginShapeIndex: 0,
+              endShapeIndex: 1,
+              use: 'track',
+              surface: 'paved',
+            ),
+          ],
+          const [],
+          prefs,
+        ),
+        isEmpty,
+      );
+      expect(
+        classify('trace_track_approach.json', prefs).single.kind,
+        RouteConcernKind.unsurfaced,
+      );
+    });
+  });
 
   group('what a recorded trace says', () {
     test('the approach to the wharf is a track for its last 576 m', () {
@@ -445,6 +571,349 @@ void main() {
     });
   });
 
+  group('tolls, seasonal roads and motorcycle access', () {
+    const shape = [
+      GeoPoint(latitude: 42.5, longitude: 1),
+      GeoPoint(latitude: 42.51, longitude: 1),
+    ];
+    const openRoad = RouteEdge(
+      lengthMeters: 900,
+      beginShapeIndex: 0,
+      endShapeIndex: 1,
+      use: 'road',
+    );
+    const tolledMotorway = RouteEdge(
+      lengthMeters: 1100,
+      beginShapeIndex: 0,
+      endShapeIndex: 1,
+      use: 'road',
+      roadClass: 'motorway',
+      names: ['AP-7'],
+      toll: true,
+    );
+    const pass = RouteEdge(
+      lengthMeters: 1100,
+      beginShapeIndex: 0,
+      endShapeIndex: 1,
+      use: 'road',
+      names: ['C-28'],
+      seasonal: true,
+    );
+    const banned = RouteEdge(
+      lengthMeters: 1100,
+      beginShapeIndex: 0,
+      endShapeIndex: 1,
+      use: 'road',
+      names: ['Calle Mayor'],
+      motorcycleAccess: false,
+    );
+
+    RouteVerification verified(
+      List<RouteEdge> edges, {
+      RoutePreferences preferences = RoutePreferences.defaults,
+      RouteReplanOutcome replan = RouteReplanOutcome.notAttempted,
+    }) => RouteVerification(
+      preferences: preferences,
+      checked: true,
+      concerns: classifyRouteEdges(edges, shape, preferences),
+      replan: replan,
+    );
+
+    test('are asked for and read from the answer', () {
+      expect(
+        ValhallaRouteAttributeProvider.requestedAttributes,
+        containsAll([
+          'edge.toll',
+          'edge.seasonal',
+          'edge.roundabout',
+          'edge.drive_on_right',
+          'edge.country_crossing',
+          'edge.traversability',
+          'admin.country_code',
+          'node.admin_index',
+        ]),
+      );
+      RouteEdge read(Map<String, Object?> extra) =>
+          ValhallaRouteAttributeProvider.parseRouteTrace(
+            {
+              ...routeVerificationFixture('trace_track_approach.json'),
+              'edges': [
+                {'length': 1, ...extra},
+              ],
+            },
+            submittedMeters: 1000,
+            routeMeters: 1000,
+          ).edges.single;
+
+      final full = read({
+        'toll': true,
+        'seasonal': true,
+        'roundabout': true,
+        'drive_on_right': false,
+        'country_crossing': true,
+        'traversability': 'forward',
+      });
+      expect(full.toll, isTrue);
+      expect(full.seasonal, isTrue);
+      expect(full.roundabout, isTrue);
+      expect(full.driveOnRight, isFalse);
+      expect(full.countryCrossing, isTrue);
+      expect(full.traversability, 'forward');
+
+      final bare = read(const {});
+      expect(bare.toll, isFalse);
+      expect(bare.seasonal, isFalse);
+      expect(bare.roundabout, isFalse);
+      expect(bare.driveOnRight, isNull);
+      expect(bare.countryCrossing, isFalse);
+      expect(bare.traversability, isNull);
+      expect(bare.motorcycleAccess, isNull);
+      expect(bare.countryCode, isNull);
+    });
+
+    test('parses admin country codes onto edges and trace', () {
+      final parsed = ValhallaRouteAttributeProvider.parseRouteTrace(
+        {
+          ...routeVerificationFixture('trace_track_approach.json'),
+          'admins': [
+            {'country_code': 'de'},
+            {'country_code': 'CH'},
+          ],
+          'edges': [
+            {
+              'length': 1,
+              'end_node': {'admin_index': 0},
+            },
+            {
+              'length': 1,
+              'end_node': {'admin_index': 1},
+            },
+            {
+              'length': 1,
+              'end_node': {'admin_index': 0},
+            },
+            {
+              'length': 1,
+              'end_node': {'admin_index': 99},
+            },
+          ],
+        },
+        submittedMeters: 4000,
+        routeMeters: 4000,
+      );
+
+      expect(parsed.edges.map((edge) => edge.countryCode), [
+        'DE',
+        'CH',
+        'DE',
+        null,
+      ]);
+      expect(parsed.countryCodes, ['DE', 'CH']);
+    });
+
+    test('South Korea expressways are a hard motorcycle restriction even when '
+        'avoid motorways is off', () {
+      const krMotorway = RouteEdge(
+        lengthMeters: 2400,
+        beginShapeIndex: 0,
+        endShapeIndex: 1,
+        use: 'road',
+        roadClass: 'motorway',
+        names: ['Gyeongbu Expressway'],
+        countryCode: 'KR',
+      );
+      const krPrimary = RouteEdge(
+        lengthMeters: 1200,
+        beginShapeIndex: 0,
+        endShapeIndex: 1,
+        use: 'road',
+        roadClass: 'primary',
+        names: ['3'],
+        countryCode: 'KR',
+      );
+
+      final restricted = verified(const [krMotorway]);
+      expect(restricted.concerns, hasLength(1));
+      expect(
+        restricted.concerns.single.kind,
+        RouteConcernKind.motorcycleRestricted,
+      );
+      expect(restricted.concerns.single.isHard, isTrue);
+      expect(restricted.concerns.single.locations, hasLength(1));
+      expect(selectExclusionLocations(restricted.concerns, 32), hasLength(1));
+      expect(restricted.notices(DistanceUnit.kilometres), [
+        'Uses 2.4 km of road (Gyeongbu Expressway) restricted to motorcycles '
+            '— check roadside access signs.',
+      ]);
+
+      expect(verified(const [krPrimary]).isClean, isTrue);
+    });
+
+    test('cross-border routes emit advisories only when entering strict '
+        'countries, leaving single-country routes clean', () {
+      RouteVerification across(List<String> countries) => RouteVerification(
+        preferences: RoutePreferences.defaults,
+        checked: true,
+        routeMeters: 10000,
+        coveredMeters: 10000,
+        countryCodes: countries,
+      );
+
+      for (final single in const [
+        <String>[],
+        ['GB'],
+        ['FR'],
+        ['DE'],
+        ['CH'],
+        ['ES'],
+        ['AT'],
+        ['KR'],
+        ['DE', 'DE'],
+      ]) {
+        expect(
+          across(single).notices(DistanceUnit.kilometres),
+          isEmpty,
+          reason: '$single',
+        );
+      }
+
+      expect(
+        across(const ['GB', 'IE']).notices(DistanceUnit.kilometres),
+        isEmpty,
+      );
+
+      final gbToFrEs = across(const ['GB', 'FR', 'ES']);
+      expect(gbToFrEs.notices(DistanceUnit.kilometres), [
+        contains('France'),
+        contains('Spain'),
+      ]);
+      expect(
+        gbToFrEs.notices(DistanceUnit.kilometres)[0],
+        contains('prohibited'),
+      );
+      expect(gbToFrEs.notices(DistanceUnit.kilometres)[1], contains('ZBE'));
+
+      final deToChAt = across(const ['DE', 'CH', 'AT']);
+      expect(deToChAt.notices(DistanceUnit.kilometres), [
+        allOf(
+          contains('Switzerland'),
+          contains('prohibited'),
+          contains('vignette'),
+        ),
+        allOf(contains('Austria'), contains('vignette'), contains('95 dB(A)')),
+      ]);
+
+      final frToDe = across(const ['FR', 'DE']);
+      expect(frToDe.notices(DistanceUnit.kilometres), [
+        allOf(contains('Germany'), contains('StVO')),
+      ]);
+
+      final asia = across(const ['GB', 'KR', 'JP', 'TW']);
+      expect(asia.notices(DistanceUnit.kilometres), [
+        allOf(contains('South Korea'), contains('expressways')),
+        allOf(contains('Japan'), contains('125 cc')),
+        allOf(contains('Taiwan'), contains('plate class')),
+      ]);
+
+      final merged = RouteVerification.merge([
+        across(const ['GB', 'FR']),
+        across(const ['FR', 'ES']),
+      ])!;
+      expect(merged.countryCodes, ['GB', 'FR', 'ES']);
+      expect(merged.notices(DistanceUnit.kilometres), hasLength(2));
+    });
+
+    test('a road with none of them is still clean', () {
+      expect(verified(const [openRoad]).isClean, isTrue);
+    });
+
+    test('a road closed to motorcycles is always re-planned', () {
+      final found = verified(const [openRoad, banned]);
+      final concern = found.concerns.single;
+
+      expect(concern.kind, RouteConcernKind.motorcycleRestricted);
+      expect(concern.isHard, isTrue);
+      expect(concern.locations, hasLength(1));
+      expect(selectExclusionLocations(found.concerns, 32), hasLength(1));
+      expect(found.notices(DistanceUnit.kilometres), [
+        'Uses 1.1 km of road (Calle Mayor) restricted to motorcycles — check '
+            'roadside access signs.',
+      ]);
+      expect(
+        verified(
+          const [banned],
+          replan: RouteReplanOutcome.failed,
+        ).notices(DistanceUnit.kilometres).single,
+        endsWith('No route that avoids it was found.'),
+      );
+    });
+
+    test('a road closed to cars but open to motorcycles is not a concern', () {
+      // OSM way 4574678: `motorcar=no`, `motorcycle=yes`. The live service
+      // reports it as `none` to a motorcycle, because it reads car access.
+      expect(
+        verified(const [
+          RouteEdge(
+            lengthMeters: 1100,
+            beginShapeIndex: 0,
+            endShapeIndex: 1,
+            use: 'road',
+            traversability: 'none',
+          ),
+        ]).isClean,
+        isTrue,
+      );
+    });
+
+    test('a seasonal pass is a notice and never re-planned', () {
+      final found = verified(const [pass, openRoad, pass]);
+
+      expect(found.concerns.single.kind, RouteConcernKind.seasonalClosure);
+      expect(found.concerns.single.stretches, 2);
+      expect(found.hasHardConcerns, isFalse);
+      expect(found.concerns.single.locations, isEmpty);
+      expect(found.notices(DistanceUnit.kilometres), [
+        'Uses 2.2 km of road (C-28) in 2 places that may close in winter or '
+            'snow. Check it is open before riding.',
+      ]);
+    });
+
+    test('a toll is a notice until the rider asks to avoid tolls', () {
+      final told = verified(const [tolledMotorway]);
+      expect(told.concerns.single.kind, RouteConcernKind.tollRoad);
+      expect(told.hasHardConcerns, isFalse);
+      expect(told.concerns.single.locations, isEmpty);
+      expect(told.notices(DistanceUnit.kilometres), [
+        'Uses 1.1 km of toll road (AP-7).',
+      ]);
+
+      final broken = verified(
+        const [tolledMotorway],
+        preferences: const RoutePreferences(avoidTolls: true),
+        replan: RouteReplanOutcome.failed,
+      );
+      expect(broken.hasHardConcerns, isTrue);
+      expect(broken.concerns.single.locations, hasLength(1));
+      expect(broken.notices(DistanceUnit.kilometres), [
+        'Uses 1.1 km of toll road (AP-7), although Avoid toll roads is on. No '
+            'toll-free route was found.',
+      ]);
+      expect(RouteVerification.merge([broken, told])!.hasHardConcerns, isTrue);
+    });
+
+    test('a tolled motorway is both, when motorways are avoided', () {
+      final found = verified(const [
+        tolledMotorway,
+      ], preferences: const RoutePreferences(avoidMotorways: true));
+
+      expect(found.concerns.map((concern) => concern.kind), [
+        RouteConcernKind.motorway,
+        RouteConcernKind.tollRoad,
+      ]);
+      expect(found.hardConcernMeters, 1100, reason: 'counted once');
+    });
+  });
+
   group('choosing what a re-plan excludes', () {
     RouteConcern concern(RouteConcernKind kind, int count, [double lat = 51]) =>
         RouteConcern(
@@ -836,8 +1305,16 @@ void main() {
         'edge.surface',
         'edge.road_class',
         'edge.length',
+        'edge.toll',
+        'edge.seasonal',
+        'edge.roundabout',
+        'edge.drive_on_right',
+        'edge.country_crossing',
+        'edge.traversability',
         'edge.begin_shape_index',
         'edge.end_shape_index',
+        'admin.country_code',
+        'node.admin_index',
         'matched.type',
         'shape',
       ]);

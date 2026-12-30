@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../../app/tec_theme.dart';
 import '../../controllers/nearby_relay_controller.dart';
 import '../../controllers/ride_controller.dart';
 import '../../domain/ride_role.dart';
@@ -155,7 +156,7 @@ class _RideRosterSheetState extends State<RideRosterSheet> {
                         ),
                         Text(
                           '$liveCount currently included · ${all.length} recorded',
-                          style: const TextStyle(color: Color(0xFF9DA8B6)),
+                          style: const TextStyle(color: TecColors.textMuted),
                         ),
                         if (widget.transportEvidence != null)
                           _BluetoothStatusLine(
@@ -235,7 +236,7 @@ class _RideRosterSheetState extends State<RideRosterSheet> {
                         _filter == _RosterFilter.left
                             ? 'Nobody has left this ride.'
                             : 'No riders match this filter.',
-                        style: const TextStyle(color: Color(0xFF9DA8B6)),
+                        style: const TextStyle(color: TecColors.textMuted),
                       ),
                     )
                   : ListView.separated(
@@ -380,7 +381,10 @@ class _MissingLeaderNotice extends StatelessWidget {
     child: Card(
       key: const Key('roster-missing-leader-notice'),
       margin: EdgeInsets.zero,
-      color: const Color(0xFF3A2320),
+      color: TecColors.surface2,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(TecRadius.card),
+      ),
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
         child: Row(
@@ -388,7 +392,7 @@ class _MissingLeaderNotice extends StatelessWidget {
           children: [
             const Icon(
               Icons.warning_amber_rounded,
-              color: Color(0xFFFF8A6B),
+              color: TecColors.dangerText,
               size: 22,
             ),
             const SizedBox(width: 10),
@@ -405,7 +409,7 @@ class _MissingLeaderNotice extends StatelessWidget {
                     'The leader has left. Nobody is setting the pace, the Tail '
                     'End Charlie has no line to follow, and route changes '
                     'cannot be published until somebody takes the lead.',
-                    style: TextStyle(color: Color(0xFFE4D6D2), height: 1.35),
+                    style: TextStyle(color: TecColors.textMuted, height: 1.35),
                   ),
                   const SizedBox(height: 8),
                   FilledButton.icon(
@@ -433,7 +437,10 @@ class _MissingTecNotice extends StatelessWidget {
     child: Card(
       key: const Key('roster-missing-tec-notice'),
       margin: EdgeInsets.zero,
-      color: const Color(0xFF3A3320),
+      color: TecColors.surface2,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(TecRadius.card),
+      ),
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
         child: Row(
@@ -441,7 +448,7 @@ class _MissingTecNotice extends StatelessWidget {
           children: [
             const Icon(
               Icons.warning_amber_rounded,
-              color: Color(0xFFFFC857),
+              color: TecColors.caution,
               size: 22,
             ),
             const SizedBox(width: 10),
@@ -460,7 +467,7 @@ class _MissingTecNotice extends StatelessWidget {
                     'still with you. Ask a rider below to take it — they have '
                     'to accept on their own phone — or they can set the role '
                     'themselves on their Ride tab.',
-                    style: TextStyle(color: Color(0xFFE4D9BC), height: 1.35),
+                    style: TextStyle(color: TecColors.textMuted, height: 1.35),
                   ),
                 ],
               ),
@@ -490,7 +497,7 @@ class _DepartedRidersNotice extends StatelessWidget {
     child: Row(
       key: const Key('roster-departed-notice'),
       children: [
-        const Icon(Icons.logout_outlined, size: 18, color: Color(0xFF9DA8B6)),
+        const Icon(Icons.logout_outlined, size: 18, color: TecColors.textMuted),
         const SizedBox(width: 8),
         Expanded(
           child: Text(
@@ -498,7 +505,7 @@ class _DepartedRidersNotice extends StatelessWidget {
                 ? '1 rider has left. Their record is kept until this ride ends.'
                 : '$departed riders have left. Their records are kept until '
                       'this ride ends.',
-            style: const TextStyle(color: Color(0xFF9DA8B6), height: 1.3),
+            style: const TextStyle(color: TecColors.textMuted, height: 1.3),
           ),
         ),
         TextButton(
@@ -526,7 +533,10 @@ class _TecRequestStatus extends StatelessWidget {
       child: Card(
         key: const Key('roster-tec-request-status'),
         margin: EdgeInsets.zero,
-        color: accepted ? const Color(0xFF1E3326) : const Color(0xFF1F2A38),
+        color: TecColors.surface2,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(TecRadius.card),
+        ),
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
           child: Row(
@@ -538,9 +548,7 @@ class _TecRequestStatus extends StatelessWidget {
                     ? Icons.hourglass_top_outlined
                     : Icons.info_outline,
                 size: 20,
-                color: accepted
-                    ? const Color(0xFF59D18C)
-                    : const Color(0xFF9DC4FF),
+                color: accepted ? TecColors.ok : TecColors.textMuted,
               ),
               const SizedBox(width: 10),
               Expanded(
@@ -648,8 +656,8 @@ class _ParticipantTile extends StatelessWidget {
             ].join('\n'),
             style: TextStyle(
               color: attention == null
-                  ? const Color(0xFFA6B0BD)
-                  : const Color(0xFFFFC857),
+                  ? TecColors.textMuted
+                  : TecColors.caution,
               height: 1.35,
             ),
           ),
@@ -695,7 +703,7 @@ class _BluetoothStatusLine extends StatelessWidget {
     Widget line(String text) => Text(
       text,
       key: const Key('roster-bluetooth-status'),
-      style: const TextStyle(color: Color(0xFF9DA8B6)),
+      style: const TextStyle(color: TecColors.textMuted),
     );
     if (controller == null) return line(bluetoothLinkLine(null));
     return ListenableBuilder(
@@ -713,11 +721,11 @@ class _StateDot extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final color = switch (state) {
-      RideMembershipState.active => const Color(0xFF59D18C),
+      RideMembershipState.active => TecColors.ok,
       RideMembershipState.joined => const Color(0xFF66AFFF),
-      RideMembershipState.inactive => const Color(0xFFFFC857),
+      RideMembershipState.inactive => TecColors.caution,
       RideMembershipState.left ||
-      RideMembershipState.expired => const Color(0xFF7F8A98),
+      RideMembershipState.expired => TecColors.textMuted,
     };
     return Tooltip(
       message: state.name,

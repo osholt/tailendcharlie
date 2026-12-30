@@ -7,6 +7,7 @@ import 'package:ride_relay/domain/imported_route.dart';
 import 'package:ride_relay/domain/recorded_route_store.dart';
 import 'package:ride_relay/services/circular_ride_planner.dart';
 import 'package:ride_relay/services/road_routing.dart';
+import 'package:ride_relay/services/route_geometry_enricher.dart';
 
 void main() {
   const start = GeoPoint(latitude: 51.46, longitude: -2.51);
@@ -76,6 +77,80 @@ void main() {
     },
   );
 
+  for (final gatewayTimeout in [true, false]) {
+    testWidgets(
+      'two-hour twisty loop falls back after ${gatewayTimeout ? "HTTP 504" : "a slow response"}',
+      (tester) async {
+        final motorcycle = _UnavailableRouter(gatewayTimeout);
+        final standard = _AtomicCircularRoadRoutingService();
+        final future =
+            CircularRidePlanner(
+              routingService: PreferenceAwareRoadRoutingService(
+                osrm: standard,
+                motorcycle: motorcycle,
+              ),
+            ).generate(
+              const CircularRideRequest(
+                start: start,
+                distanceMeters: 115000,
+                direction: CircularRideDirection.north,
+                preferences: RoutePreferences(style: RouteStyle.twisty),
+              ),
+            );
+        await tester.pump();
+        if (!gatewayTimeout) {
+          expect(standard.attempts, isEmpty);
+          await tester.pump(const Duration(seconds: 10));
+        }
+        expect(standard.attempts, hasLength(1));
+        final plan = await future;
+        expect(motorcycle.calls, 1);
+        expect(standard.attempts.single.waypoints, hasLength(6));
+        expect(plan.standardRoutingFallbackSections, 5);
+        expect(plan.warnings.single, contains('timed out'));
+        expect(plan.route.paths.single.kind, RoutePathKind.track);
+      },
+    );
+  }
+
+  test(
+    'long itineraries use sections without dropping scheduled stops',
+    () async {
+      const request = CircularRideRequest(
+        start: start,
+        distanceMeters: 120000,
+        direction: CircularRideDirection.north,
+        preferences: RoutePreferences.defaults,
+      );
+      final points = [start, ...circularRideShapingPoints(request), start];
+      final stops = [
+        for (var i = 0; i < 5; i++)
+          CircularRideStop(
+            fraction: (i + .5) / 5,
+            waypoint: RouteWaypoint(
+              point: GeoPoint(
+                latitude: (points[i].latitude + points[i + 1].latitude) / 2,
+                longitude: (points[i].longitude + points[i + 1].longitude) / 2,
+              ),
+            ),
+          ),
+      ];
+      final provider = _FakeRoadRoutingService(sectionDistanceMeters: 12000);
+      final plan = await CircularRidePlanner(
+        routingService: PreferenceAwareRoadRoutingService(
+          motorcycle: provider,
+          osrm: provider,
+        ),
+      ).generate(request.withPlannedStops(stops));
+      expect(provider.requests, hasLength(10));
+      expect(
+        provider.requests.every((call) => call.waypoints.length <= 10),
+        isTrue,
+      );
+      expect(plan.route.waypoints, hasLength(7));
+    },
+  );
+
   test('another route changes the shaping controls', () {
     const request = CircularRideRequest(
       start: start,
@@ -115,6 +190,12 @@ void main() {
       ),
     );
 
+    expect(plan.route.paths.single.kind, RoutePathKind.track);
+    final review = await RouteGeometryEnricher(
+      routingService: routing,
+    ).enrich(plan.route);
+    expect(review.attempted, isFalse);
+    expect(review.route, same(plan.route));
     expect(routing.requests, hasLength(6));
     expect(
       routing.requests.every((request) => request.waypoints.length == 2),
@@ -1339,4 +1420,23 @@ class _RoutingAttempt {
   final RoutePreferences? preferences;
 
   bool get avoidMotorways => preferences?.avoidMotorways ?? false;
+}
+
+class _UnavailableRouter implements RoadRoutingService {
+  _UnavailableRouter(this.gatewayTimeout);
+  final bool gatewayTimeout;
+  int calls = 0;
+
+  @override
+  Future<RoadRouteResult> routeThrough(
+    List<GeoPoint> waypoints, {
+    RoutePreferences? preferences,
+    double? originBearingDegrees,
+  }) async {
+    calls++;
+    if (gatewayTimeout) {
+      throw const RoadRoutingException('Gateway timeout', statusCode: 504);
+    }
+    return Completer<RoadRouteResult>().future;
+  }
 }

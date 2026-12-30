@@ -210,6 +210,7 @@ jobs:
             --dart-define=RIDE_RELAY_BUILD_TIMESTAMP="$RIDE_RELAY_BUILD_TIMESTAMP" \
             --dart-define=RIDE_RELAY_TESTER_NOTES_URL="$TESTER_NOTES_URL" \
             --dart-define=RIDE_RELAY_API_BASE_URL="$RIDE_RELAY_API_BASE_URL" \
+            --dart-define=RIDE_RELAY_DISCOVERY_API_URL="$RIDE_RELAY_API_BASE_URL" \
             --dart-define=RIDE_RELAY_PUSH_ENABLED="$push_enabled" \
             --dart-define=RIDE_RELAY_FIREBASE_API_KEY="$RIDE_RELAY_FIREBASE_API_KEY" \
             --dart-define=RIDE_RELAY_FIREBASE_PROJECT_ID="$RIDE_RELAY_FIREBASE_PROJECT_ID" \
