@@ -99,7 +99,9 @@ jobs:
     needs: quality
     # The macOS 15 and 26 Arm runners both hit capacity before checkout.
     runs-on: macos-26-intel
-    timeout-minutes: 45
+    # Xcode compiles Nearby twice, once for the device app and again for
+    # the simulator tests. A cold Intel build took 30 minutes for the app alone.
+    timeout-minutes: 90
     defaults:
       run:
         working-directory: ${{ env.MOBILE_DIR }}
