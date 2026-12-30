@@ -76,6 +76,19 @@ List<String> _ids(List<FuelStopCandidate> candidates) =>
     candidates.map((candidate) => candidate.option.station.id).toList();
 
 void main() {
+  test('tour corridor preserves every pass and projects beyond 80 km', () {
+    final corridor = FuelRouteCorridor([
+      ..._route,
+      ..._route.reversed.skip(1),
+    ], 3);
+    final passes = corridor.passes(_beside(90)).toList();
+    expect(passes, hasLength(2));
+    expect(passes.first.alongKm, closeTo(90, 0.2));
+    expect(passes.last.alongKm, closeTo(110, 0.2));
+    expect(corridor.passes(_beside(75, eastMetres: 3500)), isEmpty);
+    expect(corridor.distanceKm, closeTo(200, 0.3));
+  });
+
   group('along a route', () {
     test('offers only stations ahead, within the corridor and look-ahead', () {
       final ranked = rankFuelStops(

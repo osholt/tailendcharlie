@@ -34,6 +34,34 @@ void main() {
     });
   });
 
+  test('planning respects the shortest tank and both reserve windows', () {
+    const solo = BikeFuelRangeProfile(
+      typicalRangeKm: 200,
+      reserveWarningKm: 70,
+    );
+    expect(FuelPlanningRange.resolve(), isNull);
+    expect(FuelPlanningRange.resolve(solo: solo)!.safeRangeKm, 130);
+    final group = GroupTankRangeSummary.compute(const [
+      RiderFuelRange(riderName: 'Alex', typicalRangeKm: 180),
+      RiderFuelRange(riderName: 'Jo', typicalRangeKm: 90, sharesRange: false),
+    ], routeDistanceKm: 400);
+    final range = FuelPlanningRange.resolve(solo: solo, group: group)!;
+    expect(range.limitingRangeKm, 180);
+    expect(range.sourceLabel, 'Group shortest (Alex)');
+    expect(range.safeRangeKm, 130);
+    expect(FuelPlanningRange.resolve(group: group)!.safeRangeKm, 135);
+  });
+
+  test(
+    'small shared tanks retain a reserve below the old 80 km spacing floor',
+    () {
+      final group = GroupTankRangeSummary.compute(const [
+        RiderFuelRange(riderName: 'Small', typicalRangeKm: 60),
+      ], routeDistanceKm: 155);
+      expect(FuelPlanningRange.resolve(group: group)!.safeRangeKm, 45);
+    },
+  );
+
   group('GroupTankRangeSummary.compute', () {
     test('uses the shortest shared range as the limiting bike', () {
       final summary = GroupTankRangeSummary.compute(const [

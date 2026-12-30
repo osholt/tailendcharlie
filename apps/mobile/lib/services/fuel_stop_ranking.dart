@@ -304,3 +304,100 @@ List<GeoPoint>? routeAheadOf(
   }
   return [path.last];
 }
+
+/// A long tour is a narrow series of boxes. Only project a station against
+/// contiguous stretches which might pass it, keeping the original odometer
+/// and both passes of an out-and-back.
+class FuelRouteCorridor {
+  FuelRouteCorridor(this.route, this.widthKm) {
+    if (!widthKm.isFinite || widthKm < 0) {
+      throw ArgumentError.value(widthKm, 'widthKm');
+    }
+    var first = 0;
+    var startKm = 0.0;
+    for (var i = 1; i < route.length; i++) {
+      distanceKm +=
+          GeoCalculations.distanceMeters(route[i - 1], route[i]) / 1000;
+      if (distanceKm - startKm < 12 && i < route.length - 1) continue;
+      final points = route.sublist(first, i + 1);
+      final bounds = fuelSearchBounds(
+        routeAhead: points,
+        rules: FuelStopRankingRules(
+          corridorMetres: widthKm * 1010,
+          lookAheadMetres: double.infinity,
+        ),
+      )!;
+      _sections.add((first: first, last: i, startKm: startKm, bounds: bounds));
+      first = i;
+      startKm = distanceKm;
+    }
+  }
+
+  final List<GeoPoint> route;
+  final double widthKm;
+  double distanceKm = 0;
+  final _sections =
+      <({int first, int last, double startKm, FuelBounds bounds})>[];
+
+  Iterable<FuelBounds> get boxes sync* {
+    for (final section in _sections) {
+      final box = section.bounds;
+      if (box.north - box.south < 0.5 && box.east - box.west < 0.75) {
+        yield box;
+        continue;
+      }
+      // A sparse GPX may span hundreds of kilometres in a single segment.
+      // Subdivide its search boxes only, leaving the actual geometry intact.
+      for (var i = section.first; i < section.last; i++) {
+        final a = route[i], b = route[i + 1];
+        final count = math.max(
+          1,
+          (GeoCalculations.distanceMeters(a, b) / 12000).ceil(),
+        );
+        var from = a;
+        for (var j = 1; j <= count; j++) {
+          final to = j == count
+              ? b
+              : GeoPoint(
+                  latitude: a.latitude + (b.latitude - a.latitude) * j / count,
+                  longitude:
+                      a.longitude + (b.longitude - a.longitude) * j / count,
+                );
+          yield fuelSearchBounds(
+            routeAhead: [from, to],
+            rules: FuelStopRankingRules(corridorMetres: widthKm * 1010),
+          )!;
+          from = to;
+        }
+      }
+    }
+  }
+
+  Iterable<({double alongKm, double offKm})> passes(GeoPoint point) sync* {
+    bool contains(FuelBounds box) =>
+        point.latitude >= box.south &&
+        point.latitude <= box.north &&
+        point.longitude >= box.west &&
+        point.longitude <= box.east;
+    for (var i = 0; i < _sections.length; i++) {
+      final start = _sections[i];
+      if (!contains(start.bounds)) continue;
+      while (i + 1 < _sections.length && contains(_sections[i + 1].bounds)) {
+        i++;
+      }
+      final points = route.sublist(start.first, _sections[i].last + 1);
+      for (final pass in GeoCalculations.passesNear(
+        point,
+        points,
+        corridorMeters: widthKm * 1000,
+      )) {
+        yield (
+          alongKm: start.startKm + pass.distanceAlongRouteMeters / 1000,
+          offKm: pass.distanceFromRouteMeters / 1000,
+        );
+      }
+    }
+  }
+}
+
+typedef FuelBounds = ({double west, double south, double east, double north});

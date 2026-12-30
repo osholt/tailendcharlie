@@ -41,6 +41,16 @@ opens a private ride invitation whose resolve token remains in the URL fragment.
 The latter falls back to a static, no-script install/help page when the app is
 not installed.
 
+The planner's bike, fuel, country and own-place sections live in
+`planner-bike.mjs` and `planner-fuel.mjs` (plain functions, unit tested) and the
+matching `planner-*-panel.mjs` files (the page). Fuel stops follow the app's
+planner in `apps/mobile/lib/services/planned_fuel_stops.dart`; change both
+together. Stations come from `data/fuel-stations.json`, which covers the UK,
+Ireland, the Isle of Man and the Channel Islands. Live prices, charger status
+and pass closures come from the relay, and the page says so when they are
+missing. Bike details, fuel settings and own places stay in first-party browser
+storage until **Clear local data** removes them.
+
 Three default-off motorcycle discovery layers use the bounded Wales
 proof-of-concept catalogue in `data/discovery-catalogue.geojson`. The planner
 filters it to the current viewport, renders the planned route above the
@@ -80,8 +90,26 @@ node scripts/export-mobile-biker-places.mjs
 The second command packages the web planner's combined, curated biker-place
 catalogue as the mobile app's offline point-of-interest asset.
 
+Refresh the planner copies of the app's station list, country rules and road
+jurisdictions after the app's data changes:
+
+```bash
+node scripts/export-web-fuel-stations.mjs
+node scripts/export-web-country-rules.mjs
+```
+
+After editing any page, stylesheet or script, restamp the `?v=` hashes so
+browsers load matching files:
+
+```bash
+node scripts/stamp-asset-versions.mjs
+```
+
+All three take `--check`, which changes nothing and fails when a file is out of
+date.
+
 Run the planner unit tests with:
 
 ```bash
-node --test *.test.mjs
+node --test
 ```

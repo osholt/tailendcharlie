@@ -12,7 +12,10 @@ import 'package:ride_relay/services/discovery_layer_preferences.dart';
 import 'package:ride_relay/services/fuel_preference.dart';
 import 'package:ride_relay/services/fuel_prices.dart';
 import 'package:ride_relay/services/fuel_station_catalogue.dart';
+import 'package:ride_relay/services/gpx_exporter.dart';
+import 'package:ride_relay/services/group_tank_range.dart';
 import 'package:ride_relay/services/motorcycle_discovery.dart';
+import 'package:ride_relay/services/planned_fuel_stops.dart';
 import 'package:ride_relay/services/ride_plan_router.dart';
 import 'package:ride_relay/services/road_routing.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -54,6 +57,60 @@ void main() {
     RelayFuelPriceClient.debugSetShared(null);
   });
 
+  test('multiple primaries preserve the original stop and shaping order', () {
+    const lunch = GeoPoint(latitude: 52.15, longitude: -1);
+    final route = ImportedRoute(
+      id: 'route',
+      name: 'Route',
+      importedAt: DateTime.utc(2026),
+      sourceFileName: 'route.gpx',
+      paths: const [
+        RoutePath(kind: RoutePathKind.track, points: [_here, lunch, _town]),
+      ],
+      waypoints: const [
+        RouteWaypoint(point: _here, name: 'Start'),
+        RouteWaypoint(point: lunch, name: 'Lunch'),
+        RouteWaypoint(point: _town, name: 'End'),
+      ],
+      shapingPoints: const [
+        RouteShapingPoint(
+          id: 'a',
+          point: GeoPoint(latitude: 52.05, longitude: -1),
+          legIndex: 0,
+        ),
+        RouteShapingPoint(
+          id: 'b',
+          point: GeoPoint(latitude: 52.13, longitude: -1),
+          legIndex: 0,
+        ),
+        RouteShapingPoint(
+          id: 'c',
+          point: GeoPoint(latitude: 52.25, longitude: -1),
+          legIndex: 1,
+        ),
+      ],
+    );
+    final plan = planFuelStops(
+      route: fuelStopQueryFor(
+        routePath: route.paths.single.points,
+      )!.routeAhead!,
+      limitingRangeKm: 16,
+      reserveKm: 3,
+      preference: const FuelPreference(FuelKind.e10),
+      options: _catalogue().stations.map((s) => FuelStopOption(station: s)),
+      now: DateTime.utc(2026),
+    );
+    final result = insertPlannedFuelStops(route, plan);
+    expect(result.waypoints.map((w) => w.name), [
+      'Start',
+      'Near Pump',
+      'Lunch',
+      'Far Pump',
+      'End',
+    ]);
+    expect(result.shapingPoints.map((s) => s.legIndex), [0, 1, 3]);
+  });
+
   test('a rider on the route searches from where they are', () {
     final query = fuelStopQueryFor(
       routePath: const [
@@ -85,6 +142,86 @@ void main() {
     expect(noRoute.origin!.latitude, 51.0);
 
     expect(fuelStopQueryFor(), isNull);
+  });
+
+  testWidgets('add all plans once, keeping the backup off the road itinerary', (
+    tester,
+  ) async {
+    await const BikeFuelRangeProfile(
+      typicalRangeKm: 60,
+      reserveWarningKm: 10,
+    ).save();
+    final routing = _StraightRouting();
+    final router = RidePlanRouter(routingService: routing);
+    final plan = RidePlan.toDestination(
+      const RidePlanPlace(point: _town, label: 'Town'),
+    );
+    ImportedRoute? updated;
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: ThemeData.dark(useMaterial3: true),
+        home: RouteReviewScreen(
+          route: placeholderPlanRoute(plan, currentLocation: _here),
+          distanceUnit: DistanceUnit.kilometres,
+          basemapConfiguration: const BasemapConfiguration(),
+          planning: RidePlanEditing(
+            plan: plan,
+            route: (plan, location) =>
+                router.route(plan, currentLocation: location),
+            searchService: _NoSearch(),
+            currentLocation: ValueNotifier<GeoPoint?>(_here),
+          ),
+          sharedFuelRanges: () => const [
+            RiderFuelRange(riderName: 'Alex', typicalRangeKm: 32),
+            RiderFuelRange(riderName: 'Jo', typicalRangeKm: 100),
+          ],
+          onRouteChanged: (value) => updated = value,
+          pointOfInterestLoader: () async => BikerPlaceCatalogue.empty,
+          discoveryLoader: () async => const MotorcycleDiscoveryCatalogue([]),
+          discoveryPreferencesLoader: DiscoveryLayerPreferences.load,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final initialCalls = routing.calls.length;
+    final button = find.byKey(const Key('planned-fuel-stops'));
+    final list = find
+        .descendant(
+          of: find.byType(ListView),
+          matching: find.byType(Scrollable),
+        )
+        .first;
+    await tester.scrollUntilVisible(
+      button.hitTestable(),
+      100,
+      scrollable: list,
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(button);
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Group shortest (Alex)'), findsOneWidget);
+    expect(find.textContaining('24.0 km safe range'), findsOneWidget);
+    expect(find.text('Save on fuel'), findsOneWidget);
+    await tester.tap(find.text('Min detour'));
+    await tester.pumpAndSettle();
+    expect(find.text('Primary · Far Pump'), findsOneWidget);
+    expect(find.text('Contingency backup · Near Pump'), findsOneWidget);
+    expect(find.text('No live price — placed by range'), findsNWidgets(2));
+    final add = find.byKey(const Key('add-planned-fuel'));
+    await tester.ensureVisible(add);
+    await tester.tap(add);
+    await tester.pumpAndSettle();
+    expect(routing.calls, hasLength(initialCalls + 1));
+    expect(routing.calls.last, hasLength(3));
+    final route = updated!;
+    expect(route.waypoints[1].name, 'Far Pump');
+    expect(route.waypoints[1].symbol, fuelStopSymbol);
+    expect(fuelBackupFor(route.waypoints[1])?.name, 'Near Pump');
+    expect(
+      const GpxExporter().exportClubGpx(route),
+      contains('<name>Near Pump</name>'),
+    );
+    expect(find.text('Backup for Far Pump · Near Pump'), findsOneWidget);
   });
 
   testWidgets('Navigate to fuel on the plan adds the chosen pump as a stop', (

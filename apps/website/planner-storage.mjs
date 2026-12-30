@@ -1,4 +1,8 @@
 export const PLANNER_DRAFT_KEY = "tec-planner-draft-v1";
+export const BIKE_PROFILE_KEY = "tec-planner-bike-v1";
+export const FUEL_SETTINGS_KEY = "tec-planner-fuel-v1";
+export const CUSTOM_PLACES_KEY = "tec-planner-places-v1";
+export const MAXIMUM_CUSTOM_PLACES = 200;
 export const PLANNER_DRAFT_MAX_AGE = 180 * 24 * 60 * 60 * 1000;
 
 export function encodePlannerDraft(state, savedAt = Date.now()) {
@@ -39,6 +43,7 @@ export function decodePlannerDraft(
         name: String(stop.name || "").slice(0, 100),
         longitude: Number(stop.longitude),
         latitude: Number(stop.latitude),
+        ...(stop.kind === "fuel" ? { kind: "fuel" } : {}),
       };
     });
 
@@ -93,6 +98,7 @@ export function decodePlannerDraft(
       avoidMajorRoads: Boolean(draft.avoidMajorRoads),
       avoidTolls: Boolean(draft.avoidTolls),
       avoidFerries: Boolean(draft.avoidFerries),
+      avoidUnsurfacedByways: draft.avoidUnsurfacedByways !== false,
       bikerLayerVisible: draft.bikerLayerVisible !== false,
       twistyLayerVisible: Boolean(draft.twistyLayerVisible),
       mountainPassLayerVisible: Boolean(draft.mountainPassLayerVisible),
@@ -101,6 +107,54 @@ export function decodePlannerDraft(
   } catch {
     return null;
   }
+}
+
+/// Places a rider keeps in this browser. They are never sent anywhere.
+export function decodeCustomPlaces(serialized) {
+  let raw;
+  try {
+    raw = JSON.parse(serialized);
+  } catch {
+    return [];
+  }
+  if (!Array.isArray(raw)) return [];
+  const ids = new Set();
+  return raw.slice(0, MAXIMUM_CUSTOM_PLACES).flatMap((place) => {
+    const id = String(place?.id ?? "");
+    const name = String(place?.name ?? "").trim().slice(0, 80);
+    if (
+      !id ||
+      ids.has(id) ||
+      !name ||
+      place.longitude == null ||
+      place.latitude == null ||
+      !validCoordinate(place.longitude, place.latitude)
+    ) {
+      return [];
+    }
+    ids.add(id);
+    return [
+      {
+        id,
+        name,
+        note: String(place.note ?? "").trim().slice(0, 200),
+        longitude: Number(place.longitude),
+        latitude: Number(place.latitude),
+      },
+    ];
+  });
+}
+
+export function upsertCustomPlace(places, place) {
+  const [clean] = decodeCustomPlaces(JSON.stringify([place]));
+  if (!clean) throw new Error("Give the place a name and a position on the map.");
+  if (places.some(({ id }) => id === clean.id)) {
+    return places.map((existing) => (existing.id === clean.id ? clean : existing));
+  }
+  if (places.length >= MAXIMUM_CUSTOM_PLACES) {
+    throw new Error(`You can keep up to ${MAXIMUM_CUSTOM_PLACES} places. Delete one first.`);
+  }
+  return [...places, clean];
 }
 
 function decodeMarkerReview(raw) {

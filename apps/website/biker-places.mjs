@@ -1,4 +1,4 @@
-import { BIKE_AND_BREW_PLACES } from "./bike-and-brew-places.mjs";
+import { BIKE_AND_BREW_PLACES } from "./bike-and-brew-places.mjs?v=43f4e413";
 
 const CURATED_BIKER_PLACES = Object.freeze([
   {

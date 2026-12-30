@@ -8,6 +8,88 @@ import 'package:ride_relay/services/gpx_parser.dart';
 import 'package:xml/xml.dart';
 
 void main() {
+  for (final profile in GpxExportProfile.values) {
+    test('optional fuel pins never become route stops in ${profile.name}', () {
+      const backup = RouteWaypoint(
+        point: GeoPoint(latitude: 52.01, longitude: -1.02),
+        name: 'Backup & café',
+      );
+      const other = RouteWaypoint(
+        point: GeoPoint(latitude: 52.03, longitude: -1.01),
+        name: 'Second backup',
+      );
+      const primary = RouteWaypoint(
+        point: GeoPoint(latitude: 52.02, longitude: -1),
+        name: 'Primary',
+        symbol: 'Gas Station',
+      );
+      final route = ImportedRoute(
+        id: 'fuel',
+        name: 'Fuel test',
+        importedAt: DateTime.utc(2026),
+        sourceFileName: 'fuel.gpx',
+        paths: const [
+          RoutePath(
+            kind: RoutePathKind.track,
+            points: [
+              GeoPoint(latitude: 52, longitude: -1),
+              GeoPoint(latitude: 52.02, longitude: -1),
+              GeoPoint(latitude: 52.04, longitude: -1),
+            ],
+          ),
+        ],
+        waypoints: [
+          const RouteWaypoint(
+            point: GeoPoint(latitude: 52, longitude: -1),
+            name: 'Start',
+          ),
+          withFuelBackup(primary, backup),
+          const RouteWaypoint(
+            point: GeoPoint(latitude: 52.04, longitude: -1),
+            name: 'End',
+          ),
+        ],
+      );
+      const exporter = GpxExporter();
+      final xml = exporter.export(
+        route,
+        profile: profile,
+        contingencyFuelWaypoints: [other, other],
+      );
+      final doc = XmlDocument.parse(xml);
+      final pins = doc.findAllElements('wpt').toList();
+      expect(pins, hasLength(5));
+      for (final pin in pins.skip(3)) {
+        expect(pin.findElements('sym').single.innerText, 'Gas Station');
+        expect(
+          pin.findElements('desc').single.innerText,
+          startsWith('Contingency backup fuel stop — '),
+        );
+      }
+      expect(
+        doc.findAllElements('rtept').map((p) => p.getAttribute('lon')),
+        isNot(contains('-1.02')),
+      );
+      for (final pt in doc.findAllElements('rtept')) {
+        expect(double.parse(pt.getAttribute('lon')!), -1);
+      }
+      final parsed = const GpxParser().parse(
+        Uint8List.fromList(utf8.encode(xml)),
+        routeId: 'fuel',
+        sourceFileName: 'fuel.gpx',
+        importedAt: DateTime.utc(2026),
+      );
+      expect(parsed.waypoints.map((w) => w.name), ['Start', 'Primary', 'End']);
+      expect(
+        fuelBackupFor(parsed.waypoints[1])?.name,
+        'Backup & café',
+        reason: jsonEncode(parsed.waypoints[1].toJson()),
+      );
+      final again = XmlDocument.parse(exporter.exportClubGpx(parsed));
+      expect(again.findAllElements('wpt'), hasLength(4));
+    });
+  }
+
   test('exports valid GPX 1.1 tracks, routes, and waypoints', () {
     final route = ImportedRoute(
       id: 'route-1',

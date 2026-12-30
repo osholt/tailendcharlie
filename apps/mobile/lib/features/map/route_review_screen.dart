@@ -32,6 +32,12 @@ import '../../services/route_verification.dart';
 import '../../services/route_waypoint_editor.dart';
 import '../../services/fuel_stop_finder.dart';
 import '../../services/fuel_stop_ranking.dart';
+import '../../services/gpx_exporter.dart';
+import '../../services/group_tank_range.dart';
+import '../../services/planned_fuel_stops.dart';
+import '../../services/route_progress.dart';
+import '../../relay/live_presence.dart';
+import '../ride/active_ride_shell.dart' show ActiveRideShell;
 import 'fuel_stop_flow.dart';
 import 'fuel_stop_sheet.dart';
 import 'maneuver_list_screen.dart';
@@ -175,6 +181,7 @@ class RouteReviewScreen extends StatefulWidget {
     this.discoveryPreferencesLoader,
     this.planning,
     this.onPlanChanged,
+    this.sharedFuelRanges,
   });
 
   final ImportedRoute route;
@@ -230,6 +237,27 @@ class RouteReviewScreen extends StatefulWidget {
   /// Reports each change to the plan, so the host can keep the rider's last
   /// word on solo or group and on the itinerary.
   final ValueChanged<RidePlan>? onPlanChanged;
+  final List<RiderFuelRange> Function()? sharedFuelRanges;
+
+  // Capture the host before pushing a new Navigator page. Read the current
+  // opt-in ranges only when the rider opens the planner.
+  static List<RiderFuelRange> Function()? _sharedRanges(BuildContext context) {
+    final controller = context
+        .findAncestorWidgetOfExactType<ActiveRideShell>()
+        ?.rideController;
+    if (controller == null) return null;
+    return () => [
+      if (controller.coordinationMode.isGroup)
+        for (final rider in controller.livePresence)
+          if (!rider.isLocal &&
+              rider.freshness.isTrustworthy &&
+              rider.fuelRangeKm != null)
+            RiderFuelRange(
+              riderName: rider.displayName,
+              typicalRangeKm: rider.fuelRangeKm!,
+            ),
+    ];
+  }
 
   /// Opens the plan surface and returns the confirmed plan and its route, or
   /// null when the rider cancels.
@@ -253,6 +281,7 @@ class RouteReviewScreen extends StatefulWidget {
     Future<MotorcycleDiscoveryCatalogue> Function()? discoveryLoader,
     Future<DiscoveryLayerPreferences> Function()? discoveryPreferencesLoader,
   }) async {
+    final ranges = _sharedRanges(context);
     var plan = planning.plan;
     ImportedRoute? routed = route;
     MarkerPlanReview? markerReview;
@@ -277,6 +306,7 @@ class RouteReviewScreen extends StatefulWidget {
           canEditStops: true,
           showMarkerPlan: showMarkerPlan,
           planning: planning,
+          sharedFuelRanges: ranges,
           onPlanChanged: (value) => plan = value,
           onRouteChanged: (value) => routed = value,
           onMarkerReviewChanged: (value) => markerReview = value,
@@ -318,35 +348,38 @@ class RouteReviewScreen extends StatefulWidget {
     Future<BikerPlaceCatalogue> Function()? pointOfInterestLoader,
     Future<MotorcycleDiscoveryCatalogue> Function()? discoveryLoader,
     Future<DiscoveryLayerPreferences> Function()? discoveryPreferencesLoader,
-  }) async =>
-      await Navigator.of(context).push<RouteReviewAction>(
-        MaterialPageRoute(
-          fullscreenDialog: true,
-          builder: (_) => RouteReviewScreen(
-            route: route,
-            distanceUnit: distanceUnit,
-            basemapConfiguration: basemapConfiguration,
-            distanceMeters: distanceMeters,
-            duration: duration,
-            twistinessScore: twistinessScore,
-            warnings: warnings,
-            verification: verification,
-            previousRoute: previousRoute,
-            comparisonRoute: comparisonRoute,
-            canEditStops: canEditStops,
-            canGenerateAlternative: canGenerateAlternative,
-            showMarkerPlan: showMarkerPlan,
-            onMarkerReviewChanged: onMarkerReviewChanged,
-            onReshapeRoute: onReshapeRoute,
-            onRouteChanged: onRouteChanged,
-            onGenerateAlternative: onGenerateAlternative,
-            pointOfInterestLoader: pointOfInterestLoader,
-            discoveryLoader: discoveryLoader,
-            discoveryPreferencesLoader: discoveryPreferencesLoader,
+  }) async {
+    final ranges = _sharedRanges(context);
+    return await Navigator.of(context).push<RouteReviewAction>(
+          MaterialPageRoute(
+            fullscreenDialog: true,
+            builder: (_) => RouteReviewScreen(
+              route: route,
+              distanceUnit: distanceUnit,
+              basemapConfiguration: basemapConfiguration,
+              distanceMeters: distanceMeters,
+              duration: duration,
+              twistinessScore: twistinessScore,
+              warnings: warnings,
+              verification: verification,
+              previousRoute: previousRoute,
+              comparisonRoute: comparisonRoute,
+              canEditStops: canEditStops,
+              sharedFuelRanges: ranges,
+              canGenerateAlternative: canGenerateAlternative,
+              showMarkerPlan: showMarkerPlan,
+              onMarkerReviewChanged: onMarkerReviewChanged,
+              onReshapeRoute: onReshapeRoute,
+              onRouteChanged: onRouteChanged,
+              onGenerateAlternative: onGenerateAlternative,
+              pointOfInterestLoader: pointOfInterestLoader,
+              discoveryLoader: discoveryLoader,
+              discoveryPreferencesLoader: discoveryPreferencesLoader,
+            ),
           ),
-        ),
-      ) ??
-      RouteReviewAction.cancel;
+        ) ??
+        RouteReviewAction.cancel;
+  }
 
   @override
   State<RouteReviewScreen> createState() => _RouteReviewScreenState();
@@ -713,6 +746,35 @@ class _RouteReviewScreenState extends State<RouteReviewScreen> {
       insertRouteWaypoint(route, fuelStopWaypoint(chosen)),
       failurePrefix: 'Could not route via ${chosen.label}.',
     );
+  }
+
+  Future<void> _addPlannedFuel(PlannedFuelStopPlan plan) async {
+    if (_reshaping || _reshapeQueued || _generatingAlternative) return;
+    final candidate = insertPlannedFuelStops(route, plan);
+    await _recalculateEditedRoute(
+      candidate,
+      failurePrefix: 'Could not route via the planned fuel stops.',
+    );
+    if (!mounted || _planError != null || _reshapeError != null) return;
+    // Actual road access can be much longer than the estimated detour.
+    final progress = routeWaypointProgressMeters(_route);
+    var previous = 0.0;
+    for (var i = 1; i < progress.length; i++) {
+      if (i < progress.length - 1 &&
+          _route.waypoints[i].symbol != fuelStopSymbol) {
+        continue;
+      }
+      if (progress[i] - previous > plan.safeRangeKm * 1000) {
+        setState(
+          () => _warnings = [
+            ..._warnings,
+            'The recalculated route exceeds the safe range between fuel stops. Review the fuel plan before riding.',
+          ],
+        );
+        break;
+      }
+      previous = progress[i];
+    }
   }
 
   /// The plan with [candidate]'s stops and adjustments: what a café or
@@ -1388,6 +1450,7 @@ class _RouteReviewScreenState extends State<RouteReviewScreen> {
         .where((points) => points.isNotEmpty)
         .toList(growable: false);
     final reviewWaypoints = _reviewWaypoints(route);
+    final backups = route.waypoints.map(fuelBackupFor).nonNulls.toList();
     final plan = _plan;
     // On the plan surface the pins are the plan's places, so a dragged or
     // added stop is where the rider put it while its route is calculated.
@@ -1710,6 +1773,16 @@ class _RouteReviewScreenState extends State<RouteReviewScreen> {
                                       ),
                                     ),
                                   )
+                                  .followedBy(
+                                    backups.map(
+                                      (backup) => RoutePreviewPin(
+                                        point: backup.point,
+                                        kind: 'fuel-backup',
+                                        label: 'Backup · ${backup.name}',
+                                        interactive: true,
+                                      ),
+                                    ),
+                                  )
                                   .followedBy(pointOfInterestPins)
                                   .followedBy(discoveryPins)
                                   .toList(growable: false),
@@ -1717,6 +1790,12 @@ class _RouteReviewScreenState extends State<RouteReviewScreen> {
                               fitPadding: routeReviewMapFitPadding,
                               reshapeEnabled: _reshapeEnabled,
                               onPinTap: (pin) {
+                                if (pin.kind == 'fuel-backup') {
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                    SnackBar(content: Text(pin.label!)),
+                                  );
+                                  return;
+                                }
                                 final place = _pointOfInterestForPin(pin);
                                 if (place != null) {
                                   unawaited(_showPointOfInterest(place));
@@ -1795,6 +1874,22 @@ class _RouteReviewScreenState extends State<RouteReviewScreen> {
                                             ),
                                             borderStrokeWidth: 2,
                                           ),
+                                    ],
+                                  ),
+                                if (backups.isNotEmpty)
+                                  MarkerLayer(
+                                    markers: [
+                                      for (final backup in backups)
+                                        Marker(
+                                          point: _latLng(backup.point),
+                                          child: Tooltip(
+                                            message: 'Backup · ${backup.name}',
+                                            child: const Icon(
+                                              Icons.local_gas_station,
+                                              color: TecColors.caution,
+                                            ),
+                                          ),
+                                        ),
                                     ],
                                   ),
                                 if (reviewWaypoints.isNotEmpty)
@@ -2418,6 +2513,15 @@ class _RouteReviewScreenState extends State<RouteReviewScreen> {
                     const SizedBox(height: TecSize.gap),
                     RouteInsightsPanel(
                       route: _route,
+                      sharedFuelRanges: widget.sharedFuelRanges,
+                      onAddFuelStops:
+                          canEditStops &&
+                              _reshapeCallback != null &&
+                              !_reshaping &&
+                              !_reshapeQueued &&
+                              !_generatingAlternative
+                          ? (plan) => unawaited(_addPlannedFuel(plan))
+                          : null,
                       duration: calibratedDuration,
                       countryCodes: _verification?.countryCodes ?? const [],
                       bikeProfile: _bike,

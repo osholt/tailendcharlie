@@ -7,13 +7,17 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../../app/tec_theme.dart';
 import '../../domain/distance_unit.dart';
+import '../../domain/geo_point.dart';
 import '../../services/fuel_preference.dart';
 import '../../services/fuel_prices.dart';
 import '../../services/fuel_station_catalogue.dart';
 import '../../services/fuel_stop_finder.dart';
 import '../../services/fuel_stop_ranking.dart';
+import '../../services/group_tank_range.dart';
 import '../../services/measurement_formatter.dart';
+import '../../services/planned_fuel_stops.dart';
 import '../settings/fuel_preference_settings.dart';
 
 /// One line of distance for a candidate: "4.2 mi ahead · 0.6 mi detour", or
@@ -504,6 +508,354 @@ class _FuelStopButtonState extends State<FuelStopButton> {
     return ListenableBuilder(
       listenable: preference,
       builder: (context, _) => button(preference.value),
+    );
+  }
+}
+
+/// Opening this sheet is the rider's explicit request for corridor data.
+class PlannedFuelStopSheet extends StatefulWidget {
+  const PlannedFuelStopSheet({
+    super.key,
+    required this.route,
+    required this.distanceUnit,
+    required this.canAdd,
+    this.group,
+  });
+
+  final List<GeoPoint> route;
+  final DistanceUnit distanceUnit;
+  final bool canAdd;
+  final GroupTankRangeSummary? group;
+
+  @override
+  State<PlannedFuelStopSheet> createState() => _PlannedFuelStopSheetState();
+}
+
+class _PlannedFuelStopSheetState extends State<PlannedFuelStopSheet> {
+  FuelCostStrategy _strategy = FuelCostStrategy.saveMoney;
+  FuelPlanningRange? _range;
+  FuelStopFinder? _finder;
+  PlannedFuelStopPlan? _plan;
+  bool _loading = true;
+  bool _optional = false;
+  String? _error;
+  String _input = '';
+  Timer? _expiry;
+
+  bool get _miles => widget.distanceUnit == DistanceUnit.miles;
+  String _distance(double km) =>
+      MeasurementFormatter(widget.distanceUnit).distance(km * 1000);
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_load());
+  }
+
+  @override
+  void dispose() {
+    _expiry?.cancel();
+    super.dispose();
+  }
+
+  Future<void> _load() async {
+    _expiry?.cancel();
+    setState(() {
+      _error = null;
+      _plan = null;
+      _loading = true;
+    });
+    try {
+      _finder ??= await FuelStopFinder.shared();
+      _range ??= FuelPlanningRange.resolve(
+        solo: await BikeFuelRangeProfile.load(),
+        group: widget.group,
+      );
+      final range = _range;
+      if (range == null || !mounted) return;
+      _plan = await _finder!.planForRoute(
+        route: widget.route,
+        range: range,
+        strategy: _strategy,
+        includeOptionalStop: _optional,
+      );
+      if (!mounted) return;
+      if (_plan!.legs.isNotEmpty) {
+        _expiry = Timer(
+          _plan!.preference.isElectric
+              ? const Duration(minutes: 2)
+              : fuelPriceClientCacheFor,
+          () {
+            if (!mounted) return;
+            setState(() {
+              _plan = null;
+              _error =
+                  'Refresh the plan to check current prices and availability.';
+            });
+          },
+        );
+      }
+    } on Object {
+      _error = 'Could not plan fuel stops. Try again.';
+    } finally {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  void _setRange() {
+    final value = double.tryParse(_input.trim().replaceAll(',', '.'));
+    if (value == null || !value.isFinite || value <= 0 || value > 2000) {
+      setState(() => _error = 'Enter a range above zero and up to 2000.');
+      return;
+    }
+    FocusScope.of(context).unfocus();
+    final km = value * (_miles ? 1.609344 : 1);
+    _range = FuelPlanningRange(
+      limitingRangeKm: km,
+      reserveKm: km * 0.15,
+      sourceLabel: 'This ride',
+    );
+    unawaited(_load());
+  }
+
+  static const _warning = TextStyle(color: TecColors.caution);
+
+  @override
+  Widget build(BuildContext context) {
+    final range = _range;
+    final plan = _plan;
+    final theme = Theme.of(context).textTheme;
+    return SafeArea(
+      child: Padding(
+        padding: EdgeInsets.only(
+          bottom: MediaQuery.viewInsetsOf(context).bottom,
+        ),
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(16, 0, 16, 20),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text('Planned fuel stops', style: theme.titleLarge),
+              const SizedBox(height: 8),
+              if (_finder case final finder?)
+                Text(finder.preference.value.summary),
+              if (range != null) ...[
+                Text(
+                  '${range.sourceLabel} · ${_distance(range.limitingRangeKm)} full',
+                ),
+                Text(
+                  '${_distance(range.safeRangeKm)} safe range · ${_distance(range.reserveKm)} reserve',
+                ),
+                if (range.reserveKm >= range.limitingRangeKm)
+                  const Text(
+                    'Reserve exceeds usable range. Check your saved tank settings.',
+                    style: _warning,
+                  ),
+              ] else if (!_loading && _finder != null) ...[
+                const Text(
+                  'Enter your full range or the shortest in your group. '
+                  'This ride keeps 15% in reserve.',
+                ),
+                const SizedBox(height: 8),
+                TextField(
+                  key: const Key('planned-fuel-range'),
+                  keyboardType: const TextInputType.numberWithOptions(
+                    decimal: true,
+                  ),
+                  decoration: InputDecoration(
+                    labelText: 'Full range (${_miles ? 'mi' : 'km'})',
+                  ),
+                  onChanged: (text) => _input = text,
+                  onSubmitted: (_) => _setRange(),
+                ),
+                FilledButton(
+                  onPressed: _setRange,
+                  child: const Text('Plan stops'),
+                ),
+              ],
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 6,
+                runSpacing: 4,
+                children: [
+                  for (final strategy in FuelCostStrategy.values)
+                    ChoiceChip(
+                      label: Text(switch (strategy) {
+                        FuelCostStrategy.saveMoney => 'Save on fuel',
+                        FuelCostStrategy.balanced => 'Balanced',
+                        FuelCostStrategy.minimumDetour => 'Min detour',
+                      }),
+                      selected: strategy == _strategy,
+                      onSelected: _loading
+                          ? null
+                          : (selected) {
+                              if (!selected) return;
+                              setState(() => _strategy = strategy);
+                              if (_range != null) unawaited(_load());
+                            },
+                    ),
+                ],
+              ),
+              if (_loading) const LinearProgressIndicator(),
+              if (_error case final message?) ...[
+                Text(message, style: _warning),
+                if (range != null || _finder == null)
+                  OutlinedButton(
+                    onPressed: _load,
+                    child: const Text('Refresh plan'),
+                  ),
+              ],
+              if (plan != null) ...[
+                const SizedBox(height: 8),
+                Text(
+                  'Start full · ${_distance(plan.routeDistanceKm)} route. '
+                  'Detours are estimates. Check access and opening hours.',
+                ),
+                if (plan.uncoveredLegWarning case final warning?)
+                  Text(warning, style: _warning),
+                if (!plan.needsFuelStop && plan.legs.isEmpty) ...[
+                  const Text('Within safe range on one tank.'),
+                  if (_optional)
+                    const Text('No optional stop found within range.')
+                  else
+                    OutlinedButton(
+                      onPressed: () {
+                        _optional = true;
+                        unawaited(_load());
+                      },
+                      child: const Text('Find an optional stop'),
+                    ),
+                ],
+                for (final (i, leg) in plan.legs.indexed)
+                  _legCard(i, leg, plan),
+                if (plan.needsFuelStop || plan.legs.isNotEmpty)
+                  Text(
+                    '${_distance(plan.finalLegKm)} to finish',
+                    style: plan.finalLegKm > plan.safeRangeKm
+                        ? _warning
+                        : theme.titleMedium,
+                  ),
+                if (plan.legs.isNotEmpty &&
+                    plan.canReachFinish &&
+                    widget.canAdd) ...[
+                  const SizedBox(height: 12),
+                  FilledButton.icon(
+                    key: const Key('add-planned-fuel'),
+                    onPressed: () => Navigator.of(context).pop(plan),
+                    icon: const Icon(Icons.add_location_alt_outlined),
+                    label: const Text('Add fuel stops to route'),
+                  ),
+                  const Text(
+                    'Only primary stops change the route. Backups are optional GPX pins.',
+                  ),
+                ],
+                const SizedBox(height: 8),
+                if (plan.coverageCaveat.isNotEmpty)
+                  Text(plan.coverageCaveat, style: theme.bodySmall),
+                for (final credit in plan.attributions)
+                  Text(credit, style: theme.bodySmall),
+                for (final url in plan.reportErrorUrls)
+                  TextButton(
+                    onPressed: () => unawaited(
+                      launchUrl(url, mode: LaunchMode.externalApplication),
+                    ),
+                    child: const Text('Report a wrong price'),
+                  ),
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _legCard(int index, PlannedFuelLeg leg, PlannedFuelStopPlan plan) {
+    final primary = leg.primaryStop;
+    final backup = leg.contingencyStop;
+    final savings = leg.savingsPerUnit;
+    final unit = plan.preference.isElectric ? 'kWh' : 'L';
+    return Container(
+      margin: const EdgeInsets.symmetric(vertical: 8),
+      padding: const EdgeInsets.all(TecSize.margin),
+      decoration: BoxDecoration(
+        color: TecColors.surface2,
+        borderRadius: BorderRadius.circular(TecRadius.control),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            'Leg ${index + 1} · ${_distance(leg.distanceKm)}',
+            style: Theme.of(context).textTheme.labelLarge,
+          ),
+          if (leg.uncoveredLegWarning case final warning?)
+            Text(warning, style: _warning),
+          _station('Primary', primary, plan),
+          if (leg.isPriceOptimised && savings != null && savings >= 0.1)
+            Text(
+              '~${_unitPrice(savings, primary.currency!, unit)} cheaper than corridor max',
+              style: const TextStyle(color: TecColors.ok),
+            ),
+          const Divider(),
+          if (backup != null) ...[
+            _station('Contingency backup', backup, plan),
+            Text(switch (leg.contingencyRelation!) {
+              ContingencyRelation.beforePrimary =>
+                'Before the primary — decide in advance.',
+              ContingencyRelation.withinReserveAfterPrimary =>
+                'After the primary · uses reserve.',
+              ContingencyRelation.nearbyAlternative => 'Nearby alternative.',
+            }, style: _warning),
+          ] else
+            Text(leg.gapWarning!, style: _warning),
+        ],
+      ),
+    );
+  }
+
+  String _unitPrice(double price, String currency, String unit) {
+    final text = formatFuelPrice(price, currency);
+    return currency == 'USD' ? text : '$text/$unit';
+  }
+
+  Widget _station(
+    String label,
+    PlannedFuelStation station,
+    PlannedFuelStopPlan plan,
+  ) {
+    final price = station.price;
+    final electric = plan.preference.isElectric;
+    final time = station.reportedAt?.toLocal();
+    final local = MaterialLocalizations.of(context);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          '$label · ${station.option.label}',
+          style: Theme.of(context).textTheme.titleMedium,
+        ),
+        Text(
+          '${_distance(station.alongRouteKm)} along route · ${_distance(station.detourKm)} detour',
+        ),
+        if (price != null && time != null)
+          Text(
+            '${_unitPrice(price, station.currency!, electric ? 'kWh' : 'L')} · '
+            '${local.formatShortDate(time)} ${TimeOfDay.fromDateTime(time).format(context)}',
+          )
+        else
+          const Text('No live price — placed by range'),
+        if (electric)
+          Text(
+            station.available
+                ? 'Compatible connector observed available'
+                : 'Check connector availability before riding.',
+          )
+        else if (station.compatibility == FuelCompatibility.unrecorded &&
+            !plan.preference.kind.commonlyStocked &&
+            price == null)
+          const Text('Grade unconfirmed', style: _warning),
+      ],
     );
   }
 }
