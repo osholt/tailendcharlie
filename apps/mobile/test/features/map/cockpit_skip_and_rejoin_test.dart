@@ -165,6 +165,37 @@ void main() {
     });
   });
 
+  testWidgets('the final four metres update the arrival card', (tester) async {
+    final start = _at(0, 0);
+    final finish = _at(0.002, 0);
+    final route = ImportedRoute(
+      id: 'short-trip',
+      name: 'Short trip',
+      importedAt: _start,
+      sourceFileName: '',
+      paths: [
+        RoutePath(kind: RoutePathKind.route, points: [start, finish]),
+      ],
+      waypoints: [
+        RouteWaypoint(point: start),
+        RouteWaypoint(point: finish),
+      ],
+      maneuvers: [RouteManeuver(position: finish, type: 'arrive')],
+    );
+    final ride = _Ride(routing: _Routing.offline(), route: route);
+    await ride.pump(tester);
+    await ride.rideTo(tester, _at(0.00196, 0));
+    String prompt() => tester
+        .widget<Semantics>(find.byKey(const Key('navigation-guidance-banner')))
+        .properties
+        .label!;
+    expect(prompt(), contains('in 4 m'));
+    await ride.rideTo(tester, finish);
+    expect(prompt(), contains('Arrived at the destination'));
+    expect(find.text('Arrived at the destination'), findsOneWidget);
+    await ride.finish(tester);
+  });
+
   group('skipping on the map', () {
     testWidgets('one handlebar press drops the stop for this rider only', (
       tester,

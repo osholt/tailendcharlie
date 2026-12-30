@@ -5575,7 +5575,9 @@ class _RideMapScreenState extends State<RideMapScreen>
     if (currentGuidance == null || nextGuidance == null) {
       return currentGuidance == null && nextGuidance == null;
     }
+    // A short final step must still replace the countdown with the arrival.
     return currentGuidance.maneuver == nextGuidance.maneuver &&
+        currentGuidance.atArrival == nextGuidance.atArrival &&
         (currentGuidance.distanceMeters - nextGuidance.distanceMeters).abs() <
             5;
   }
@@ -15288,6 +15290,9 @@ class NavigationGuidanceBanner extends StatelessWidget {
     final formatter = MeasurementFormatter(distanceUnit);
     final distance = formatter.distance(guidance.distanceMeters);
     final instruction = guidance.instruction;
+    final arrival = guidance.atArrival
+        ? instruction.text.replaceFirst('Arrive at ', 'Arrived at ')
+        : null;
     final following = guidance.followingInstruction;
     final showLanes = maneuverLanesAreShowable(instruction.lanes);
     final followingDistance = guidance.followingDistanceMeters == null
@@ -15296,7 +15301,10 @@ class NavigationGuidanceBanner extends StatelessWidget {
     // Spoken rather than seen, so the wording names the junction the symbol
     // shows: standaloneText, not the text drawn beside the symbol.
     final semanticLabel = [
-      '${instruction.standaloneText} in $distance.',
+      if (arrival != null)
+        '$arrival.'
+      else
+        '${instruction.standaloneText} in $distance.',
       if (showLanes) maneuverLaneSummary(instruction.lanes),
       if (following != null)
         'Then ${following.standaloneText}'
@@ -15348,28 +15356,32 @@ class NavigationGuidanceBanner extends StatelessWidget {
                       //
                       // Keyed on the manoeuvre so a new junction starts its own
                       // count instead of gliding down from the last one's.
-                      SmoothCountdown(
-                        key: ValueKey(instruction.maneuver.identity),
-                        meters: guidance.distanceMeters,
-                        builder: (context, meters) => Text(
-                          formatter.distance(meters),
-                          maxLines: 1,
-                          style: TextStyle(
-                            color: TecColors.text,
-                            fontSize: (compact ? 32 : 36) * scale,
-                            fontWeight: FontWeight.w800,
-                            fontFeatures: const [FontFeature.tabularFigures()],
-                            // Tight leading: the number is one line and every
-                            // point of height here is paid for out of the band
-                            // the camera's forward bias has to clear.
-                            height: 1.0,
+                      if (arrival == null)
+                        SmoothCountdown(
+                          key: ValueKey(instruction.maneuver.identity),
+                          meters: guidance.distanceMeters,
+                          builder: (context, meters) => Text(
+                            formatter.distance(meters),
+                            maxLines: 1,
+                            style: TextStyle(
+                              color: TecColors.text,
+                              fontSize: (compact ? 32 : 36) * scale,
+                              fontWeight: FontWeight.w800,
+                              fontFeatures: const [
+                                FontFeature.tabularFigures(),
+                              ],
+                              // Tight leading: the number is one line and every
+                              // point of height here is paid for out of the band
+                              // the camera's forward bias has to clear.
+                              height: 1.0,
+                            ),
                           ),
                         ),
-                      ),
                       Text(
-                        enlarged
-                            ? _enlargedInstructionText(instruction)
-                            : instruction.text,
+                        arrival ??
+                            (enlarged
+                                ? _enlargedInstructionText(instruction)
+                                : instruction.text),
                         // Never ellipsize the action in an enlarged display.
                         // Long roundabout exit wording can occupy three lines
                         // on a narrow phone with larger accessibility text.

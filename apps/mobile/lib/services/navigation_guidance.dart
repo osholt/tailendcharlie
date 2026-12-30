@@ -217,6 +217,11 @@ class NavigationGuidance {
   final double? followingDistanceMeters;
   final ManeuverInstruction? followingInstruction;
 
+  /// The last half metre rounds to zero on the metric trip panel. An
+  /// intermediate stop can reach this point without ending the ride.
+  bool get atArrival =>
+      instruction.kind == ManeuverKind.arrive && distanceMeters < 0.5;
+
   String get roadLabel => instruction.roadLabel;
 }
 
