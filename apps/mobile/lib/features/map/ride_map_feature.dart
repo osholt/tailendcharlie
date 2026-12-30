@@ -3025,15 +3025,18 @@ class _RideMapScreenState extends State<RideMapScreen>
                                 onPressed: () =>
                                     unawaited(_showDiscoveryLayersSheet()),
                               ),
-                              if (_effectivePosition != null) ...[
-                                const SizedBox(height: 12),
+                              const SizedBox(height: 12),
+                              // Home shows “Show my location” in this slot until
+                              // the first fix. Keep Layers above it throughout.
+                              if (_effectivePosition == null)
+                                const SizedBox(height: MapCircleButton.diameter)
+                              else
                                 MapCircleButton(
                                   key: const Key('free-roam-locate-button'),
                                   icon: Icons.my_location_rounded,
                                   tooltip: 'Centre on my location',
                                   onPressed: _recenterOnEffectivePosition,
                                 ),
-                              ],
                             ],
                           ),
                         ),

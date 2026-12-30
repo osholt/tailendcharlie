@@ -60,6 +60,9 @@ class RoutePreviewAlternativeLine {
   final List<List<GeoPoint>> paths;
   final GeoPoint? anchorPoint;
   final bool selected;
+
+  bool hasSamePaths(List<List<GeoPoint>> other) =>
+      _samePreviewPaths(paths, other);
 }
 
 /// Picks a representative point along [paths] for a floating route pill,

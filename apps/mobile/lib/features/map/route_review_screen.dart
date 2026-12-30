@@ -1749,6 +1749,18 @@ class _RouteReviewScreenState extends State<RouteReviewScreen> {
       plan,
       calibrationFactor,
     );
+    Widget styleChoices(RidePlan plan) => _RouteStyleAlternativesStrip(
+      selectedStyle: plan.preferences.style,
+      alternatives: _styleAlternatives,
+      hasMapAlternatives: alternativeMapLines.length > 1,
+      loadingStyles: _loadingStyles,
+      currentRoute: _planRouted ? _currentAsPlanRoute() : null,
+      distanceUnit: distanceUnit,
+      calibrationFactor: calibrationFactor,
+      enabled: !_reshapeQueued && !_generatingAlternative,
+      onSelectStyle: _selectRouteStyle,
+    );
+
     final allAlternativePoints = [
       for (final alt in alternativeMapLines)
         if (!alt.selected)
@@ -2356,18 +2368,7 @@ class _RouteReviewScreenState extends State<RouteReviewScreen> {
                 children: [
                   if (plan != null) ...[
                     if (alternativesAboveItinerary) ...[
-                      _RouteStyleAlternativesStrip(
-                        selectedStyle: plan.preferences.style,
-                        alternatives: _styleAlternatives,
-                        loadingStyles: _loadingStyles,
-                        currentRoute: _planRouted
-                            ? _currentAsPlanRoute()
-                            : null,
-                        distanceUnit: distanceUnit,
-                        calibrationFactor: calibrationFactor,
-                        enabled: !_reshapeQueued && !_generatingAlternative,
-                        onSelectStyle: _selectRouteStyle,
-                      ),
+                      styleChoices(plan),
                       const SizedBox(height: 10),
                     ],
                     RidePlanItinerary(
@@ -2407,18 +2408,7 @@ class _RouteReviewScreenState extends State<RouteReviewScreen> {
                     ],
                     if (!alternativesAboveItinerary) ...[
                       const SizedBox(height: 10),
-                      _RouteStyleAlternativesStrip(
-                        selectedStyle: plan.preferences.style,
-                        alternatives: _styleAlternatives,
-                        loadingStyles: _loadingStyles,
-                        currentRoute: _planRouted
-                            ? _currentAsPlanRoute()
-                            : null,
-                        distanceUnit: distanceUnit,
-                        calibrationFactor: calibrationFactor,
-                        enabled: !_reshapeQueued && !_generatingAlternative,
-                        onSelectStyle: _selectRouteStyle,
-                      ),
+                      styleChoices(plan),
                     ],
                     const SizedBox(height: 10),
                     Material(
@@ -2902,13 +2892,17 @@ class _RouteReviewScreenState extends State<RouteReviewScreen> {
     final l10n = context.l10n;
     final anchors = <GeoPoint>[];
     final lines = <RoutePreviewAlternativeLine>[];
-    for (final style in orderedStyles) {
+    // A short trip can follow exactly the same roads for several styles.
+    // Give the selected style first claim on the label, then draw it last.
+    for (final style in orderedStyles.reversed) {
       final alt = _styleAlternatives[style]!;
       final paths = alt.route.paths
           .map((path) => path.points)
           .where((points) => points.length >= 2)
           .toList(growable: false);
-      if (paths.isEmpty) continue;
+      if (paths.isEmpty || lines.any((line) => line.hasSamePaths(paths))) {
+        continue;
+      }
       final anchor = alternativeAnchorPoint(paths, avoidPoints: anchors);
       if (anchor != null) anchors.add(anchor);
       final name = _shortStyleLabel(l10n, style);
@@ -2923,7 +2917,8 @@ class _RouteReviewScreenState extends State<RouteReviewScreen> {
         ),
       );
     }
-    return lines;
+    // The base preview already draws the selected route.
+    return lines.length > 1 ? lines.reversed.toList(growable: false) : const [];
   }
 }
 
@@ -2943,6 +2938,7 @@ class _RouteStyleAlternativesStrip extends StatelessWidget {
   const _RouteStyleAlternativesStrip({
     required this.selectedStyle,
     required this.alternatives,
+    required this.hasMapAlternatives,
     required this.loadingStyles,
     required this.currentRoute,
     required this.distanceUnit,
@@ -2953,6 +2949,7 @@ class _RouteStyleAlternativesStrip extends StatelessWidget {
 
   final RouteStyle selectedStyle;
   final Map<RouteStyle, RidePlanRoute> alternatives;
+  final bool hasMapAlternatives;
   final Set<RouteStyle> loadingStyles;
   final RidePlanRoute? currentRoute;
   final DistanceUnit distanceUnit;
@@ -3033,7 +3030,7 @@ class _RouteStyleAlternativesStrip extends StatelessWidget {
                     : '${l10n.routeStyleVeryTwisty} · ${_durationLabel(veryTwistyRoute.duration * calibrationFactor)}',
               ),
             ),
-            if (alternatives.length > 1) ...[
+            if (hasMapAlternatives) ...[
               const SizedBox(width: 8),
               const Expanded(
                 child: Text(
@@ -3108,7 +3105,14 @@ class _StyleAlternativeCard extends StatelessWidget {
   };
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => Semantics(
+    button: true,
+    selected: selected,
+    enabled: enabled,
+    child: _buildCard(),
+  );
+
+  Widget _buildCard() {
     final alt = route;
     final calibrated = alt == null ? null : alt.duration * calibrationFactor;
     final minutes = calibrated == null

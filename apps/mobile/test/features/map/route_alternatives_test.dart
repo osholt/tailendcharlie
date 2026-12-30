@@ -105,56 +105,118 @@ void main() {
     },
   );
 
+  Future<void> openPlan(
+    WidgetTester tester,
+    _StyleVariantRouting routing, {
+    ValueChanged<RidePlanOutcome?>? onDone,
+  }) async {
+    tester.view.physicalSize = const Size(412, 915);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final router = RidePlanRouter(routingService: routing);
+    final position = ValueNotifier<GeoPoint?>(_start);
+    addTearDown(position.dispose);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: tecTheme(),
+        home: Scaffold(
+          body: Builder(
+            builder: (context) => TextButton(
+              onPressed: () async {
+                final outcome = await RouteReviewScreen.showPlan(
+                  context,
+                  planning: RidePlanEditing(
+                    plan: RidePlan.toDestination(_endPlace),
+                    route: (plan, location) =>
+                        router.route(plan, currentLocation: location),
+                    searchService: const _EmptySearch(),
+                    currentLocation: position,
+                    loadStyleAlternatives: true,
+                  ),
+                  distanceUnit: DistanceUnit.miles,
+                  basemapConfiguration: const BasemapConfiguration(),
+                  pointOfInterestLoader: () async => BikerPlaceCatalogue.empty,
+                  discoveryLoader: () async =>
+                      const MotorcycleDiscoveryCatalogue([]),
+                  discoveryPreferencesLoader: DiscoveryLayerPreferences.load,
+                );
+                onDone?.call(outcome);
+              },
+              child: const Text('open-plan'),
+            ),
+          ),
+        ),
+      ),
+    );
+
+    await tester.tap(find.text('open-plan'));
+    await tester.pumpAndSettle();
+  }
+
+  testWidgets('identical routes share a line and keep every style selectable', (
+    tester,
+  ) async {
+    final routing = _StyleVariantRouting(
+      sameAsDirect: {RouteStyle.flowing, RouteStyle.twisty},
+    );
+    RidePlanOutcome? outcome;
+    await openPlan(tester, routing, onDone: (result) => outcome = result);
+
+    expect(
+      find.byKey(const Key('route-review-alternative-lines')),
+      findsNothing,
+    );
+    expect(find.textContaining('route line on the map'), findsNothing);
+    for (final style in routing.stylesRequested) {
+      expect(
+        find.byKey(Key('map-alternative-pill-${style.name}')),
+        findsNothing,
+      );
+      expect(find.byKey(Key('route-style-card-${style.name}')), findsOneWidget);
+    }
+    final flowing = find.byKey(const Key('route-style-card-flowing'));
+    await tester.tap(flowing);
+    await tester.pumpAndSettle();
+    expect(
+      tester.getSemantics(flowing),
+      isSemantics(isButton: true, isSelected: true, hasTapAction: true),
+    );
+    expect(routing.callCount, 3);
+    await tester.tap(find.byKey(const Key('confirm-reviewed-route')));
+    await tester.pumpAndSettle();
+    expect(outcome!.plan.preferences.style, RouteStyle.flowing);
+  });
+
+  testWidgets('shared roads keep the chosen label and a distinct alternative', (
+    tester,
+  ) async {
+    final routing = _StyleVariantRouting(sameAsDirect: {RouteStyle.flowing});
+    await openPlan(tester, routing);
+
+    final direct = find.byKey(const Key('map-alternative-pill-quickest'));
+    final flowing = find.byKey(const Key('map-alternative-pill-flowing'));
+    final twisty = find.byKey(const Key('map-alternative-pill-twisty'));
+    expect(direct, findsOneWidget);
+    expect(flowing, findsNothing);
+    expect(twisty, findsOneWidget);
+    await tester.tap(find.byKey(const Key('route-style-card-flowing')));
+    await tester.pumpAndSettle();
+    expect(direct, findsNothing);
+    expect(flowing, findsOneWidget);
+    expect(twisty, findsOneWidget);
+    expect(routing.callCount, 3);
+  });
+
   testWidgets(
     'loads Direct, Flowing and Twisty alternatives in parallel and switches '
     'instantly via both comparison cards and clickable map pills',
     (tester) async {
-      tester.view.physicalSize = const Size(412, 915);
-      tester.view.devicePixelRatio = 1.0;
-      addTearDown(tester.view.resetPhysicalSize);
-      addTearDown(tester.view.resetDevicePixelRatio);
-
       final routing = _StyleVariantRouting();
-      final router = RidePlanRouter(routingService: routing);
-      final position = ValueNotifier<GeoPoint?>(_start);
-      addTearDown(position.dispose);
       RidePlanOutcome? outcome;
-
-      await tester.pumpWidget(
-        MaterialApp(
-          theme: tecTheme(),
-          home: Scaffold(
-            body: Builder(
-              builder: (context) => TextButton(
-                onPressed: () async {
-                  outcome = await RouteReviewScreen.showPlan(
-                    context,
-                    planning: RidePlanEditing(
-                      plan: RidePlan.toDestination(_endPlace),
-                      route: (plan, location) =>
-                          router.route(plan, currentLocation: location),
-                      searchService: const _EmptySearch(),
-                      currentLocation: position,
-                      loadStyleAlternatives: true,
-                    ),
-                    distanceUnit: DistanceUnit.miles,
-                    basemapConfiguration: const BasemapConfiguration(),
-                    pointOfInterestLoader: () async =>
-                        BikerPlaceCatalogue.empty,
-                    discoveryLoader: () async =>
-                        const MotorcycleDiscoveryCatalogue([]),
-                    discoveryPreferencesLoader: DiscoveryLayerPreferences.load,
-                  );
-                },
-                child: const Text('open-plan'),
-              ),
-            ),
-          ),
-        ),
-      );
-
-      await tester.tap(find.text('open-plan'));
-      await tester.pumpAndSettle();
+      await openPlan(tester, routing, onDone: (result) => outcome = result);
 
       // Primary (Direct) + background Flowing & Twisty fetched once each.
       expect(routing.stylesRequested, {
@@ -226,6 +288,9 @@ void main() {
 
 class _StyleVariantRouting
     implements RoadRoutingService, ShapingPointRoadRoutingService {
+  _StyleVariantRouting({this.sameAsDirect = const {}});
+
+  final Set<RouteStyle> sameAsDirect;
   int callCount = 0;
   final Set<RouteStyle> stylesRequested = {};
 
@@ -236,7 +301,8 @@ class _StyleVariantRouting
     callCount += 1;
     final style = preferences?.style ?? RouteStyle.quickest;
     stylesRequested.add(style);
-    final (offsetLat, distanceMeters, minutes, twistiness) = switch (style) {
+    final line = sameAsDirect.contains(style) ? RouteStyle.quickest : style;
+    final (offsetLat, distanceMeters, minutes, twistiness) = switch (line) {
       RouteStyle.quickest => (0.0, 32000.0, 30, 10.0),
       RouteStyle.flowing => (0.04, 36000.0, 38, 28.0),
       RouteStyle.twisty => (-0.05, 41000.0, 46, 52.0),
