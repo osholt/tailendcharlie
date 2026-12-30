@@ -80,6 +80,22 @@ The observer page serves its reviewed MapLibre GL JS 5.24.0 executable and
 stylesheet from `assets/maplibre-gl-5.24.0/`; the upstream MIT licence is
 vendored alongside them. It does not permit a third-party script origin.
 
+### Homepage images
+
+The four screenshots in `index.html` come from the build 109 mobile source
+(`dcfd1a36`) on the iPhone 17 Pro simulator. The captures use a normalised
+status bar and 2× resolution. The two group screens show the five-bike
+Castle Combe to Tetbury simulation in Ride Lab. The other screens show
+a circular ride and a simulated location in central Bristol.
+
+When the phone UI changes, capture the same views again and export them as
+WebP. Use new filenames for both the image links and the thumbnails so
+browsers pick up the change. Keep ride codes and personal locations out of
+the captures. The mountain scene is generated artwork, separate from the
+app screenshots.
+
+### Catalogue and site checks
+
 Refresh and revalidate the authorised catalogue with:
 
 ```bash

@@ -5,479 +5,231 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta
       name="description"
-      content="Tail End Charlie runs the second-bike drop-off system for motorcycle groups, and plans routes, fuel stops and border crossings in your browser."
+      content="Plan a motorcycle ride, share the route with a code and see how far back the last bike is. Try the web planner or get Tail End Charlie for iPhone and Android."
     />
-    <meta name="theme-color" content="#0b4f3c" />
-    <meta
-      property="og:title"
-      content="Tail End Charlie | Nobody gets left behind."
-    />
+    <meta name="theme-color" content="#101820" />
+    <meta property="og:title" content="Tail End Charlie | Motorcycle navigation" />
     <meta
       property="og:description"
-      content="Drop-off group riding on your phones, with a route and map that stay on the phone when the signal stops."
+      content="Plan a route for the whole group. Find fuel stops, download your map and see where the other bikes are."
     />
-    <meta property="og:image" content="/assets/tail-end-charlie-icon.png" />
+    <meta property="og:image" content="https://tailendcharlie.app/assets/touring-pass.webp" />
+    <meta property="og:image:alt" content="Three motorcyclists riding into a mountain valley at sunset." />
     <meta property="og:type" content="website" />
     <link rel="icon" href="/assets/tail-end-charlie-icon-144.png" />
     <link rel="apple-touch-icon" href="/assets/tail-end-charlie-icon.png" />
-    <link rel="stylesheet" href="/styles.css?v=4e6322d8" />
-    <title>Tail End Charlie | Nobody gets left behind.</title>
+    <link rel="stylesheet" href="/styles.css?v=b4e39aee" />
+    <link rel="stylesheet" href="/home.css?v=720abfad" />
+    <title>Tail End Charlie | Motorcycle navigation for group rides</title>
   </head>
-  <body>
-    <header class="site-header wrap">
-      <a class="brand" href="#top" aria-label="Tail End Charlie home">
-        <img
-          src="/assets/tail-end-charlie-icon-144.png"
-          alt=""
-          width="44"
-          height="44"
-        />
-        <span>Tail End Charlie</span>
-      </a>
-      <nav aria-label="Main navigation">
-        <a href="/planner.html">Plan a ride</a>
-        <a href="#drop-off">How it works</a>
-        <a href="#fuel">Fuel</a>
-        <a href="#borders">Borders</a>
-        <a href="#open-beta">Open beta</a>
-      </nav>
+  <body id="top">
+    <header class="masthead">
+      <div class="wrap">
+        <a class="brand" href="#top" aria-label="Tail End Charlie home">
+          <img src="/assets/tail-end-charlie-icon-144.png" width="44" height="44" alt="" />
+          Tail End Charlie
+        </a>
+        <nav aria-label="Main navigation">
+          <a href="#screens">The app</a>
+          <a href="/planner.html">Ride planner</a>
+          <a href="#open-beta">Join the beta</a>
+        </nav>
+      </div>
     </header>
 
-    <main id="top">
-      <section class="sign wrap" aria-labelledby="hero-title">
-        <div class="sign-face">
-          <div class="sign-copy">
-            <h1 id="hero-title">Nobody gets left behind.</h1>
+    <main>
+      <section class="hero" aria-labelledby="hero-title">
+        <img
+          class="landscape"
+          src="/assets/touring-pass.webp"
+          alt=""
+          width="1923"
+          height="818"
+          fetchpriority="high"
+        />
+        <div class="wrap">
+          <h1 id="hero-title">Nobody gets<br /> left behind.</h1>
+          <p>
+            Motorcycle navigation for group rides. Share a route with one
+            code and see how far back the last bike is.
+          </p>
+          <div class="actions">
+            <a class="action" href="/planner.html">
+              Plan a ride
+              <svg width="21" height="21" viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M4 12h16m-7-7 7 7-7 7" />
+              </svg>
+            </a>
+            <a class="explore" href="#screens">
+              See the app
+              <svg width="19" height="19" viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M12 4v16m-7-7 7 7 7-7" />
+              </svg>
+            </a>
+          </div>
+        </div>
+      </section>
+
+      <section class="feature wrap" id="screens" aria-labelledby="group-title">
+        <div class="story">
+          <h2 id="group-title">Ride at your own pace.</h2>
+          <p>
+            Half the group caught at the lights? The leader can see the gap
+            to the last bike in miles and minutes, right below the next turn.
+          </p>
+          <h3>One route for everyone</h3>
+          <p>
+            Start a group ride and give the others the six-digit code.
+            Each rider gets the route on their own phone.
+          </p>
+          <h3>When the signal goes</h3>
+          <p>
+            Download the map before you leave. You can still follow the
+            route and see your position. Updates from other riders need a signal.
+          </p>
+        </div>
+        <figure>
+          <div class="phones">
+            <a href="/assets/cotswolds-route.webp" aria-label="Enlarge the group route">
+              <img
+                src="/assets/cotswolds-route.webp"
+                alt="Five riders on the route from Castle Combe to Tetbury, with the offline map ready."
+                width="804"
+                height="1748"
+                loading="lazy"
+              />
+            </a>
+            <a href="/assets/tetbury-guidance.webp" aria-label="Enlarge the turn guidance">
+              <img
+                src="/assets/tetbury-guidance.webp"
+                alt="A left turn in 0.2 miles. The last bike is 0.8 miles and three minutes behind."
+                width="804"
+                height="1748"
+                loading="lazy"
+              />
+            </a>
+          </div>
+          <figcaption>Castle Combe to Tetbury, simulated in Ride Lab</figcaption>
+        </figure>
+      </section>
+
+      <section class="planning" id="planner" aria-labelledby="plan-title">
+        <div class="feature wrap">
+          <div class="story">
+            <h2 id="plan-title">Two hours to spare?</h2>
             <p>
-              Tail End Charlie runs the drop-off system on your phones. The
-              second bike marks each turn, and Charlie rides at the back so the
-              whole group gets there. Your route and downloaded map stay on the
-              phone, so they still work where the signal stops.
+              Pick a direction and let the app find a twisty loop back home.
+              For a longer trip, open the web planner and drag the route
+              onto the roads you want to ride.
             </p>
-            <div class="sign-actions">
-              <a class="button button-primary" href="/planner.html"
-                >Plan a ride</a
-              >
-              <a class="button button-secondary" href="#drop-off"
-                >See how drop-off works</a
-              >
-            </div>
-            <p class="sign-note">UK-first open beta for iPhone and Android.</p>
-          </div>
-          <svg
-            class="sign-map"
-            viewBox="0 0 600 500"
-            role="img"
-            aria-label="Direction sign showing a right turn. The lead has gone ahead, a marker stands at the junction, the group follows, and Tail End Charlie is last."
-          >
-            <path d="M200 210V40" stroke="#ffffff" stroke-width="16" />
-            <path d="M176 40H224" stroke="#ffffff" stroke-width="16" />
-            <path
-              d="M200 500V246Q200 210 236 210H500"
-              fill="none"
-              stroke="#ffffff"
-              stroke-width="44"
-            />
-            <path d="M494 160 580 210 494 260Z" fill="#ffffff" />
-            <g fill="#14231f">
-              <circle cx="452" cy="210" r="15" />
-              <circle cx="318" cy="210" r="13" />
-              <circle cx="276" cy="210" r="13" />
-              <circle cx="200" cy="288" r="13" />
-              <circle cx="200" cy="330" r="13" />
-              <circle cx="200" cy="372" r="13" />
-            </g>
-            <circle
-              cx="146"
-              cy="182"
-              r="22"
-              fill="#f7c52b"
-              stroke="#14231f"
-              stroke-width="5"
-            />
-            <circle
-              cx="200"
-              cy="452"
-              r="17"
-              fill="#2f9e6e"
-              stroke="#14231f"
-              stroke-width="5"
-            />
-            <text x="452" y="146" text-anchor="middle">Lead</text>
-            <text x="110" y="192" text-anchor="end">Marker</text>
-            <text x="244" y="340">Group</text>
-            <text x="244" y="462">Tail End Charlie</text>
-          </svg>
-        </div>
-      </section>
-
-      <section class="section wrap" id="drop-off">
-        <div class="section-intro">
-          <h2>How the drop-off system works</h2>
-          <p>
-            If your club already rides second-bike drop-off, you ride exactly as
-            you do now. The app keeps track of who is marking and who has
-            passed.
-          </p>
-        </div>
-        <ol class="road-book">
-          <li>
-              <svg viewBox="0 0 160 130" role="img" aria-label="Road book symbol: straight on">
-                <path d="M80 122V38" stroke="#14231f" stroke-width="9" fill="none" />
-                <path d="M64 40 80 10 96 40Z" fill="#14231f" />
-                <circle cx="80" cy="122" r="7" fill="#14231f" />
+            <h3>Fuel stops for the whole group</h3>
+            <p>
+              Enter each bike’s range. The planner uses the shortest one to
+              suggest fuel stops and backups. Where prices are available,
+              you can favour cheaper fuel.
+            </p>
+            <h3>Road rules for 74 countries</h3>
+            <p>
+              Check what changes at the border. Then send the route to your
+              phone or download a GPX file for your sat nav.
+            </p>
+            <a class="action" href="/planner.html">
+              Open the ride planner
+              <svg width="21" height="21" viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M4 12h16m-7-7 7 7-7 7" />
               </svg>
-            <div>
-              <h3>Set off on one route</h3>
-              <p>The leader starts a ride and shares a six-digit code. Everyone joins and loads the route before the first bike moves.</p>
-            </div>
-          </li>
-          <li>
-              <svg viewBox="0 0 160 130" role="img" aria-label="Road book symbol: turn right, with a marker on the corner">
-                <path d="M50 122V62H128" stroke="#14231f" stroke-width="9" fill="none" />
-                <path d="M122 46 150 62 122 78Z" fill="#14231f" />
-                <path d="M50 62V12" stroke="#14231f" stroke-width="3" />
-                <circle cx="28" cy="46" r="12" fill="#f7c52b" stroke="#14231f" stroke-width="3" />
-              </svg>
-            <div>
-              <h3>The second bike marks the turn</h3>
-              <p>At a junction, the rider behind the lead stops where everyone can see them. Their phone suggests when to mark and shows who has passed.</p>
-            </div>
-          </li>
-          <li>
-              <svg viewBox="0 0 160 130" role="img" aria-label="Road book symbol: riders passing the marker at the turn">
-                <path d="M50 122V62H128" stroke="#14231f" stroke-width="9" fill="none" />
-                <path d="M122 46 150 62 122 78Z" fill="#14231f" />
-                <path d="M50 62V12" stroke="#14231f" stroke-width="3" />
-                <circle cx="28" cy="46" r="12" fill="#f7c52b" stroke="#14231f" stroke-width="3" />
-                <g fill="#ffffff" stroke="#14231f" stroke-width="3"><circle cx="50" cy="106" r="8" /><circle cx="50" cy="80" r="8" /><circle cx="76" cy="62" r="8" /><circle cx="102" cy="62" r="8" /></g>
-              </svg>
-            <div>
-              <h3>The group rides through</h3>
-              <p>Riders follow the marker instead of the bike in front, so nobody has to rush to keep up.</p>
-            </div>
-          </li>
-          <li>
-              <svg viewBox="0 0 160 130" role="img" aria-label="Road book symbol: Tail End Charlie reaching the marker at the turn">
-                <path d="M50 122V62H128" stroke="#14231f" stroke-width="9" fill="none" />
-                <path d="M122 46 150 62 122 78Z" fill="#14231f" />
-                <path d="M50 62V12" stroke="#14231f" stroke-width="3" />
-                <circle cx="28" cy="46" r="12" fill="#f7c52b" stroke="#14231f" stroke-width="3" />
-                <circle cx="50" cy="90" r="12" fill="#2f9e6e" stroke="#14231f" stroke-width="3" />
-              </svg>
-            <div>
-              <h3>Charlie collects the marker</h3>
-              <p>The last rider, Tail End Charlie, reaches the corner. The marker sees that Charlie has arrived and rejoins the ride.</p>
-            </div>
-          </li>
-        </ol>
-        <p class="small-print">
-          Group positions need a phone signal, and each one shows how old it
-          is. Without signal you keep the route, your downloaded map and your
-          own position.
-        </p>
-      </section>
-
-      <section class="section wrap" id="fuel">
-        <div class="section-intro">
-          <h2>Fuel stops for the shortest tank</h2>
-          <p>
-            Tell the web planner how far each bike goes on a tank. It takes the
-            shortest, keeps 15% back as a reserve, and finds fuel within what is
-            left.
-          </p>
-        </div>
-        <div class="fuel-layout">
-          <figure class="range-chart">
-            <dl>
-              <div>
-                <dt>Tourer</dt>
-                <dd><div class="range-bar" style="width: 100%">210 mi</div></dd>
-              </div>
-              <div>
-                <dt>Naked bike</dt>
-                <dd>
-                  <div class="range-bar" style="width: 85.7%">180 mi</div>
-                </dd>
-              </div>
-              <div>
-                <dt>Cruiser</dt>
-                <dd>
-                  <div class="range-bar range-bar-short" style="width: 57.1%">
-                    <span>120 mi</span>
-                  </div>
-                </dd>
-              </div>
-              <div class="range-line" aria-hidden="true">
-                <span>Stop by 102 mi</span>
-              </div>
-            </dl>
-            <figcaption>
-              An example group. The cruiser runs out at 120 miles, so with a
-              15% reserve everyone stops by 102.
-            </figcaption>
-          </figure>
-          <dl class="notes">
-            <div>
-              <dt>Pay less at the pump</dt>
-              <dd>
-                Pick <strong>Save on fuel</strong>, <strong>Balanced</strong> or
-                <strong>Minimum detour</strong>. When live prices load, each
-                stop shows roughly what it saves against the dearest pump in
-                reach.
-              </dd>
-            </div>
-            <div>
-              <dt>Carry a backup for every stop</dt>
-              <dd>
-                Each stop is paired with a second station in case the first is
-                shut. If there is no second station in range, the plan warns
-                you.
-              </dd>
-            </div>
-            <div>
-              <dt>Check the coverage</dt>
-              <dd>
-                The built-in station list covers the UK, Ireland, the Isle of
-                Man and the Channel Islands. Anywhere else, stations appear only
-                where live prices are available.
-              </dd>
-            </div>
-          </dl>
-        </div>
-      </section>
-
-      <section class="section wrap" id="borders">
-        <div class="section-intro">
-          <h2>Road rules for 74 countries</h2>
-          <p>
-            Plan a route across a border and the planner lists what changes on
-            the other side. These are five of the countries it knows.
-          </p>
-        </div>
-        <div
-          class="table-scroll"
-          role="region"
-          aria-label="Sample country rules"
-          tabindex="0"
-        >
-          <table class="border-table">
-            <thead>
-              <tr>
-                <th scope="col">Country</th>
-                <th scope="col">Ride on</th>
-                <th scope="col">Speed signs</th>
-                <th scope="col">Tolls</th>
-                <th scope="col">Camera warnings in the app</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr>
-                <th scope="row">United Kingdom</th>
-                <td>Left</td>
-                <td>mph</td>
-                <td>Some toll roads</td>
-                <td>On</td>
-              </tr>
-              <tr>
-                <th scope="row">France</th>
-                <td>Right</td>
-                <td>km/h</td>
-                <td>Toll motorways</td>
-                <td>Off, by law</td>
-              </tr>
-              <tr>
-                <th scope="row">Switzerland</th>
-                <td>Right</td>
-                <td>km/h</td>
-                <td>Vignette</td>
-                <td>Off, by law</td>
-              </tr>
-              <tr>
-                <th scope="row">Austria</th>
-                <td>Right</td>
-                <td>km/h</td>
-                <td>Vignette</td>
-                <td>On</td>
-              </tr>
-              <tr>
-                <th scope="row">Italy</th>
-                <td>Right</td>
-                <td>km/h</td>
-                <td>Toll motorways</td>
-                <td>Fixed cameras only</td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-        <div class="after-table">
-          <p>
-            <strong>The route suits your bike.</strong> Enter its engine size,
-            emissions standard and stationary noise. The planner keeps a 125 off
-            motorways, warns you about low-emission zones, and tells you if your
-            bike is over the 95 dB(A) limit on some Tirol roads.
-          </p>
-          <p>
-            <strong>You choose the surface.</strong> Pick main roads, twisty
-            B-roads, narrow lanes or gravel separately from engine size. A big
-            adventure bike and a sports 1000 should not get the same shortcut.
-          </p>
-        </div>
-        <p class="small-print">
-          Use these notes for planning. Laws change and a list can be out of
-          date, so check the official source and follow the road signs.
-        </p>
-      </section>
-
-      <section class="section wrap" id="planner">
-        <div class="section-intro">
-          <h2>Plan it at home, then hand it out</h2>
-          <p>
-            The planner runs in your browser with no account. Your draft stays there
-            for up to 180 days, or until you clear it.
-          </p>
-        </div>
-        <dl class="notes notes-wide">
-          <div>
-            <dt>Eight-character app code</dt>
-            <dd>
-              Type the code into the app and the route opens there. A code lasts
-              30 days.
-            </dd>
+            </a>
           </div>
-          <div>
-            <dt>Club GPX for mixed sat navs</dt>
-            <dd>
-              One file for a group on Garmin, TomTom, BMW and phones. It holds
-              the stops, a short route of up to 30 points, and the full track.
-            </dd>
-          </div>
-          <div>
-            <dt>Biker places, and yours</dt>
-            <dd>
-              Browse cafés and meeting points, or save your own spots in your
-              browser. Add any of them to the ride.
-            </dd>
-          </div>
-          <div>
-            <dt>Tours of more than a day</dt>
-            <dd>
-              Group the days of a tour into one trip in the app, and see which
-              mountain passes are usually shut in the month you ride.
-            </dd>
-          </div>
-        </dl>
-        <div class="sign-actions">
-          <a class="button button-primary" href="/planner.html">Plan a ride</a>
-        </div>
-      </section>
-
-      <section class="section wrap" id="screens">
-        <div class="section-intro">
-          <h2>What you see on the phone</h2>
-        </div>
-        <div class="screens">
           <figure>
-            <img
-              src="/assets/route-and-group-overview.png"
-              alt="The app's map in landscape, showing a planned route with riders spread along it."
-              loading="lazy"
-            />
-            <figcaption>
-              The whole group on the route, from the lead to Charlie.
-            </figcaption>
-          </figure>
-          <figure>
-            <img
-              src="/assets/live-navigation-map.png"
-              alt="The app's navigation map, with the gap back to Tail End Charlie and a small map of the group."
-              loading="lazy"
-            />
-            <figcaption>
-              The lead sees how far back Charlie is while following the route.
-            </figcaption>
-          </figure>
-          <figure>
-            <img
-              src="/assets/junction-marker-handoff.png"
-              alt="The marker screen, telling the rider that Tail End Charlie has passed."
-              loading="lazy"
-            />
-            <figcaption>
-              The marker screen in the app's built-in ride simulator, after
-              Charlie has passed.
-            </figcaption>
+            <div class="phones">
+              <a href="/assets/circular-ride.webp" aria-label="Enlarge the circular ride planner">
+                <img
+                  src="/assets/circular-ride.webp"
+                  alt="Planning a twisty loop to the south-east with motorways switched off."
+                  width="804"
+                  height="1748"
+                  loading="lazy"
+                />
+              </a>
+              <a href="/assets/bristol-fuel.webp" aria-label="Enlarge the petrol station map">
+                <img
+                  src="/assets/bristol-fuel.webp"
+                  alt="Green petrol pump symbols mark stations around the rider in central Bristol."
+                  width="804"
+                  height="1748"
+                  loading="lazy"
+                />
+              </a>
+            </div>
+            <figcaption>Planning a loop and finding fuel in Bristol</figcaption>
           </figure>
         </div>
       </section>
 
-      <section class="beta wrap" id="open-beta">
-        <div>
-          <h2>Join the open beta</h2>
-          <p>
-            Tail End Charlie is in an early, UK-first open beta. Anyone in the
-            United Kingdom can join without a personal invitation.
-          </p>
-          <p>
-            iOS open beta is on TestFlight. Android open testing is on Google
-            Play, starting in the United Kingdom.
-          </p>
-          <p>
-            Tail End Charlie is for riders aged 17 or over. Send questions, bugs
-            and feedback to
-            <a
-              href="mailto:testing@tailendcharlie.app?subject=Open%20beta%20support&amp;body=iOS%20or%20Android%3F%20"
-              >testing@tailendcharlie.app</a
-            >.
-          </p>
-          <p>
-            The code is open source. You can
-            <a href="https://github.com/osholt/tailendcharlie"
-              >follow development on GitHub</a
-            >.
-          </p>
-        </div>
-        <div class="beta-safety">
-          <h3>Before you ride with it</h3>
-          <p>
-            It is not an emergency service and cannot call for help. The
-            emergency-stop alert reaches only the riders in your group.
-          </p>
-          <p>
-            Navigation and speed limits are advisory and can be wrong or out of
-            date. Road signs and the law come first.
-          </p>
-          <p>
-            Never handle your phone while riding. Set it up before you move off.
-          </p>
-          <p>
-            Carry a charged phone and know the route, even with offline maps.
-            Nearby Bluetooth sharing has not been verified, so do not rely on
-            it.
-          </p>
+      <section class="beta" id="open-beta" aria-labelledby="beta-title">
+        <div class="wrap">
+          <div>
+            <h2 id="beta-title">Try Tail End Charlie</h2>
+            <p>
+              We’re preparing an early, UK-first open beta for iPhone and
+              Android. It’s for riders aged 17 or over.
+            </p>
+            <p>
+              The iOS open beta is on TestFlight. Android open testing is on
+              Google Play. Tell us which phone you use and we’ll send you
+              joining instructions.
+            </p>
+            <a class="action" href="mailto:testing@tailendcharlie.app?subject=Beta%20access&amp;body=I%27d%20like%20to%20try%20Tail%20End%20Charlie%20on%20">
+              Email for beta access
+              <svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true">
+                <rect x="2" y="4" width="20" height="16" rx="3" />
+                <path d="m3 6 9 7 9-7" />
+              </svg>
+            </a>
+          </div>
+          <aside aria-labelledby="safety-title">
+            <h3 id="safety-title">Before you ride</h3>
+            <p>
+              Never handle your phone while riding. Set it up before you move
+              off. Navigation and speed limits are advisory. Follow road signs
+              and local laws.
+            </p>
+            <p>
+              Tail End Charlie is not an emergency service and cannot call for
+              help. SOS only alerts riders in your group.
+            </p>
+            <p>
+              Nearby Bluetooth sharing has not been verified. Carry a charged
+              phone and know your route.
+            </p>
+          </aside>
         </div>
       </section>
     </main>
 
-    <footer class="site-footer wrap">
-      <a class="brand" href="#top">
-        <img
-          src="/assets/tail-end-charlie-icon-144.png"
-          alt=""
-          width="36"
-          height="36"
-        />
-        <span>Tail End Charlie</span>
-      </a>
-      <nav aria-label="Footer">
-        <a href="/planner.html">Plan a ride</a>
-        <a href="/privacy.html">Privacy</a>
-        <a href="/terms.html">Terms</a>
-        <a href="mailto:testing@tailendcharlie.app?subject=Beta%20support"
-          >Beta support</a
-        >
-        <a href="https://github.com/osholt/tailendcharlie">GitHub</a>
-      </nav>
+    <footer>
+      <div class="wrap">
+        <a class="brand" href="#top">
+          <img src="/assets/tail-end-charlie-icon-144.png" width="36" height="36" alt="" />
+          Tail End Charlie
+        </a>
+        <nav aria-label="Footer">
+          <a href="/planner.html">Plan a ride</a>
+          <a href="/privacy.html">Privacy</a>
+          <a href="/terms.html">Terms</a>
+          <a href="mailto:testing@tailendcharlie.app">testing@tailendcharlie.app</a>
+          <a href="https://github.com/osholt/tailendcharlie">GitHub</a>
+        </nav>
+      </div>
     </footer>
+
+    <dialog aria-label="App screenshot" id="viewer">
+      <button type="button" aria-label="Close screenshot" autofocus>
+        <svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true">
+          <path d="m5 5 14 14M19 5 5 19" />
+        </svg>
+      </button>
+    </dialog>
+    <script src="/home.js?v=c6ac4b86"></script>
   </body>
 </html>
