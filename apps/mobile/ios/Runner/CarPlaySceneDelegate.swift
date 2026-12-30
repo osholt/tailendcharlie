@@ -1131,49 +1131,9 @@ struct CarPlayCockpitActions: Equatable {
   }
 }
 
-/// Sends a cockpit action to Dart over the channel AppDelegate owns.
-///
-/// A `FlutterMethodChannel` is only a name on the engine's messenger, so this
-/// one can send without disturbing AppDelegate's handler on the same name.
 enum CarPlayCockpitCommand: String {
   case skipNextStop
   case rejoinRoute
-
-  /// Planning a way back asks a routing service, so it is given longer than a
-  /// command the phone answers by itself.
-  private var timeout: TimeInterval { self == .rejoinRoute ? 20 : 8 }
-
-  func send(completion: @escaping (Bool, String?) -> Void) {
-    let unavailable = "Open Tail End Charlie on your phone when safely parked."
-    let command = CarPlayCommandCompletion(completion)
-    guard let messenger = Self.messenger else {
-      command.resolve(success: false, error: unavailable)
-      return
-    }
-    DispatchQueue.main.asyncAfter(deadline: .now() + timeout) {
-      command.resolve(success: false, error: "That took too long. Try again.")
-    }
-    FlutterMethodChannel(
-      name: "me.osholt.ride_relay/carplay",
-      binaryMessenger: messenger
-    ).invokeMethod(rawValue, arguments: nil) { value in
-      let response = value as? [String: Any]
-      command.resolve(
-        success: (response?["ok"] as? NSNumber)?.boolValue ?? false,
-        error: response == nil ? unavailable : response?["error"] as? String
-      )
-    }
-  }
-
-  /// The phone scene's engine is the only one this app runs, and it lives as
-  /// long as that scene's Flutter view controller, in the background too.
-  private static var messenger: FlutterBinaryMessenger? {
-    UIApplication.shared.connectedScenes
-      .compactMap { $0 as? UIWindowScene }
-      .flatMap(\.windows)
-      .compactMap { $0.rootViewController as? FlutterViewController }
-      .first?.binaryMessenger
-  }
 }
 
 /// Owns the navigation-app CarPlay scene. Navigation apps must use the
@@ -2148,8 +2108,12 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
 
   private func performCockpitCommand(_ command: CarPlayCockpitCommand) {
     guard !cockpitCommandInFlight else { return }
+    guard let appDelegate = UIApplication.shared.delegate as? AppDelegate else {
+      presentCarPlayError("Ride controls are temporarily unavailable.")
+      return
+    }
     cockpitCommandInFlight = true
-    command.send { [weak self] success, errorMessage in
+    appDelegate.performCarPlayCockpitCommand(command) { [weak self] success, errorMessage in
       guard let self else { return }
       self.cockpitCommandInFlight = false
       guard self.sceneLifecycle.rootReady, let interfaceController = self.interfaceController
