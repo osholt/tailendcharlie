@@ -18,9 +18,37 @@ library;
 
 import 'dart:math' as math;
 
+import '../domain/bike_profile.dart';
 import '../domain/distance_unit.dart';
 import '../domain/imported_route.dart';
 import 'measurement_formatter.dart';
+
+/// Profile rules are planning advisories, independent of checked edge findings.
+/// Include domestic trips and show a shared warning once per trip.
+List<String> verifyRouteForBikeProfile(
+  BikeProfile profile,
+  List<String> countryCodes,
+) {
+  final countries = countryCodes
+      .map((raw) => raw.trim().toUpperCase())
+      .where((code) => code.isNotEmpty)
+      .toSet();
+  return [
+    if (countries.contains('AT') && profile.exceedsTirolNoiseLimit)
+      'Tirol 95 dB(A) noise ban (Apr–Oct): your bike is listed at ${profile.stationaryNoiseDb} dB(A). Check restricted valleys.',
+    if (profile.isLikelyRestrictedInLowEmissionZones &&
+        countries.any(const {'FR', 'ES', 'IT', 'BE'}.contains))
+      "Low-emission zones (ZFE / ZBE / ZTL): check city eligibility for your bike's emissions class.",
+    for (final code in countries)
+      if (profile.requiresTwoStageTurnsIn(code))
+        "Two-stage turns may be required for your bike class in ${code == 'JP' ? 'Japan' : 'Taiwan'} — watch local turn boxes and expressway signs.",
+    if (countries.contains('PH') &&
+        profile.displacementClass != BikeDisplacementClass.large400Plus)
+      'Philippines expressways require 400cc+ motorcycles. Stay off restricted tollways.',
+    if (countries.any(profile.mustAvoidMotorwaysInCountry))
+      'Check motorway access for your ${profile.displacementClass.shortLabel} profile.',
+  ];
+}
 
 /// One stretch of road as the routing graph describes it.
 ///
@@ -313,8 +341,11 @@ class RouteVerification {
 
   /// What to tell the rider, as sentences for the route review.
   ///
-  /// Empty when the route was checked and is clean.
-  List<String> notices(DistanceUnit unit) {
+  /// Profile advisories can apply even when the checked geometry is clean.
+  List<String> notices(DistanceUnit unit, {BikeProfile? bikeProfile}) {
+    final bikeNotices = bikeProfile == null
+        ? const <String>[]
+        : verifyRouteForBikeProfile(bikeProfile, countryCodes);
     final formatter = MeasurementFormatter(unit);
     if (!checked) {
       final asked = _askedFor(preferences);
@@ -325,6 +356,7 @@ class RouteVerification {
             : 'Could not check this route against your road preferences '
                   '(${asked.join(', ')}), so it may use roads you asked to '
                   'avoid.',
+        ...bikeNotices,
       ];
     }
     return [
@@ -334,6 +366,7 @@ class RouteVerification {
             '${formatter.distance(routeMeters)} route could be checked against '
             'your road preferences.',
       ..._crossBorderNotices(),
+      ...bikeNotices,
     ];
   }
 
@@ -402,8 +435,9 @@ class RouteVerification {
             'although Avoid unsurfaced byways is on.'
             '${noAlternative ? ' No road route that avoids it was found.' : ''}',
       RouteConcernKind.motorway =>
-        'Uses $distance of motorway$roads$places, although Avoid motorways '
-            'is on.${noAlternative ? ' No motorway-free route was found.' : ''}',
+        'Uses $distance of motorway$roads$places, although '
+            '${preferences.avoidMotorways ? 'Avoid motorways is on' : 'your bike profile excludes it'}.'
+            '${noAlternative ? ' No motorway-free route was found.' : ''}',
       RouteConcernKind.majorRoad =>
         'Uses $distance of major roads$roads$places, although Avoid major '
             'roads is on.',
@@ -418,7 +452,7 @@ class RouteVerification {
   }
 
   static List<String> _askedFor(RoutePreferences preferences) => [
-    if (preferences.bywaySurface.avoidsUnsurfaced) 'avoid unsurfaced byways',
+    if (preferences.avoidUnpaved) 'avoid unsurfaced byways',
     if (preferences.avoidMotorways) 'avoid motorways',
     if (preferences.avoidMajorRoads) 'avoid major roads',
     if (preferences.avoidTolls) 'avoid toll roads',
@@ -537,15 +571,30 @@ RouteConcernKind? _classify(RouteEdge edge, RoutePreferences preferences) {
   if (edge.motorcycleAccess == false || _isCountryMotorcycleMotorwayBan(edge)) {
     return RouteConcernKind.motorcycleRestricted;
   }
-  if (preferences.bywaySurface.avoidsUnsurfaced &&
+  final acceptsPavedTrack =
+      preferences.roadSuitability == RoadSuitabilityPreference.narrowLanesOk &&
+      const {
+        'paved',
+        'paved_smooth',
+        'paved_rough',
+        'asphalt',
+        'concrete',
+      }.contains(edge.surface);
+  if (preferences.avoidUnpaved &&
       !_accessOnlyUses.contains(use) &&
-      (use == 'track' ||
+      ((use == 'track' && !acceptsPavedTrack) ||
           edge.unpaved ||
           _unpavedSurfaces.contains(edge.surface))) {
     return RouteConcernKind.unsurfaced;
   }
   final roadClass = edge.roadClass;
-  if (preferences.avoidMotorways && roadClass == 'motorway') {
+  final bikeClass = preferences.bikeClass;
+  if (roadClass == 'motorway' &&
+      (preferences.avoidMotorways ||
+          (bikeClass != null &&
+              BikeProfile(
+                displacementClass: bikeClass,
+              ).mustAvoidMotorwaysInCountry(edge.countryCode)))) {
     return RouteConcernKind.motorway;
   }
   if (preferences.avoidMajorRoads &&

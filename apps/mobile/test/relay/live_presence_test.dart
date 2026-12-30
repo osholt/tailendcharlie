@@ -3,6 +3,7 @@ import 'package:ride_relay/domain/geo_point.dart';
 import 'package:ride_relay/domain/ride_role.dart';
 import 'package:ride_relay/domain/rider_location.dart';
 import 'package:ride_relay/relay/live_presence.dart';
+import 'package:ride_relay/relay/relay_presence.dart';
 
 void main() {
   final now = DateTime.utc(2026, 7, 25, 12);
@@ -285,6 +286,97 @@ void main() {
     expect(limitation.message, contains('older'));
     expect(limitation.message, isNot(contains('http')));
   });
+
+  test('stale positions remain visible without a live check-in or range', () {
+    final rider = const LivePresenceReconciler()
+        .reconcile(
+          now: now,
+          localRiderId: 'local',
+          journal: const [],
+          internetPresencePositions: [
+            RelayPresencePosition(
+              location: _location(
+                'alex',
+                'Alex',
+                recordedAt: now.subtract(const Duration(minutes: 2)),
+              ),
+              readyToRoll: true,
+              fuelRangeKm: 177,
+            ),
+          ],
+        )
+        .single;
+    expect(rider.location, isNotNull);
+    expect(rider.readyToRoll, isNull);
+    expect(rider.fuelRangeKm, isNull);
+  });
+
+  test(
+    'attaches live fuelRangeKm and readyToRoll without letting older samples or journal wipe them',
+    () {
+      final result = const LivePresenceReconciler().reconcile(
+        now: now,
+        localRiderId: 'local',
+        journal: [
+          _location(
+            'alex',
+            'Alex',
+            recordedAt: now.subtract(const Duration(seconds: 1)),
+          ),
+        ],
+        internetPresencePositions: [
+          RelayPresencePosition(
+            location: _location(
+              'alex',
+              'Alex',
+              recordedAt: now.subtract(const Duration(seconds: 4)),
+            ),
+            fuelRangeKm: 177,
+            readyToRoll: true,
+          ),
+          RelayPresencePosition(
+            location: _location(
+              'alex',
+              'Alex',
+              recordedAt: now.subtract(const Duration(seconds: 20)),
+            ),
+            fuelRangeKm: 300,
+            readyToRoll: false,
+          ),
+          RelayPresencePosition(
+            location: _location(
+              'legacy',
+              'Legacy',
+              recordedAt: now.subtract(const Duration(seconds: 3)),
+            ),
+          ),
+        ],
+        nearbyPresenceUpdates: [
+          RelayPresenceUpdate(
+            riderId: 'sam',
+            sentAt: now.subtract(const Duration(seconds: 2)),
+            expiresAt: now.add(const Duration(seconds: 40)),
+            clear: false,
+            position: _location(
+              'sam',
+              'Sam',
+              recordedAt: now.subtract(const Duration(seconds: 2)),
+            ),
+            fuelRangeKm: 240,
+            readyToRoll: false,
+          ),
+        ],
+      );
+
+      final byId = {for (final item in result) item.riderId: item};
+      expect(byId['alex']!.fuelRangeKm, 177);
+      expect(byId['alex']!.readyToRoll, isTrue);
+      expect(byId['legacy']!.fuelRangeKm, isNull);
+      expect(byId['legacy']!.readyToRoll, isNull);
+      expect(byId['sam']!.fuelRangeKm, 240);
+      expect(byId['sam']!.readyToRoll, isFalse);
+    },
+  );
 }
 
 RiderLocation _location(

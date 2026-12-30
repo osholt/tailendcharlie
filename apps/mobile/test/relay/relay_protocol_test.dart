@@ -121,8 +121,79 @@ void main() {
     expect(decoded.kind, RelayFrameKind.presence);
     expect(decoded.presence?.riderId, 'device-a');
     expect(decoded.presence?.position?.sample.position.latitude, 51.1);
+    expect(decoded.presence?.fuelRangeKm, isNull);
+    expect(decoded.presence?.readyToRoll, isNull);
     expect(decoded.events, isEmpty);
   });
+
+  test(
+    'round trips optional fuelRangeKm and readyToRoll in presence frames',
+    () {
+      final location = RiderLocation(
+        riderId: 'device-a',
+        displayName: 'Alex',
+        role: RideRole.rider,
+        sample: LocationSample(
+          position: const GeoPoint(latitude: 51.1, longitude: -2.4),
+          recordedAt: now,
+          accuracyMeters: 4,
+        ),
+        receivedAt: now,
+      );
+      final bytes = protocol.encode(
+        RelayFrame(
+          kind: RelayFrameKind.presence,
+          rideId: 'ride-1',
+          senderId: 'device-a',
+          frameId: 'presence-2',
+          sentAt: now,
+          presence: RelayPresenceUpdate(
+            riderId: 'device-a',
+            sentAt: now,
+            expiresAt: now.add(const Duration(seconds: 45)),
+            clear: false,
+            position: location,
+            fuelRangeKm: 177.5,
+            readyToRoll: true,
+          ),
+        ),
+        secret: secret,
+      );
+
+      final decoded = protocol.decode(
+        bytes,
+        secret: secret,
+        expectedRideId: 'ride-1',
+        now: now.add(const Duration(seconds: 1)),
+      );
+
+      expect(decoded.presence?.fuelRangeKm, 177.5);
+      expect(decoded.presence?.readyToRoll, isTrue);
+
+      // Out-of-bounds fuel range is rejected at encode time.
+      expect(
+        () => protocol.encode(
+          RelayFrame(
+            kind: RelayFrameKind.presence,
+            rideId: 'ride-1',
+            senderId: 'device-a',
+            frameId: 'presence-3',
+            sentAt: now,
+            presence: RelayPresenceUpdate(
+              riderId: 'device-a',
+              sentAt: now,
+              expiresAt: now.add(const Duration(seconds: 45)),
+              clear: false,
+              position: location,
+              fuelRangeKm: 2500,
+            ),
+          ),
+          secret: secret,
+        ),
+        throwsA(isA<RelayProtocolException>()),
+      );
+    },
+  );
 }
 
 RelayFrame _eventFrame(DateTime now) => RelayFrame(

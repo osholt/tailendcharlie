@@ -8,11 +8,13 @@ import 'package:flutter/material.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:latlong2/latlong.dart';
 
+import '../../domain/bike_profile.dart';
 import '../../domain/distance_unit.dart';
 import '../../domain/imported_route.dart';
 import '../../domain/ride_coordination_mode.dart';
 import '../../domain/ride_plan.dart';
 import '../../services/basemap_configuration.dart';
+import '../../services/bike_profile_store.dart';
 import '../../services/biker_place_catalogue.dart';
 import '../../services/discovery_layer_preferences.dart';
 import '../../services/motorcycle_discovery.dart';
@@ -20,6 +22,7 @@ import '../../services/measurement_formatter.dart';
 import '../../services/navigation_export.dart';
 import '../../services/navigation_guidance.dart';
 import '../../services/ride_plan_router.dart';
+import '../../services/road_jurisdiction.dart';
 import '../../services/road_routing.dart';
 import '../../services/route_marker_plan.dart';
 import '../../services/route_preferences_memory.dart';
@@ -157,6 +160,7 @@ class RouteReviewScreen extends StatefulWidget {
     this.twistinessScore,
     this.warnings = const [],
     this.verification,
+    this.bikeProfile,
     this.previousRoute,
     this.comparisonRoute,
     this.canEditStops = false,
@@ -189,6 +193,7 @@ class RouteReviewScreen extends StatefulWidget {
   /// Kept apart from [warnings] because it describes the route's geometry, and
   /// is replaced when the rider reshapes it or asks for another (#840).
   final RouteVerification? verification;
+  final BikeProfile? bikeProfile;
   final ImportedRoute? previousRoute;
 
   /// A route drawn underneath [route] for an explicit before/after review.
@@ -359,6 +364,54 @@ class _RouteReviewScreenState extends State<RouteReviewScreen> {
   late double? _twistinessScore = widget.twistinessScore;
   late List<String> _warnings = List.of(widget.warnings);
   late RouteVerification? _verification = widget.verification;
+  BikeProfile? _storedBike;
+  late final Future<void> _bikeReady;
+  BikeProfile? get _bike => widget.bikeProfile ?? _storedBike;
+
+  Future<void> _loadBike() async {
+    if (widget.bikeProfile != null) return;
+    try {
+      final store = await BikeProfileStore.load();
+      if (mounted && store.hasProfile) {
+        setState(() => _storedBike = store.profile);
+      }
+    } on Object {
+      // Missing local storage must not prevent reviewing an imported route.
+    }
+  }
+
+  /// Apply local constraints to each routing request, keeping the rider's own
+  /// switches separate so a country-specific exclusion isn't remembered abroad.
+  Future<RidePlanRoute> _routePlan(
+    RidePlanEditing planning,
+    RidePlan plan,
+    GeoPoint? location,
+  ) async {
+    await _bikeReady;
+    if (!mounted) throw StateError('Route review closed.');
+    final bike = _bike;
+    if (bike == null) return planning.route(plan, location);
+    final base = plan.preferences.withBikeProfile(bike);
+    if (base.avoidMotorways) {
+      return planning.route(plan.withPreferences(base), location);
+    }
+    final points =
+        plan.controls(currentLocation: location)?.points ?? const <GeoPoint>[];
+    final catalogue = await bundledRoadJurisdictions();
+    if (!mounted) throw StateError('Route review closed.');
+    final countries = {
+      ...?_verification?.countryCodes,
+      for (final point in points)
+        ?catalogue
+            .resolve(latitude: point.latitude, longitude: point.longitude)
+            ?.countryCode,
+    };
+    final preferences = countries.any(bike.mustAvoidMotorwaysInCountry)
+        ? base.copyWith(avoidMotorways: true)
+        : base;
+    return planning.route(plan.withPreferences(preferences), location);
+  }
+
   final List<List<RouteShapingPoint>> _reshapeHistory = [];
   Timer? _reshapeTimer;
   int _reshapeGeneration = 0;
@@ -432,6 +485,7 @@ class _RouteReviewScreenState extends State<RouteReviewScreen> {
   @override
   void initState() {
     super.initState();
+    _bikeReady = _loadBike();
     // Navigation is the default. Drawing places an opaque gesture surface over
     // the native map, so opening editable reviews in that mode made ordinary
     // drag-to-pan and pinch-to-zoom gestures appear broken.
@@ -500,7 +554,7 @@ class _RouteReviewScreenState extends State<RouteReviewScreen> {
       return;
     }
     try {
-      final result = await planning.route(plan, location);
+      final result = await _routePlan(planning, plan, location);
       if (!mounted || generation != _reshapeGeneration) return;
       setState(() {
         _route = result.route.withMarkerReview(_markerReview);
@@ -686,7 +740,7 @@ class _RouteReviewScreenState extends State<RouteReviewScreen> {
     if (planning == null) return widget.onReshapeRoute;
     return (candidate, shapingPoints) async {
       final plan = _plan!.withShapingPoints(shapingPoints);
-      final result = await planning.route(plan, _currentLocation);
+      final result = await _routePlan(planning, plan, _currentLocation);
       return RouteReshapeResult(
         route: result.route,
         distanceMeters: result.distanceMeters,
@@ -2366,6 +2420,7 @@ class _RouteReviewScreenState extends State<RouteReviewScreen> {
                       route: _route,
                       duration: calibratedDuration,
                       countryCodes: _verification?.countryCodes ?? const [],
+                      bikeProfile: _bike,
                       distanceUnit: distanceUnit,
                     ),
                   ],

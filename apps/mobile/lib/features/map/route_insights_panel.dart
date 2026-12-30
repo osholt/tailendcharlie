@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../../app/tec_theme.dart';
+import '../../domain/bike_profile.dart';
 import '../../domain/distance_unit.dart';
 import '../../domain/geo_point.dart' as geo;
 import '../../domain/imported_route.dart' as gpx;
@@ -14,6 +15,7 @@ import '../../services/road_jurisdiction.dart';
 import '../../services/route_elevation_curvature.dart';
 import '../../services/route_marker_plan.dart';
 import '../../services/route_progress.dart';
+import '../../services/route_verification.dart';
 import '../../services/route_weather_service.dart';
 import '../../services/solar_times.dart';
 import '../../services/trip_eta_calculator.dart';
@@ -27,6 +29,7 @@ class RouteInsightsPanel extends StatefulWidget {
     required this.route,
     this.duration,
     this.countryCodes = const [],
+    this.bikeProfile,
     this.distanceUnit = DistanceUnit.kilometres,
     this.weatherService = const RouteWeatherService(),
     this.now = DateTime.now,
@@ -35,6 +38,7 @@ class RouteInsightsPanel extends StatefulWidget {
   final gpx.ImportedRoute route;
   final Duration? duration;
   final List<String> countryCodes;
+  final BikeProfile? bikeProfile;
 
   /// Heights follow it: feet with miles, metres with kilometres.
   final DistanceUnit distanceUnit;
@@ -184,6 +188,46 @@ class _RouteInsightsPanelState extends State<RouteInsightsPanel>
       ? '${(meters * 3.280839895).round()} ft'
       : '${meters.round()} m';
 
+  Widget _countryAdvisories(List<String> countries, String home) {
+    final bike = widget.bikeProfile;
+    final notices = bike == null
+        ? const <String>[]
+        : verifyRouteForBikeProfile(bike, countries);
+    if (notices.isEmpty) return _borders(countries, home);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Container(
+          key: const Key('route-bike-advisories'),
+          margin: const EdgeInsets.only(top: TecSize.gap),
+          padding: const EdgeInsets.all(TecSize.margin),
+          decoration: BoxDecoration(
+            color: TecColors.surface3,
+            borderRadius: BorderRadius.circular(TecRadius.control),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                'Your motorcycle',
+                style: _warning.copyWith(fontWeight: FontWeight.w600),
+              ),
+              for (final notice in notices)
+                Padding(
+                  padding: const EdgeInsets.only(top: TecSize.gap),
+                  child: Text(
+                    notice,
+                    style: const TextStyle(color: TecColors.text),
+                  ),
+                ),
+            ],
+          ),
+        ),
+        _borders(countries, home),
+      ],
+    );
+  }
+
   /// Nothing at all, gap included, when the route crosses no border.
   Widget _borders(List<String> countryCodes, String home) =>
       BorderCrossingBrief.forRoute(
@@ -261,12 +305,15 @@ class _RouteInsightsPanelState extends State<RouteInsightsPanel>
             ),
           ],
           if (countries.isNotEmpty)
-            _borders(countries, home)
+            _countryAdvisories(countries, home)
           else
             FutureBuilder<RoadJurisdictionCatalogue>(
               future: bundledRoadJurisdictions(),
               builder: (context, snapshot) => snapshot.hasData
-                  ? _borders(_facts.countries(snapshot.requireData), home)
+                  ? _countryAdvisories(
+                      _facts.countries(snapshot.requireData),
+                      home,
+                    )
                   : const SizedBox.shrink(),
             ),
           if (intermediate > 0 || _facts.shapingCount > 0) ...[

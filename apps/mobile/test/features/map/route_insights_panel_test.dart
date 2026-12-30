@@ -1,12 +1,14 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:ride_relay/app/tec_theme.dart';
+import 'package:ride_relay/domain/bike_profile.dart';
 import 'package:ride_relay/domain/distance_unit.dart';
 import 'package:ride_relay/domain/geo_point.dart' as geo;
 import 'package:ride_relay/domain/imported_route.dart';
 import 'package:ride_relay/features/map/route_insights_panel.dart';
 import 'package:ride_relay/features/map/route_review_screen.dart';
 import 'package:ride_relay/services/basemap_configuration.dart';
+import 'package:ride_relay/services/road_jurisdiction.dart';
 import 'package:ride_relay/services/route_verification.dart';
 import 'package:ride_relay/services/route_weather_service.dart';
 
@@ -59,6 +61,8 @@ Widget _panel({
   required DateTime Function() now,
   required _Weather weather,
   ImportedRoute? route,
+  BikeProfile? bikeProfile,
+  List<String> countries = const ['GB', 'FR'],
   DistanceUnit distanceUnit = DistanceUnit.kilometres,
   bool use24Hour = false,
 }) => MaterialApp(
@@ -75,7 +79,8 @@ Widget _panel({
           duration: const Duration(hours: 1),
           now: now,
           weatherService: weather,
-          countryCodes: const ['GB', 'FR'],
+          countryCodes: countries,
+          bikeProfile: bikeProfile,
           distanceUnit: distanceUnit,
         ),
       ],
@@ -84,6 +89,45 @@ Widget _panel({
 );
 
 void main() {
+  testWidgets('profile card follows the route countries and clears on change', (
+    tester,
+  ) async {
+    await tester.runAsync(bundledRoadJurisdictions);
+    Future<void> show(List<String> countries) async {
+      await tester.pumpWidget(
+        _panel(
+          now: () => DateTime.utc(2026, 7, 1),
+          weather: _Weather(),
+          countries: countries,
+          bikeProfile: const BikeProfile(
+            emissionBadge: BikeEmissionBadge.euro3,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+    }
+
+    final card = find.byKey(const Key('route-bike-advisories'));
+    await show(['FR', 'ES']);
+    expect(card, findsOneWidget);
+    expect(find.textContaining('Low-emission zones'), findsOneWidget);
+    expect(
+      (tester.widget<Container>(card).decoration! as BoxDecoration).color,
+      TecColors.surface3,
+    );
+    await show(['GB']);
+    expect(card, findsNothing);
+    await show([]);
+    // Let the cached asset future deliver to the FutureBuilder across zones.
+    await tester.runAsync(bundledRoadJurisdictions);
+    await tester.pumpAndSettle();
+    expect(
+      find.textContaining('Low-emission zones'),
+      findsOneWidget,
+      reason: 'an unverified GPX uses the bundled country polygons',
+    );
+  });
+
   testWidgets(
     'offline winter review shows bends, GPX ascent, closure and sunset before weather opt-in',
     (tester) async {
@@ -257,6 +301,9 @@ void main() {
           theme: tecTheme(),
           home: RouteReviewScreen(
             route: _route,
+            bikeProfile: const BikeProfile(
+              emissionBadge: BikeEmissionBadge.euro3,
+            ),
             duration: const Duration(hours: 1),
             distanceUnit: DistanceUnit.kilometres,
             basemapConfiguration: const BasemapConfiguration(),
@@ -279,6 +326,7 @@ void main() {
             )
             .first,
       );
+      expect(find.byKey(const Key('route-bike-advisories')), findsOneWidget);
       expect(tester.widget<RouteInsightsPanel>(panel).countryCodes, [
         'FR',
         'IT',

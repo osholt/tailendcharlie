@@ -4,6 +4,8 @@ import 'dart:math' as math;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
+import 'package:ride_relay/domain/bike_profile.dart';
+import 'package:ride_relay/services/bike_profile_store.dart';
 import 'package:ride_relay/domain/imported_route.dart';
 import 'package:ride_relay/services/navigation_guidance.dart';
 import 'package:ride_relay/services/road_jurisdiction.dart';
@@ -728,6 +730,36 @@ void main() {
       expect(routing.requests.single, hasLength(2));
     },
   );
+
+  test('direct destination routing applies the bike before review', () async {
+    final routing = _FakeRoadRoutingService();
+    final planner = DestinationRoutePlanner(
+      loadBikeProfile: () async => BikeProfileStore.inMemory(
+        const BikeProfile(
+          displacementClass: BikeDisplacementClass.light125,
+          roadSuitability: RoadSuitabilityPreference.mainPavedRoads,
+        ),
+      ),
+      searchService: NominatimDestinationSearchService(
+        client: MockClient((_) async => throw StateError('unexpected lookup')),
+        baseUrl: Uri.parse('https://geocoding.example.test'),
+      ),
+      routingService: routing,
+    );
+    await planner.planForReview(
+      origin: const GeoPoint(latitude: 53, longitude: -1),
+      query: 'Cafe',
+      selectedDestination: const DestinationMatch(
+        label: 'Cafe',
+        point: GeoPoint(latitude: 53.1, longitude: -1.1),
+      ),
+    );
+    expect(routing.requestedPreferences.single?.avoidMotorways, isTrue);
+    expect(
+      routing.requestedPreferences.single?.roadSuitability,
+      RoadSuitabilityPreference.mainPavedRoads,
+    );
+  });
 
   test('destination plan geocodes an explicit start location instead of '
       'requiring the current position', () async {

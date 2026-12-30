@@ -20,6 +20,8 @@ import 'package:ride_relay/domain/ride_session.dart';
 import 'package:ride_relay/domain/rider_location.dart';
 import 'package:ride_relay/domain/route_preferences.dart';
 import 'package:ride_relay/features/ride/active_ride_shell.dart';
+import 'package:ride_relay/internet/internet_relay_client.dart';
+import 'package:ride_relay/relay/relay_presence.dart';
 import 'package:ride_relay/services/crash_detection_service.dart';
 import 'package:ride_relay/services/group_catchup_planner.dart';
 import 'package:ride_relay/services/group_tank_range.dart';
@@ -235,6 +237,59 @@ void main() {
       await tester.tap(lock);
       await tester.pumpAndSettle();
       expect(lock, findsNothing, reason: 'the lock itself is on the map');
+      await _tearDown(tester);
+    });
+
+    testWidgets(
+      'live presence sync aggregates shortest group tank and multi-rider ready count',
+      (tester) async {
+        await const BikeFuelRangeProfile(
+          typicalRangeKm: 300,
+          reserveWarningKm: 45,
+        ).save();
+        final presenceApi = _RidePresence();
+        final ride = await _Ride.start(tester, following: true);
+        await ride.pump(tester, preStartPresenceApi: presenceApi);
+
+        // Shortest tank across all 3 riders is Alex (~110 mi).
+        final tankText = tester
+            .widget<Text>(find.byKey(const Key('ride-group-tank-range')))
+            .data;
+        expect(tankText, contains('Group limited by Alex — 110 mi'));
+        expect(tankText, contains('3 bikes live'));
+
+        // Live ready count reflects Alex + Sam ready, waiting on local Oliver.
+        final readyTile = find.byKey(const Key('ride-ready-checkin-button'));
+        expect(find.textContaining('2/3 ready to roll'), findsOneWidget);
+        expect(find.textContaining('Waiting on Oliver'), findsOneWidget);
+        expect(find.textContaining('The group does not see it'), findsNothing);
+
+        // Local publish included saved tank range and initial ready=false.
+        expect(presenceApi.sent, isNotEmpty);
+        expect(presenceApi.sent.last.range, 300.0);
+        expect(presenceApi.sent.last.ready, isFalse);
+
+        // Tapping Ready to roll updates group to 3/3 and publishes ready=true.
+        await tester.ensureVisible(readyTile);
+        await tester.pumpAndSettle();
+        await tester.tap(readyTile);
+        await tester.pumpAndSettle();
+        expect(
+          find.textContaining('3/3 ready to roll · Everyone ready'),
+          findsOneWidget,
+        );
+        expect(presenceApi.sent.last.ready, isTrue);
+        await _tearDown(tester);
+      },
+    );
+
+    testWidgets('reports missing check-ins without assuming an app version', (
+      tester,
+    ) async {
+      final ride = await _Ride.start(tester, following: true);
+      await ride.pump(tester, preStartPresenceApi: _RidePresence(legacy: true));
+
+      expect(find.textContaining('Bill has no live check-in.'), findsOneWidget);
       await _tearDown(tester);
     });
   });
@@ -500,6 +555,7 @@ class _Ride {
     RoadRoutingService? routing,
     Stream<double>? acceleration,
     CrashDetectionPreferences? crashDetection,
+    PreStartPresenceApi? preStartPresenceApi,
   }) async {
     // Outside the fake clock: loading these waits on the platform.
     final (profile, sharedRoutes, mapStyle) = (await tester.runAsync(
@@ -525,6 +581,7 @@ class _Ride {
           catchupRoutingService: routing,
           accelerationG: acceleration,
           crashDetection: crashDetection,
+          preStartPresenceApi: preStartPresenceApi,
         ),
       ),
     );
@@ -546,6 +603,69 @@ class _Ride {
     }
     await tester.pumpAndSettle();
   }
+}
+
+class _RidePresence implements PreStartPresenceApi {
+  _RidePresence({this.legacy = false});
+
+  final bool legacy;
+  final sent = <({double? range, bool? ready})>[];
+
+  @override
+  InternetRelayConfiguration get configuration =>
+      InternetRelayConfiguration(baseUri: Uri.parse('https://relay.example'));
+
+  @override
+  Future<PreStartPresenceResult> synchronizePreStartPresence({
+    required RideSession session,
+    required RiderLocation? position,
+    required bool clear,
+    double? fuelRangeKm,
+    bool? readyToRoll,
+  }) async {
+    if (position != null && !clear) {
+      sent.add((range: fuelRangeKm, ready: readyToRoll));
+    }
+    final now = DateTime.now();
+    final peers = [
+      for (final (id, name, km, role) in [
+        ('leader-1', 'Sam', 350.0, RideRole.lead),
+        if (legacy)
+          ('legacy', 'Bill', null, RideRole.rider)
+        else
+          ('alex', 'Alex', 177.0, RideRole.rider),
+      ])
+        RelayPresencePosition(
+          location: RiderLocation(
+            riderId: id,
+            displayName: name,
+            role: role,
+            sample: LocationSample(
+              position: GeoPoint(
+                latitude: role == RideRole.lead ? 51.06 : 51.01,
+                longitude: -2.5,
+              ),
+              recordedAt: now,
+              accuracyMeters: 4,
+              speedMetersPerSecond: 0,
+            ),
+            receivedAt: now,
+          ),
+          fuelRangeKm: km,
+          readyToRoll: km == null ? null : true,
+        ),
+    ];
+    return PreStartPresenceResult(
+      locations: peers.map((p) => p.location).toList(),
+      positions: peers,
+      ttl: const Duration(seconds: 45),
+      telemetryPublished: !clear && position != null,
+      serverTime: now,
+    );
+  }
+
+  @override
+  void close() {}
 }
 
 Future<void> _tearDown(WidgetTester tester) async {

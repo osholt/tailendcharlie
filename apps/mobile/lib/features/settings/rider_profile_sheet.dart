@@ -6,8 +6,10 @@ import 'package:flutter/services.dart';
 import '../../app/tec_theme.dart';
 import '../../controllers/distance_unit_controller.dart';
 import '../../controllers/rider_profile_controller.dart';
+import '../../domain/bike_profile.dart';
 import '../../domain/distance_unit.dart';
 import '../../domain/rider_color.dart';
+import '../../services/bike_profile_store.dart';
 import '../../services/group_tank_range.dart';
 import '../map/motorcycle_icon.dart';
 import '../map/rider_symbol_picker.dart';
@@ -56,6 +58,14 @@ class _RiderProfileSheetState extends State<RiderProfileSheet> {
   double? _typicalRangeDisplay;
   bool _tankRangeLoaded = false;
   final _tankRangeKey = GlobalKey();
+  final _noiseKey = GlobalKey();
+  final _noiseController = TextEditingController();
+  BikeProfileStore? _bikeStore;
+  bool _bikeLoadFailed = false;
+  BikeDisplacementClass _bikeClass = BikeDisplacementClass.standard;
+  BikeEmissionBadge _badge = BikeEmissionBadge.unspecified;
+  RoadSuitabilityPreference _roads = RoadSuitabilityPreference.twistyBRoads;
+  bool _mainUrbanRoads = false;
 
   static const _mileChips = <double>[100, 130, 160, 200, 250];
   static const _kmPerMile = 1.609344;
@@ -64,14 +74,41 @@ class _RiderProfileSheetState extends State<RiderProfileSheet> {
   void initState() {
     super.initState();
     unawaited(_loadTankRange());
+    unawaited(_loadBike());
   }
 
   @override
   void dispose() {
     _nameController.dispose();
+    _noiseController.dispose();
     _customRangeController.dispose();
     _reserveController.dispose();
     super.dispose();
+  }
+
+  Future<void> _loadBike() async {
+    try {
+      final store = await BikeProfileStore.load();
+      if (!mounted) return;
+      final profile = store.profile;
+      setState(() {
+        _bikeStore = store;
+        _bikeClass = profile.displacementClass;
+        _badge = profile.emissionBadge;
+        _noiseController.text = profile.stationaryNoiseDb?.toString() ?? '';
+        _roads = profile.roadSuitability;
+        _mainUrbanRoads = profile.stayOnMainUrbanRoads;
+      });
+    } on Object {
+      if (mounted) setState(() => _bikeLoadFailed = true);
+    }
+  }
+
+  String? get _noiseError {
+    final text = _noiseController.text.trim();
+    return text.isEmpty || BikeProfile.validNoise(int.tryParse(text))
+        ? null
+        : 'Enter a value from 60 to 130 dB.';
   }
 
   Future<void> _loadTankRange() async {
@@ -310,6 +347,8 @@ class _RiderProfileSheetState extends State<RiderProfileSheet> {
           ],
         ),
         const SizedBox(height: 24),
+        _motorcycleSection(),
+        const SizedBox(height: 24),
         _BikeFuelRangeSection(
           key: _tankRangeKey,
           loaded: _tankRangeLoaded,
@@ -352,10 +391,132 @@ class _RiderProfileSheetState extends State<RiderProfileSheet> {
     ),
   );
 
+  Widget _selector<T extends Enum>({
+    required String label,
+    required T value,
+    required List<T> options,
+    required String Function(T) describe,
+    required ValueChanged<T> onChanged,
+  }) => Padding(
+    padding: const EdgeInsets.only(top: 16),
+    child: DropdownButtonFormField<T>(
+      initialValue: value,
+      isExpanded: true,
+      itemHeight: null,
+      dropdownColor: TecColors.surface3,
+      decoration: InputDecoration(
+        labelText: label,
+        constraints: const BoxConstraints(minHeight: TecSize.control),
+      ),
+      items: [
+        for (final option in options)
+          DropdownMenuItem(
+            value: option,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: 8),
+              child: Text(describe(option)),
+            ),
+          ),
+      ],
+      selectedItemBuilder: (context) => [
+        for (final option in options)
+          Text(describe(option), maxLines: 1, overflow: TextOverflow.ellipsis),
+      ],
+      onChanged: _saving
+          ? null
+          : (next) {
+              if (next != null) setState(() => onChanged(next));
+            },
+    ),
+  );
+
+  Widget _motorcycleSection() => Material(
+    color: TecColors.surface2,
+    borderRadius: BorderRadius.circular(TecRadius.control),
+    child: Padding(
+      padding: const EdgeInsets.all(TecSize.margin),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(
+            'Your motorcycle',
+            style: Theme.of(context).textTheme.titleMedium,
+          ),
+          if (_bikeLoadFailed)
+            const Text(
+              'Motorcycle settings unavailable.',
+              style: TextStyle(color: TecColors.caution),
+            )
+          else if (_bikeStore == null)
+            const LinearProgressIndicator()
+          else ...[
+            _selector(
+              label: 'Engine / license class',
+              value: _bikeClass,
+              options: BikeDisplacementClass.values,
+              describe: (value) => value.label,
+              onChanged: (value) => _bikeClass = value,
+            ),
+            _selector(
+              label: 'Emissions / city-zone badge',
+              value: _badge,
+              options: BikeEmissionBadge.values,
+              describe: (value) => value.label,
+              onChanged: (value) => _badge = value,
+            ),
+            const SizedBox(height: 16),
+            TextField(
+              key: _noiseKey,
+              controller: _noiseController,
+              enabled: !_saving,
+              keyboardType: TextInputType.number,
+              inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+              decoration: InputDecoration(
+                labelText: 'Stationary noise U.1 (dB)',
+                helperText: 'Optional — flags Tirol 95 dB zones',
+                helperMaxLines: 2,
+                errorText: _noiseError,
+                errorMaxLines: 2,
+              ),
+              onChanged: (_) => setState(() {}),
+            ),
+            _selector(
+              label: 'Road quality preference',
+              value: _roads,
+              options: RoadSuitabilityPreference.values,
+              describe: (value) => value.label,
+              onChanged: (value) => _roads = value,
+            ),
+            const SizedBox(height: 8),
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              title: const Text('Stay on main roads in cities'),
+              subtitle: const Text(
+                'Avoid narrow residential shortcuts and alleys',
+              ),
+              value: _mainUrbanRoads,
+              onChanged: _saving
+                  ? null
+                  : (value) => setState(() => _mainUrbanRoads = value),
+            ),
+          ],
+        ],
+      ),
+    ),
+  );
+
   Future<void> _save() async {
     final name = _nameController.text.trim();
     if (name.isEmpty) {
       setState(() => _nameError = 'Enter the name your group will recognise.');
+      return;
+    }
+    if (_noiseError != null) {
+      await Scrollable.ensureVisible(
+        _noiseKey.currentContext!,
+        alignment: 0.5,
+        duration: const Duration(milliseconds: 180),
+      );
       return;
     }
     if (_tankRangeLoaded && !_tankRangeValid) {
@@ -371,6 +532,27 @@ class _RiderProfileSheetState extends State<RiderProfileSheet> {
       return;
     }
     setState(() => _saving = true);
+    try {
+      await _bikeStore?.save(
+        BikeProfile(
+          displacementClass: _bikeClass,
+          emissionBadge: _badge,
+          stationaryNoiseDb: int.tryParse(_noiseController.text.trim()),
+          roadSuitability: _roads,
+          stayOnMainUrbanRoads: _mainUrbanRoads,
+        ),
+      );
+    } on Object {
+      if (!mounted) return;
+      setState(() => _saving = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Could not save your motorcycle. Try again.'),
+        ),
+      );
+      return;
+    }
+    if (!mounted) return;
     await widget.riderProfile.save(
       displayName: name,
       motorcycleStyle: _style,
@@ -437,7 +619,7 @@ class _BikeFuelRangeSection extends StatelessWidget {
       ),
       const SizedBox(height: 8),
       const Text(
-        'Optional. Stored on this phone to help plan fuel stops and reserve reminders.',
+        'Optional. Your typical range is shared with your group during live location sharing. Your reserve stays on this phone.',
         style: TextStyle(color: TecColors.textMuted, height: 1.4),
       ),
       const SizedBox(height: 12),

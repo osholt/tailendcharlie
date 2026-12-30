@@ -1,4 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:ride_relay/domain/bike_profile.dart';
 import 'package:ride_relay/domain/route_preferences.dart';
 
 /// These fixtures are the web planner's own numbers, copied from
@@ -187,6 +188,96 @@ void main() {
           'exclude_unpaved': true,
         },
       );
+    });
+  });
+
+  group('bike profile', () {
+    test('legacy JSON is unchanged and new fields survive edits', () {
+      final legacy = RoutePreferences.defaults.toJson();
+      expect(legacy.keys, hasLength(6));
+      expect(RoutePreferences.fromJson(legacy), RoutePreferences.defaults);
+      final prefs = RoutePreferences.defaults
+          .withBikeProfile(
+            const BikeProfile(
+              displacementClass: BikeDisplacementClass.mid250,
+              roadSuitability: RoadSuitabilityPreference.narrowLanesOk,
+              stayOnMainUrbanRoads: true,
+            ),
+            countryCode: 'TW',
+          )
+          .copyWith(avoidTolls: true);
+      expect(prefs.avoidMotorways, isTrue);
+      expect(prefs.bikeClass, BikeDisplacementClass.mid250);
+      expect(prefs.roadSuitability, RoadSuitabilityPreference.narrowLanesOk);
+      expect(prefs.stayOnMainUrbanRoads, isTrue);
+      expect(RoutePreferences.fromJson(prefs.toJson()), prefs);
+      expect(
+        const RoutePreferences(avoidMotorways: true)
+            .withBikeProfile(const BikeProfile(), countryCode: 'GB')
+            .avoidMotorways,
+        isTrue,
+      );
+    });
+
+    test('paved profiles respect highway exclusions and city penalties', () {
+      const base = RoutePreferences(
+        style: RouteStyle.twisty,
+        bywaySurface: BywaySurfacePreference.allowUnsurfaced,
+      );
+      const bike = BikeProfile(
+        roadSuitability: RoadSuitabilityPreference.mainPavedRoads,
+      );
+      final paved = base.withBikeProfile(bike);
+      expect(paved.requiresMotorcycleCosting, isTrue);
+      final options = paved.valhallaMotorcycleCostingOptions();
+      expect(options['use_tracks'], 0);
+      expect(options['use_trails'], 0);
+      expect(options['use_highways'], greaterThan(0.35));
+      expect(options['use_living_streets'], 0);
+      expect(options['exclude_unpaved'], isTrue);
+      expect(options.containsKey('service_penalty'), isFalse);
+      final excluded = base
+          .withBikeProfile(bike, countryCode: 'PH')
+          .valhallaMotorcycleCostingOptions();
+      expect(excluded['exclude_highways'], isTrue);
+      expect(excluded['use_highways'], 0.35);
+      final city = RoutePreferences.defaults.withBikeProfile(
+        const BikeProfile(stayOnMainUrbanRoads: true),
+      );
+      expect(city.requiresMotorcycleCosting, isTrue);
+      final urban = city.valhallaMotorcycleCostingOptions();
+      expect(urban['service_penalty'], 45);
+      expect(urban['use_living_streets'], 0);
+      expect(urban['use_tracks'], 0);
+      expect(urban['use_trails'], 0);
+      expect(urban['exclude_highways'], isFalse);
+    });
+
+    test('lanes allow paved tracks and gravel relaxes only surface rules', () {
+      const lanes = RoutePreferences(
+        roadSuitability: RoadSuitabilityPreference.narrowLanesOk,
+      );
+      expect(lanes.requiresMotorcycleCosting, isTrue);
+      expect(
+        lanes.valhallaMotorcycleCostingOptions()['use_tracks'],
+        inExclusiveRange(0, 0.5),
+      );
+      expect(
+        lanes.valhallaMotorcycleCostingOptions()['exclude_unpaved'],
+        isTrue,
+      );
+      final gravel = lanes.withBikeProfile(
+        const BikeProfile(
+          displacementClass: BikeDisplacementClass.light125,
+          roadSuitability: RoadSuitabilityPreference.gravelAdventureOk,
+        ),
+      );
+      final options = gravel.valhallaMotorcycleCostingOptions();
+      expect(options['use_tracks'], 0.5);
+      expect(options['use_trails'], 0.35);
+      expect(options['exclude_unpaved'], isFalse);
+      expect(options['exclude_highways'], isTrue);
+      expect(gravel.summary, contains('allow unsurfaced byways'));
     });
   });
 

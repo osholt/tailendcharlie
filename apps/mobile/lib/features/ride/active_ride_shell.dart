@@ -117,6 +117,7 @@ import '../../services/relay_traffic_reroute_provider.dart';
 import '../../services/rejoin_route_share.dart';
 import '../../services/rider_contact_share.dart';
 import '../../services/road_jurisdiction.dart';
+import '../../services/bike_profile_store.dart';
 import '../../services/road_routing.dart';
 import '../../services/verified_road_routing.dart';
 import '../../services/ride_connectivity_summary.dart';
@@ -383,6 +384,7 @@ class ActiveRideShell extends StatefulWidget {
     this.accelerationG,
     this.ambientLux,
     this.catchupRoutingService,
+    this.preStartPresenceApi,
   });
 
   final RideController rideController;
@@ -405,6 +407,10 @@ class ActiveRideShell extends StatefulWidget {
 
   /// Supplied by tests, for the way to the leader, the next stop or the route.
   final RoadRoutingService? catchupRoutingService;
+
+  /// Optional presence transport injected by tests or custom harnesses so live
+  /// multi-rider telemetry can sync without native GPS or radio plugins.
+  final PreStartPresenceApi? preStartPresenceApi;
 
   /// Both null unless this build carries the test-control define. The shell
   /// forwards [testControl] to the settings sheet and publishes each
@@ -2011,9 +2017,11 @@ class _ActiveRideShellState extends State<ActiveRideShell>
   RouteRejoinPlan? _lastRejoinPlan;
   bool _catchupRouting = false;
   BikeFuelRangeProfile? _fuelRange;
+  bool _localReadyToRoll = false;
+  List<LiveRiderPresence> _latestLivePresence = const [];
+  final Set<String> _readinessTrackedRiderIds = {};
 
-  /// Only this rider's own check-in: no ride event carries one, so what another
-  /// rider has ticked never reaches this phone.
+  /// Tracks parked state and live ready-to-roll check-ins across the group.
   final _readiness = GroupReadinessTracker();
 
   /// Here because the map goes with its tab, and the rain does not.
@@ -2052,6 +2060,7 @@ class _ActiveRideShellState extends State<ActiveRideShell>
   RoadJurisdictionCatalogue _roadJurisdictions =
       RoadJurisdictionCatalogue.empty;
   bool _roadJurisdictionsReady = false;
+  final _cockpit = RideMapCockpitBridge();
   CarPlayBridge? _carPlayBridge;
   String? _carPlayMapStyleJson;
   late final http.Client _carPlayRoutingClient;
@@ -2180,6 +2189,7 @@ class _ActiveRideShellState extends State<ActiveRideShell>
     final carPlayRouting = RoutingConfiguration.fromEnvironment();
     _carPlayRoutingClient = http.Client();
     _carPlayDestinationPlanner = DestinationRoutePlanner(
+      loadBikeProfile: BikeProfileStore.load,
       searchService: buildDestinationSearchService(
         client: _carPlayRoutingClient,
         configuration: carPlayRouting,
@@ -2231,7 +2241,10 @@ class _ActiveRideShellState extends State<ActiveRideShell>
     }
     unawaited(_loadRoadJurisdictions());
     unawaited(_initialize());
+    _cockpit.addListener(_publishCockpit);
     _carPlayBridge = CarPlayBridge(
+      onSkipNextStopRequested: _cockpit.skipNextStop,
+      onRejoinRouteRequested: _cockpit.rejoinRoute,
       onEmergencyTriggered: _sendEmergencyMapAlert,
       onLeaveRequested: _leaveRide,
       onHazardReported: _reportHazardFromMap,
@@ -2447,6 +2460,8 @@ class _ActiveRideShellState extends State<ActiveRideShell>
           unawaited(awareness.refreshExternalHazards());
         }
       });
+      // GPS can be ready before push registration and the presence transport.
+      RiderLocation? pendingFix;
       final locationController = ForegroundLocationController(
         DeviceLocationSource(),
         (sample) async {
@@ -2467,23 +2482,27 @@ class _ActiveRideShellState extends State<ActiveRideShell>
           // so this rider stays continuously visible to the group. The durable
           // journal still only receives post-start fixes.
           final currentSession = widget.rideController.session;
-          if (currentSession != null) {
-            _preStartPresenceController?.updateLocalPosition(
-              RiderLocation(
-                riderId: currentSession.localRiderId,
-                displayName: currentSession.displayName,
-                role: currentSession.role,
-                sample: sample,
-                receivedAt: DateTime.now(),
-                motorcycleStyle: currentSession.motorcycleStyle,
-                riderSymbol: currentSession.riderSymbol,
-                riderColor: currentSession.riderColor,
-              ),
-              // A withheld fix is still held as the newest position and still
-              // goes out on the next presence tick; it just does not bring that
-              // tick forward. Presence itself never waits for movement.
-              publishImmediately: reported != null,
+          if (currentSession != null && groupRide) {
+            final fix = RiderLocation(
+              riderId: currentSession.localRiderId,
+              displayName: currentSession.displayName,
+              role: currentSession.role,
+              sample: sample,
+              receivedAt: DateTime.now(),
+              motorcycleStyle: currentSession.motorcycleStyle,
+              riderSymbol: currentSession.riderSymbol,
+              riderColor: currentSession.riderColor,
             );
+            final presence = _preStartPresenceController;
+            if (presence == null) {
+              pendingFix = fix;
+            } else {
+              // A withheld fix still goes out on the next keep-alive.
+              presence.updateLocalPosition(
+                fix,
+                publishImmediately: reported != null,
+              );
+            }
           }
           final startedAt = widget.rideController.rideStartedAt;
           if (startedAt == null || sample.recordedAt.isBefore(startedAt)) {
@@ -2599,21 +2618,17 @@ class _ActiveRideShellState extends State<ActiveRideShell>
               .listen(_onPushNotificationOpened);
           await pushNotificationController.start(session);
           _lastPushRole = session.role;
-          final preStartPresenceController = PreStartPresenceController(
-            HttpPreStartPresenceClient(
-              configuration: InternetRelayConfiguration.fromEnvironment(),
-              client: http.Client(),
-            ),
+          await _startGroupPresence(
+            session,
+            widget.preStartPresenceApi ??
+                HttpPreStartPresenceClient(
+                  configuration: InternetRelayConfiguration.fromEnvironment(),
+                  client: http.Client(),
+                ),
             evidence: evidence,
+            initialPosition: (_sharing?.isPaused ?? false) ? null : pendingFix,
           );
-          _preStartPresenceController = preStartPresenceController;
-          preStartPresenceController.addListener(_onPreStartPresenceChanged);
-          // Presence runs for the whole ride, not only before the start. It is
-          // what keeps a rider visible across `rideStarted` and what makes a
-          // rider who joins an already-started ride appear immediately.
-          if (!widget.rideController.rideEnded) {
-            await preStartPresenceController.start(session);
-          }
+          pendingFix = null;
         }
       }
       if (groupRide && session != null && session.inviteSecret.length >= 16) {
@@ -2638,6 +2653,16 @@ class _ActiveRideShellState extends State<ActiveRideShell>
           _warnings.add('Nearby relay could not start: $error');
         }
       }
+    } else if (!_isSimulation &&
+        widget.preStartPresenceApi != null &&
+        widget.rideController.coordinationMode.isGroup &&
+        widget.rideController.session != null) {
+      final session = widget.rideController.session!;
+      await _startGroupPresence(
+        session,
+        widget.preStartPresenceApi!,
+        initialPosition: _awarenessController?.localLocation,
+      );
     }
 
     if (!mounted) return;
@@ -3654,6 +3679,10 @@ class _ActiveRideShellState extends State<ActiveRideShell>
     }
   }
 
+  void _publishCockpit() {
+    if (mounted) _updateMapOverlays(updateDerivedState: false);
+  }
+
   void _publishCarPlaySnapshot({
     required SituationalAwarenessController awareness,
     required List<RiderLocation> visibleRiderLocations,
@@ -3682,15 +3711,17 @@ class _ActiveRideShellState extends State<ActiveRideShell>
             distanceUnit: widget.distanceUnits.value,
             now: DateTime.now(),
           );
-    final navigationRoute = _rejoinNavigationRoute.value ?? _activeRoute;
+    final personalRoute = _cockpit.route ?? _activeRoute;
+    final connector = _rejoinNavigationRoute.value ?? _routeStartConnector;
+    final navigationRoute = connector ?? personalRoute;
     final routeProgress = _carPlayRouteProgressTracker.update(
-      _activeRoute,
+      personalRoute,
       _mapPosition.value,
       recordedAt: _mapNavigationPosition.value?.recordedAt,
       accuracyMeters: _mapNavigationPosition.value?.accuracyMeters,
     );
     final rejoinProgress = _carPlayRejoinProgressTracker.update(
-      _rejoinNavigationRoute.value,
+      connector,
       _mapPosition.value,
     );
     final selectedBasemap = BasemapConfiguration.fromEnvironment()
@@ -3708,12 +3739,12 @@ class _ActiveRideShellState extends State<ActiveRideShell>
     final journeyProgress = widget.routeProgressDisplay?.enabled == false
         ? null
         : _carPlayJourneyProgressTracker.update(
-            route: _activeRoute,
-            rejoinRoute: _rejoinNavigationRoute.value,
+            route: personalRoute,
+            rejoinRoute: connector,
             rejoinGeometry: rejoinProgress,
-            durationFactor: _activeRoute == null
+            durationFactor: personalRoute == null
                 ? 1
-                : EtaCalibrationScope.read(context)?.factorFor(_activeRoute!) ??
+                : EtaCalibrationScope.read(context)?.factorFor(personalRoute) ??
                       1,
             geometry: routeProgress,
             speedMetersPerSecond: localSpeedIsAgeing
@@ -3741,6 +3772,10 @@ class _ActiveRideShellState extends State<ActiveRideShell>
           );
     unawaited(
       bridge.publish(
+        canSkipNextStop: _cockpit.value.canSkipNextStop,
+        nextStopName: _cockpit.value.nextStopName,
+        offRoute: _cockpit.value.offRoute,
+        canRejoinRoute: _cockpit.value.canRejoinRoute,
         session: session,
         riderLocations: visibleRiderLocations,
         routeAlerts: awareness.routeAlerts
@@ -3991,6 +4026,8 @@ class _ActiveRideShellState extends State<ActiveRideShell>
       case AndroidAutoNavigationHostEventType.rerouteRequested:
       case AndroidAutoNavigationHostEventType.arrived:
       case AndroidAutoNavigationHostEventType.restorationAcknowledged:
+      case AndroidAutoNavigationHostEventType.skipNextStopRequested:
+      case AndroidAutoNavigationHostEventType.rejoinRouteRequested:
         // These acknowledgements are consumed by the later intent/test-drive and reroute
         // tickets. They must not mutate ride recording or group membership here.
         return;
@@ -5045,6 +5082,9 @@ class _ActiveRideShellState extends State<ActiveRideShell>
     _rideEndHandled = true;
     _rainLock.handleRideEnded();
     _catchupLeg = null;
+    _localReadyToRoll = false;
+    _latestLivePresence = const [];
+    _readinessTrackedRiderIds.clear();
     _readiness.reset();
     _diagnostics?.recordNote('ride completed');
     _recordTransportVerdict();
@@ -5060,10 +5100,77 @@ class _ActiveRideShellState extends State<ActiveRideShell>
     await _locationController?.stop();
   }
 
+  Future<void> _startGroupPresence(
+    RideSession session,
+    PreStartPresenceApi api, {
+    TransportEvidenceLedger? evidence,
+    RiderLocation? initialPosition,
+  }) async {
+    final controller = PreStartPresenceController(
+      api,
+      evidence: evidence,
+      localFuelRangeKm: () => _fuelRange?.typicalRangeKm,
+      localReadyToRoll: () => _localReadyToRoll,
+    );
+    _preStartPresenceController = controller;
+    controller.addListener(_onPreStartPresenceChanged);
+    if (!widget.rideController.rideEnded) {
+      await controller.start(session, initialPosition: initialPosition);
+    }
+  }
+
+  bool get _livePresenceConnected =>
+      _preStartPresenceController?.telemetryPublished ?? false;
+
+  void _syncGroupReadinessFromPresence(List<LiveRiderPresence> presence) {
+    final session = widget.rideController.session;
+    if (session == null) return;
+    final now = DateTime.now();
+    final seenIds = <String>{session.localRiderId};
+    final localMoving = _mapNavigationPosition.value?.isMoving ?? false;
+    if (localMoving) _localReadyToRoll = false;
+    _readiness.updateRider(
+      riderId: session.localRiderId,
+      riderName: session.displayName,
+      isStationary: !localMoving,
+      now: now,
+      markedReady: !localMoving && _localReadyToRoll,
+    );
+    if (!localMoving && !_localReadyToRoll) {
+      _readiness.clearReady(session.localRiderId, now: now);
+    }
+    for (final rider in presence) {
+      if (rider.riderId == session.localRiderId) continue;
+      seenIds.add(rider.riderId);
+      final speed = rider.location?.sample.speedMetersPerSecond;
+      final moving = speed != null && speed >= 1.5;
+      final stationary = !moving;
+      final ready = stationary && rider.readyToRoll == true;
+      _readiness.updateRider(
+        riderId: rider.riderId,
+        riderName: rider.displayName,
+        isStationary: stationary,
+        now: now,
+        markedReady: ready,
+      );
+      if (stationary && !ready) {
+        _readiness.clearReady(rider.riderId, now: now);
+      }
+    }
+    for (final staleId in _readinessTrackedRiderIds.difference(seenIds)) {
+      _readiness.removeRider(staleId);
+    }
+    _readinessTrackedRiderIds
+      ..clear()
+      ..addAll(seenIds);
+  }
+
   /// Hands the reconciled presence to the one model every surface reads, along
   /// with whether this device can receive positions at all — so a missing marker
   /// is attributed to the transport rather than silently to the rider.
   void _publishLivePresence(List<LiveRiderPresence> presence) {
+    _latestLivePresence = presence;
+    _syncGroupReadinessFromPresence(presence);
     widget.rideController.observeLivePresence(
       presence,
       // The roster still names the riders who have left, which is how their
@@ -5082,13 +5189,12 @@ class _ActiveRideShellState extends State<ActiveRideShell>
     _publishLivePresence(_reconciledLivePresence());
     // A capability refusal, a rejected credential or an older peer used to turn
     // live positions off with no visible reason at all.
-    var changed = false;
     for (final limitation
         in _preStartPresenceController?.limitations ?? const []) {
-      if (_warnings.add(limitation.message)) changed = true;
+      _warnings.add(limitation.message);
     }
     _updateMapOverlays();
-    if (changed && mounted) setState(() {});
+    if (mounted) setState(() {});
   }
 
   /// One reconciled live-position model: the durable journal, the internet
@@ -5103,6 +5209,7 @@ class _ActiveRideShellState extends State<ActiveRideShell>
       localRiderId: session.localRiderId,
       journal: _awarenessController?.riderLocations ?? const [],
       internetPresence: presence?.internetLocations ?? const [],
+      internetPresencePositions: presence?.livePositions ?? const [],
       nearbyPresence: presence?.nearbyLocations ?? const [],
       roster: presence?.roster ?? const [],
       // A peer's position is aged on the relay's clock, not this phone's.
@@ -5509,6 +5616,7 @@ class _ActiveRideShellState extends State<ActiveRideShell>
       _mapShowsRideMenu = false;
     }
     return RideMapFeature.fromEnvironment(
+      cockpitBridge: _cockpit,
       key: ValueKey(mapKey),
       demoRouteChoice: widget.demoRouteChoice,
       currentPosition: _mapPosition,
@@ -5687,7 +5795,9 @@ class _ActiveRideShellState extends State<ActiveRideShell>
     if (position == null || riderId == null) return;
     if (position.isMoving && _isReadyToRoll) {
       // Setting off is what ready was for.
+      _localReadyToRoll = false;
       _readiness.removeRider(riderId);
+      _preStartPresenceController?.wake();
       setState(() {});
     }
     final end = _catchupLeg?.paths.single.points.last;
@@ -5718,8 +5828,9 @@ class _ActiveRideShellState extends State<ActiveRideShell>
         crash?.dispose();
         return;
       }
+      final fuelChanged = fuel != _fuelRange;
       final changed =
-          fuel != _fuelRange ||
+          fuelChanged ||
           handlebar?.preset != _savedHandlebarPreferences?.preset;
       _fuelRange = fuel;
       _savedHandlebarPreferences?.dispose();
@@ -5727,6 +5838,7 @@ class _ActiveRideShellState extends State<ActiveRideShell>
       _savedCrashDetection?.dispose();
       _savedCrashDetection = crash;
       _crashMonitor?.update();
+      if (fuelChanged) _preStartPresenceController?.wake();
       if (changed) setState(() {});
     } on Object catch (error) {
       // The standard layout, no tank and no crash detection: what a rider who
@@ -5751,26 +5863,62 @@ class _ActiveRideShellState extends State<ActiveRideShell>
 
   bool get _isReadyToRoll {
     final riderId = widget.rideController.session?.localRiderId;
-    return riderId != null &&
-        _readiness.readinessOf(riderId, now: DateTime.now()) ==
-            RiderReadiness.ready;
+    return _localReadyToRoll ||
+        (riderId != null &&
+            _readiness.readinessOf(riderId, now: DateTime.now()) ==
+                RiderReadiness.ready);
   }
 
   void _toggleReadyToRoll() {
     final session = widget.rideController.session;
     if (session == null) return;
     final now = DateTime.now();
-    final ready = _isReadyToRoll;
+    final nextReady = !_isReadyToRoll;
     setState(() {
+      _localReadyToRoll = nextReady;
       _readiness.updateRider(
         riderId: session.localRiderId,
         riderName: session.displayName,
         isStationary: true,
         now: now,
-        markedReady: !ready,
+        markedReady: nextReady,
       );
-      if (ready) _readiness.clearReady(session.localRiderId, now: now);
+      if (!nextReady) _readiness.clearReady(session.localRiderId, now: now);
     });
+    _preStartPresenceController?.wake();
+  }
+
+  String _readyToRollSubtitle({required bool moving, required bool ready}) {
+    if (moving) return 'For when you are parked';
+    if (!_livePresenceConnected) {
+      return ready
+          ? 'Ticked on this phone until you set off. The group does not see it.'
+          : 'Tick when you are fuelled and ready to leave. Kept on this phone: '
+                'the group does not see it.';
+    }
+    final session = widget.rideController.session;
+    final summary = _readiness.summary(now: DateTime.now());
+    final remotePeers = _latestLivePresence
+        .where((rider) => rider.riderId != session?.localRiderId)
+        .toList(growable: false);
+    final missingCheckIns = remotePeers
+        .where((rider) => rider.readyToRoll == null)
+        .toList(growable: false);
+    if (summary.totalCount > 1) {
+      final base = summary.allReady
+          ? '${summary.readyCount}/${summary.totalCount} ready to roll · '
+                'Everyone ready'
+          : '${summary.readyCount}/${summary.totalCount} ready to roll · '
+                'Waiting on ${summary.waitingOnNames.join(', ')}';
+      if (missingCheckIns.isEmpty) return base;
+      final peerNote = missingCheckIns.length == 1
+          ? '${missingCheckIns.first.displayName} has no live check-in.'
+          : '${missingCheckIns.length} riders have no live check-in.';
+      return '$base\n$peerNote';
+    }
+    return ready
+        ? 'Ready to roll · Synced live with the group until you set off.'
+        : 'Tick when you are fuelled and ready to leave · Synced live with the group.';
   }
 
   List<Widget> _buildGroupActions() {
@@ -5779,6 +5927,7 @@ class _ActiveRideShellState extends State<ActiveRideShell>
     final moving = _mapNavigationPosition.value?.isMoving ?? false;
     final leading = widget.rideController.isLocalRideLeader;
     final started = widget.rideController.rideStarted;
+    final tankLine = _tankLine;
     return [
       ListTile(
         key: const Key('ride-ready-checkin-button'),
@@ -5787,15 +5936,7 @@ class _ActiveRideShellState extends State<ActiveRideShell>
           color: ready ? TecColors.ok : null,
         ),
         title: const Text('Ready to roll'),
-        subtitle: Text(
-          moving
-              ? 'For when you are parked'
-              : ready
-              ? 'Ticked on this phone until you set off. The group does not '
-                    'see it.'
-              : 'Tick when you are fuelled and ready to leave. Kept on this '
-                    'phone: the group does not see it.',
-        ),
+        subtitle: Text(_readyToRollSubtitle(moving: moving, ready: ready)),
         enabled: !moving,
         selected: ready,
         selectedColor: TecColors.text,
@@ -5824,32 +5965,80 @@ class _ActiveRideShellState extends State<ActiveRideShell>
         key: const Key('ride-low-fuel-button'),
         leading: const Icon(Icons.local_gas_station_outlined),
         title: const Text('Low on fuel'),
-        subtitle: Text(['Sends an alert to the group', ?_tankLine].join('\n')),
+        subtitle: tankLine == null
+            ? const Text('Sends an alert to the group')
+            : Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Text('Sends an alert to the group'),
+                  Text(tankLine, key: const Key('ride-group-tank-range')),
+                ],
+              ),
         enabled: started,
         onTap: () => unawaited(_reportLowFuel()),
       ),
     ];
   }
 
-  /// This rider's tank, and the spacing it asks for. The others' are not known.
+  /// Live group tank-range summary across all riders sharing their tank range,
+  /// with an honest local-only fallback when offline or riding alone.
   String? get _tankLine {
-    final range = _fuelRange;
-    if (range == null) return null;
+    final session = widget.rideController.session;
+    final localRange = _fuelRange;
+    final ranges = <RiderFuelRange>[];
+    var remoteSharingCount = 0;
+    if (localRange != null) {
+      ranges.add(
+        RiderFuelRange(
+          riderName: 'you',
+          typicalRangeKm: localRange.typicalRangeKm,
+        ),
+      );
+    }
+    for (final rider in _latestLivePresence) {
+      if (rider.riderId == session?.localRiderId) continue;
+      final km = rider.fuelRangeKm;
+      if (km != null && km.isFinite && km > 0) {
+        remoteSharingCount += 1;
+        ranges.add(
+          RiderFuelRange(riderName: rider.displayName, typicalRangeKm: km),
+        );
+      }
+    }
+    if (ranges.isEmpty) return null;
     final line = _primaryRouteLine(_activeRoute);
     var meters = 0.0;
     for (var index = 1; index < line.length; index += 1) {
       meters += GeoCalculations.distanceMeters(line[index - 1], line[index]);
     }
     final unit = widget.distanceUnits.value;
-    final summary = GroupTankRangeSummary.compute([
-      RiderFuelRange(riderName: 'you', typicalRangeKm: range.typicalRangeKm),
-    ], routeDistanceKm: meters / 1000);
+    final summary = GroupTankRangeSummary.compute(
+      ranges,
+      routeDistanceKm: meters / 1000,
+    );
     // The planner never asks for stops closer than 80 km. Further than a small
     // tank goes is not advice to pass on.
-    return summary == null || summary.safeStopSpacingKm >= range.typicalRangeKm
-        ? null
-        : '${summary.formatCopy(unit)}. Only your tank is known here, and the '
-              'group does not see it.';
+    if (summary == null ||
+        summary.safeStopSpacingKm >= summary.limitingRangeKm) {
+      return null;
+    }
+    if (remoteSharingCount > 0) {
+      final limiting = unit == DistanceUnit.miles
+          ? '${(summary.limitingRangeKm / 1.609344).round()} mi'
+          : '${summary.limitingRangeKm.round()} km';
+      final spacing = unit == DistanceUnit.miles
+          ? '${(summary.safeStopSpacingKm / 1.609344).round()} mi'
+          : '${summary.safeStopSpacingKm.round()} km';
+      final bikeWord = summary.sharingRiderCount == 1 ? 'bike' : 'bikes';
+      return 'Group limited by ${summary.limitingRiderName} — $limiting · '
+          'Plan fuel every ~$spacing (${summary.sharingRiderCount} $bikeWord live)';
+    }
+    if (_livePresenceConnected) {
+      return '${summary.formatCopy(unit)} · Synced live with the group';
+    }
+    return '${summary.formatCopy(unit)}. Only your tank is known here, and the '
+        'group does not see it.';
   }
 
   Future<void> _openCatchup() async {
@@ -8072,6 +8261,7 @@ class _ActiveRideShellState extends State<ActiveRideShell>
     _junctionMarkerOverlay.dispose();
     _enforcementAlert.dispose();
     _rideCompletionSuggestion.dispose();
+    _cockpit.dispose();
     unawaited(_carPlayBridge?.dispose());
     _carPlayRoutingClient.close();
     super.dispose();

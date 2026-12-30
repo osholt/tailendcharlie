@@ -82,6 +82,7 @@ class HomeMapBackdrop extends StatefulWidget {
     this.fuelStopRequestToken,
     this.onFuelStopRequestHandled,
     this.onEditRouteRequestHandled,
+    this.cockpitBridge,
     this.onRouteChanged,
     this.onPersonalNavigationChanged,
     this.localDisplayName = 'Rider',
@@ -147,6 +148,7 @@ class HomeMapBackdrop extends StatefulWidget {
 
   /// Fires with the route the map is following, or null when there is none —
   /// including the one restored from the last session.
+  final RideMapCockpitBridge? cockpitBridge;
   final ValueChanged<route_domain.ImportedRoute?>? onRouteChanged;
 
   /// The local identity stored beside personal navigation history.
@@ -831,6 +833,7 @@ class _HomeMapBackdropState extends State<HomeMapBackdrop>
       children: [
         if (widget.enableNativeServices)
           RideMapFeature.fromEnvironment(
+            cockpitBridge: widget.cockpitBridge,
             key: const Key('home-map'),
             currentPosition: _position,
             navigationPosition: _navigationPosition,

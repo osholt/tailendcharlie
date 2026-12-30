@@ -2,6 +2,7 @@ import '../domain/ride_role.dart';
 import '../domain/rider_color.dart';
 import '../domain/rider_location.dart';
 import '../features/map/motorcycle_icon.dart';
+import 'relay_presence.dart';
 
 /// How old a rider's newest position is, in states a rider can act on.
 ///
@@ -187,6 +188,8 @@ class LiveRiderPresence {
     this.contactAt,
     this.clockBasis = PresenceClockBasis.publisherClock,
     this.publisherClockOffset,
+    this.fuelRangeKm,
+    this.readyToRoll,
   });
 
   final String riderId;
@@ -235,6 +238,12 @@ class LiveRiderPresence {
   /// rider whose clock is wrong is *told* that, instead of being aged out as if
   /// they had stopped reporting.
   final Duration? publisherClockOffset;
+
+  /// This rider's shared full-tank range in kilometres, when published.
+  final double? fuelRangeKm;
+
+  /// Whether this rider has checked in as ready to roll, when published.
+  final bool? readyToRoll;
 
   /// True when the publisher's clock disagrees with the relay's by more than the
   /// policy tolerates, so their own timestamps cannot be used to judge freshness.
@@ -508,15 +517,31 @@ class LivePresenceReconciler {
     required String localRiderId,
     Iterable<RiderLocation> journal = const [],
     Iterable<RiderLocation> internetPresence = const [],
+    Iterable<RelayPresencePosition> internetPresencePositions = const [],
     Iterable<RiderLocation> nearbyPresence = const [],
+    Iterable<RelayPresenceUpdate> nearbyPresenceUpdates = const [],
     Iterable<PresenceRosterMember> roster = const [],
     Duration relayClockOffset = Duration.zero,
   }) {
     final best = <String, _Candidate>{};
-    void offer(RiderLocation location, LivePresenceSource source) {
+    void offer(
+      RiderLocation location,
+      LivePresenceSource source, {
+      bool carriesTelemetry = false,
+      double? fuelRangeKm,
+      bool? readyToRoll,
+    }) {
       final existing = best[location.riderId];
       if (existing == null) {
-        best[location.riderId] = _Candidate(location, {source});
+        best[location.riderId] = _Candidate(
+          location,
+          {source},
+          fuelRangeKm: carriesTelemetry ? fuelRangeKm : null,
+          readyToRoll: carriesTelemetry ? readyToRoll : null,
+          telemetryRecordedAt: carriesTelemetry
+              ? location.sample.recordedAt
+              : null,
+        );
         return;
       }
       existing.sources.add(source);
@@ -531,6 +556,15 @@ class LivePresenceReconciler {
         existing.location = location;
         existing.newestSource = source;
       }
+      if (carriesTelemetry &&
+          (existing.telemetryRecordedAt == null ||
+              !location.sample.recordedAt.isBefore(
+                existing.telemetryRecordedAt!,
+              ))) {
+        existing.fuelRangeKm = fuelRangeKm;
+        existing.readyToRoll = readyToRoll;
+        existing.telemetryRecordedAt = location.sample.recordedAt;
+      }
     }
 
     for (final location in journal) {
@@ -539,8 +573,29 @@ class LivePresenceReconciler {
     for (final location in internetPresence) {
       offer(location, LivePresenceSource.internetPresence);
     }
+    for (final position in internetPresencePositions) {
+      offer(
+        position.location,
+        LivePresenceSource.internetPresence,
+        carriesTelemetry: true,
+        fuelRangeKm: position.fuelRangeKm,
+        readyToRoll: position.readyToRoll,
+      );
+    }
     for (final location in nearbyPresence) {
       offer(location, LivePresenceSource.nearbyPresence);
+    }
+    for (final update in nearbyPresenceUpdates) {
+      if (update.clear) continue;
+      final position = update.position;
+      if (position == null) continue;
+      offer(
+        position,
+        LivePresenceSource.nearbyPresence,
+        carriesTelemetry: true,
+        fuelRangeKm: update.fuelRangeKm,
+        readyToRoll: update.readyToRoll,
+      );
     }
 
     final rosterById = <String, PresenceRosterMember>{};
@@ -629,6 +684,8 @@ class LivePresenceReconciler {
           // only clock both phones share, so a stationary rider republishing an
           // unchanged position still advances their contact.
           contactAt: now.subtract(age),
+          fuelRangeKm: freshness.isTrustworthy ? candidate.fuelRangeKm : null,
+          readyToRoll: freshness.isTrustworthy ? candidate.readyToRoll : null,
         ),
       );
     }
@@ -664,9 +721,14 @@ Duration _nonNegative(Duration value) =>
     value.isNegative ? Duration.zero : value;
 
 class _Candidate {
-  _Candidate(this.location, this.sources)
-    : oldestSampleAt = location.sample.recordedAt,
-      newestSource = sources.first;
+  _Candidate(
+    this.location,
+    this.sources, {
+    this.fuelRangeKm,
+    this.readyToRoll,
+    this.telemetryRecordedAt,
+  }) : oldestSampleAt = location.sample.recordedAt,
+       newestSource = sources.first;
 
   RiderLocation location;
   final Set<LivePresenceSource> sources;
@@ -675,4 +737,8 @@ class _Candidate {
   /// Which channel supplied [location]. Only the internet presence channel
   /// carries a relay-stamped arrival time.
   LivePresenceSource newestSource;
+
+  double? fuelRangeKm;
+  bool? readyToRoll;
+  DateTime? telemetryRecordedAt;
 }

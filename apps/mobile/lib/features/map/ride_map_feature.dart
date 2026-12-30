@@ -40,7 +40,9 @@ import '../../domain/ride_plan.dart';
 import '../../domain/quick_message.dart';
 import '../../domain/recorded_route_store.dart';
 import '../../domain/ride_role.dart';
+import '../../domain/rider_location.dart' show LocationSample;
 import '../../domain/rider_marker_outline.dart';
+import '../../domain/route_alert.dart';
 import '../../domain/route_authority.dart';
 import '../../domain/route_store.dart';
 import '../../internet/plan_directory.dart';
@@ -96,6 +98,7 @@ import '../pro/tec_pro_sheet.dart';
 import '../../services/rain_lock_controller.dart';
 import '../../services/received_quick_message.dart';
 import '../../services/rider_trail_recorder.dart';
+import '../../services/bike_profile_store.dart';
 import '../../services/road_routing.dart';
 import '../../services/route_geometry_enricher.dart';
 import '../../services/route_importer.dart';
@@ -110,6 +113,9 @@ import '../../services/route_marker_plan.dart';
 import '../../services/route_elevation_curvature.dart';
 import '../../services/route_journey_progress.dart';
 import '../../services/route_progress.dart';
+import '../../services/route_rejoin_planner.dart'
+    show RouteRejoinPlanner, RouteRejoinThresholds, rejoinNavigationRoute;
+import '../../services/route_travel_alignment.dart';
 import '../../services/route_weather_service.dart'
     show RainRadarLayerService, RainRadarTileConfig;
 import '../../services/solar_times.dart';
@@ -546,6 +552,7 @@ class RideMapFeature extends StatefulWidget {
     this.rainLockController,
     this.handlebarPreferences,
     this.onToggleMute,
+    this.cockpitBridge,
     this.rainRadarService,
     this.clock,
     this.onRideMenuShown,
@@ -632,6 +639,7 @@ class RideMapFeature extends StatefulWidget {
     RainLockController? rainLockController,
     HandlebarControllerPreferences? handlebarPreferences,
     VoidCallback? onToggleMute,
+    RideMapCockpitBridge? cockpitBridge,
     ValueChanged<bool>? onRideMenuShown,
     bool darkMapStyle = false,
     bool restrainedLightMapStyle = true,
@@ -714,6 +722,7 @@ class RideMapFeature extends StatefulWidget {
     rainLockController: rainLockController,
     handlebarPreferences: handlebarPreferences,
     onToggleMute: onToggleMute,
+    cockpitBridge: cockpitBridge,
     onRideMenuShown: onRideMenuShown,
     basemapConfiguration: BasemapConfiguration.fromEnvironment().forBrightness(
       dark: darkMapStyle,
@@ -880,6 +889,9 @@ class RideMapFeature extends StatefulWidget {
 
   /// Silences or restores spoken guidance, for the handlebar's mute button.
   final VoidCallback? onToggleMute;
+
+  /// Lets a projected screen offer Skip stop and Rejoin, and press them.
+  final RideMapCockpitBridge? cockpitBridge;
 
   /// Supplied by tests. Asked for nothing until the rain radar is turned on.
   final RainRadarLayerService? rainRadarService;
@@ -1084,6 +1096,7 @@ class _RideMapFeatureState extends State<RideMapFeature> {
         rainLockController: widget.rainLockController,
         handlebarPreferences: widget.handlebarPreferences,
         onToggleMute: widget.onToggleMute,
+        cockpitBridge: widget.cockpitBridge,
         rainRadarService: widget.rainRadarService,
         clock: widget.clock,
         onRideMenuShown: widget.onRideMenuShown,
@@ -1209,6 +1222,7 @@ class RideMapScreen extends StatefulWidget {
     this.rainLockController,
     this.handlebarPreferences,
     this.onToggleMute,
+    this.cockpitBridge,
     this.rainRadarService,
     this.clock,
     this.onRideMenuShown,
@@ -1418,6 +1432,9 @@ class RideMapScreen extends StatefulWidget {
 
   /// Silences or restores spoken guidance, for the handlebar's mute button.
   final VoidCallback? onToggleMute;
+
+  /// Lets a projected screen offer Skip stop and Rejoin, and press them.
+  final RideMapCockpitBridge? cockpitBridge;
 
   /// Supplied by tests. Asked for nothing until the rain radar is turned on.
   final RainRadarLayerService? rainRadarService;
@@ -1638,7 +1655,19 @@ class _RideMapScreenState extends State<RideMapScreen>
   /// a justification here and at the site before adding another test, or the
   /// route-less ride quietly loses another control.
   ImportedRoute? _route;
+
+  /// The route as it was planned or published, while [_route] is this rider's
+  /// own copy of it with a stop skipped. Null when nothing has been skipped.
+  ImportedRoute? _unskippedRoute;
+
+  /// The leg the rider accepted to reach the planned route: to its start, or,
+  /// with [_isCockpitRejoin], back onto it ahead of them.
   ImportedRoute? _routeStartConnector;
+  Future<void> _stopBypasses = Future.value();
+  bool _rejoiningPlannedRoute = false;
+  bool _offPlannedRoute = false;
+  ImportedRoute? _stopProgressRoute;
+  List<double> _stopProgress = const [];
   Object? _loadError;
   bool _loading = true;
   bool _importing = false;
@@ -1978,12 +2007,18 @@ class _RideMapScreenState extends State<RideMapScreen>
           ? route.markerReview.restoring(point.id)
           : route.markerReview.rejecting(point.toReviewPoint()),
     );
-    await widget.routeStore.saveActiveRoute(updated);
+    // A stop this rider skipped is theirs alone, so what is saved and published
+    // is the route that still has it.
+    final shared = _unskippedRoute?.withMarkerReview(updated.markerReview);
+    await widget.routeStore.saveActiveRoute(shared ?? updated);
     if (!mounted) return;
-    setState(() => _route = updated);
+    setState(() {
+      _route = updated;
+      _unskippedRoute = shared;
+    });
     await _syncMapLibreSources();
     widget.onRouteChanged?.call(updated);
-    widget.onRouteCommitted?.call(updated);
+    widget.onRouteCommitted?.call(shared ?? updated);
     _showMessage(
       point.source == MarkerPlanPointSource.manual
           ? '${point.label}: removed from the marker plan.'
@@ -2063,6 +2098,7 @@ class _RideMapScreenState extends State<RideMapScreen>
             verifier: routeVerifier,
           );
     _defaultDestinationRoutePlanner = DestinationRoutePlanner(
+      loadBikeProfile: BikeProfileStore.load,
       searchService: buildDestinationSearchService(
         client: _routingClient,
         configuration: routingConfiguration,
@@ -2128,6 +2164,7 @@ class _RideMapScreenState extends State<RideMapScreen>
     _watchBasemapViewLoad();
     _markerOverviewVisible =
         widget.junctionMarkerOverlay?.value?.isLocalMarker ?? false;
+    widget.cockpitBridge?._attach(this);
     _loadPersistedRoute();
     unawaited(_openPersonalRideHeatmap());
     unawaited(_loadDiscoveryCatalogue());
@@ -2142,6 +2179,11 @@ class _RideMapScreenState extends State<RideMapScreen>
   @override
   void didUpdateWidget(RideMapScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget.cockpitBridge != widget.cockpitBridge) {
+      oldWidget.cockpitBridge?._detach(this);
+      widget.cockpitBridge?._attach(this);
+    }
+    _refreshCockpit();
     if (oldWidget.changeRouteRequestToken != widget.changeRouteRequestToken) {
       _maybeHandleChangeRouteRequest();
     }
@@ -2259,6 +2301,7 @@ class _RideMapScreenState extends State<RideMapScreen>
 
   @override
   void dispose() {
+    widget.cockpitBridge?._detach(this);
     _saveProgressCheckpoint(force: true);
     WidgetsBinding.instance.removeObserver(this);
     _downloadCancellation?.cancel();
@@ -2409,13 +2452,15 @@ class _RideMapScreenState extends State<RideMapScreen>
 
   Future<void> _readPersistedRoute() async {
     try {
-      final route = await widget.routeStore.loadActiveRoute();
+      final planned = await widget.routeStore.loadActiveRoute();
       try {
         _progressPreferences = await SharedPreferences.getInstance();
       } on Object {
         /* Checkpoint storage must not prevent route loading. */
       }
       if (!mounted) return;
+      final skipped = planned == null ? null : _savedSkip(planned);
+      final route = skipped ?? planned;
       if (route != null) {
         final saved = _progressPreferences?.getString(_progressCheckpointKey);
         if (saved != null) {
@@ -2431,6 +2476,7 @@ class _RideMapScreenState extends State<RideMapScreen>
       }
       setState(() {
         _route = route;
+        _unskippedRoute = skipped == null ? null : planned;
         _mainRouteGuidanceFloorMeters = null;
         _setRouteStartConnector(null);
         _rejoinProgressTracker.reset();
@@ -2468,6 +2514,7 @@ class _RideMapScreenState extends State<RideMapScreen>
         _loading = false;
       });
       _updateNavigationGuidance(_effectivePosition);
+      _refreshCockpit();
       widget.onRouteChanged?.call(route);
       unawaited(_publishGroupPipSnapshot());
       if (_navigationMode) {
@@ -5294,7 +5341,9 @@ class _RideMapScreenState extends State<RideMapScreen>
         _rejoinRoute,
         position,
       );
+      _finishCockpitRejoinIfReached(position);
       _updateBackgroundNavigationGuidance(position);
+      _refreshCockpit();
       return;
     }
     _recordLocalTrail(position, navigationFix?.recordedAt);
@@ -5401,8 +5450,10 @@ class _RideMapScreenState extends State<RideMapScreen>
         _rejoinRoute,
         position,
       );
+      _finishCockpitRejoinIfReached(position);
       _updateNavigationGuidance(position);
       _updateHairpinGlance();
+      _refreshCockpit();
     }
     _observeSpeedLimit(navigationFix);
     // MapLibre receives sources directly. Keep its platform view mounted while
@@ -5551,6 +5602,7 @@ class _RideMapScreenState extends State<RideMapScreen>
       _effectivePosition,
     );
     _updateNavigationGuidance(_effectivePosition);
+    _refreshCockpit();
     _observeSpeedLimit(_navigationFix);
     _scheduleMapLibreSync(progress: true, overlays: true);
   }
@@ -5885,10 +5937,348 @@ class _RideMapScreenState extends State<RideMapScreen>
       case HandlebarAction.toggleRainLock:
         _rainLock.toggle();
       case HandlebarAction.skipWaypoint:
-        // Skipping a stop changes the group's route, which a single unconfirmed
-        // press must not do.
-        break;
+        // Only out of this rider's own directions. The group's route is not
+        // something a single unconfirmed press may change.
+        if (_skipNextStop() case final refusal?) _showMessage(refusal);
     }
+  }
+
+  static const _skippedStopKey = 'navigation_skipped_stop_v1';
+
+  /// A skip outlives a tab change and a restart, not the day it was made on.
+  static const _skippedStopLifetime = Duration(hours: 12);
+
+  /// How far either side of a skipped stop the route may be redrawn. Enough to
+  /// drop a detour to a café; the rest of the plan is ridden as it was drawn.
+  static const _stopBypassMeters = 1500.0;
+
+  /// The next stop the rider may leave out, or null when there is none.
+  ({int index, String? name, double progressMeters})? get _nextSkippableStop {
+    final route = _route;
+    if (route == null || !widget.isNavigating) return null;
+    if (!identical(route, _stopProgressRoute)) {
+      _stopProgressRoute = route;
+      _stopProgress = routeWaypointProgressMeters(route);
+    }
+    return nextIntermediateStop(
+      route,
+      waypointProgressMeters: _stopProgress,
+      progressMeters: _progressGeometry.progressMeters,
+    );
+  }
+
+  /// Leaves the next stop out of this rider's directions. Returns why not, or
+  /// null when it was skipped.
+  ///
+  /// The skip takes effect at once and without signal: the stop is no longer a
+  /// stop and the planned line carries on. The road past it is then asked for,
+  /// and used only if it is a shorter way that needs no turning round.
+  ///
+  /// Nothing here is saved to the route store or committed, because a commit
+  /// replaces the route for every rider in the group.
+  String? _skipNextStop() {
+    final route = _route;
+    final stop = _nextSkippableStop;
+    if (route == null || stop == null) return 'There is no stop to skip.';
+    final skipped = route.waypoints[stop.index];
+    _useRouteWithSkip(routeWithoutStop(route, stop.index));
+    _showMessage('Skipped stop: ${stop.name ?? 'next stop'}');
+    // In turn, so a second skip cannot replace the first one's road.
+    _stopBypasses = _stopBypasses.then(
+      (_) => _bypassStop(skipped, stop.progressMeters),
+    );
+    return null;
+  }
+
+  void _useRouteWithSkip(ImportedRoute next) {
+    final previous = _route!;
+    final planned = _unskippedRoute ??= previous;
+    final fingerprint = RouteProgressTracker.fingerprint(next);
+    if (fingerprint != RouteProgressTracker.fingerprint(previous)) {
+      // The road is unchanged up to the rider, so their distance along it is.
+      _routeProgressTracker.restore(next, {
+        ..._routeProgressTracker.checkpoint,
+        'route': fingerprint,
+      });
+    }
+    setState(() {
+      _route = next;
+      _progressGeometry = _routeProgressTracker.update(
+        next,
+        _effectivePosition,
+        recordedAt: _navigationFix?.recordedAt,
+        accuracyMeters: _navigationFix?.accuracyMeters,
+      );
+    });
+    _saveProgressCheckpoint(force: true);
+    unawaited(
+      _progressPreferences
+          ?.setString(
+            _skippedStopKey,
+            jsonEncode({
+              'planned': RouteProgressTracker.fingerprint(planned),
+              'at': DateTime.now().toUtc().toIso8601String(),
+              'route': next.toJson(),
+            }),
+          )
+          .catchError((Object _) => false),
+    );
+    if (_mapRenderingPaused) {
+      _updateBackgroundNavigationGuidance(_effectivePosition);
+    } else {
+      _updateNavigationGuidance(_effectivePosition);
+    }
+    _refreshCockpit();
+    _scheduleMapLibreSync(progress: true, overlays: true);
+    widget.onRouteChanged?.call(next);
+  }
+
+  ImportedRoute? _savedSkip(ImportedRoute planned) {
+    final raw = _progressPreferences?.getString(_skippedStopKey);
+    if (raw == null) return null;
+    try {
+      final saved = jsonDecode(raw) as Map;
+      final age = DateTime.now().difference(
+        DateTime.parse(saved['at'] as String),
+      );
+      if (saved['planned'] != RouteProgressTracker.fingerprint(planned) ||
+          age > _skippedStopLifetime) {
+        return null;
+      }
+      return ImportedRoute.fromJson(
+        Map<String, Object?>.from(saved['route'] as Map),
+      ).withMarkerReview(planned.markerReview);
+    } on Object {
+      // A damaged record only means the stop is back on the route.
+      return null;
+    }
+  }
+
+  void _forgetSkip() {
+    _unskippedRoute = null;
+    unawaited(
+      _progressPreferences
+          ?.remove(_skippedStopKey)
+          .catchError((Object _) => false),
+    );
+  }
+
+  /// Replaces the stretch of road around a skipped stop with the way past it.
+  Future<void> _bypassStop(RouteWaypoint stop, double nearMeters) async {
+    final base = _route;
+    if (!mounted || base == null || _unskippedRoute == null) return;
+    final at = routeRejoinProgress(base, stop.point, nearMeters);
+    if (at == null) return;
+    // Far enough ahead that the rider has not reached it when the answer comes.
+    final lead = math.max(150.0, _bearingSpeedMetersPerSecond * 15);
+    final bypass = StopBypass.around(
+      base,
+      stopProgressMeters: at.progressMeters,
+      earliestDepartureMeters: _progressGeometry.progressMeters + lead,
+      reachMeters: _stopBypassMeters,
+    );
+    if (bypass == null) return;
+    try {
+      final road = await _roadRoutingService.routeThrough(
+        [bypass.departure, bypass.arrival],
+        preferences: base.preferences,
+        originBearingDegrees: bypass.departureBearingDegrees,
+      );
+      final current = _route;
+      // A route chosen meanwhile has nothing to do with this one. A second skip
+      // keeps the same line, so it still does.
+      if (!mounted ||
+          current == null ||
+          !identical(current.paths, base.paths) ||
+          _progressGeometry.progressMeters > bypass.departureMeters) {
+        return;
+      }
+      final next = bypass.apply(current, road);
+      if (next != null) _useRouteWithSkip(next);
+    } on Object catch (error) {
+      // The stop is skipped either way; the planned line is still good to ride.
+      if (kDebugMode) debugPrint('Could not route past a skipped stop: $error');
+    }
+  }
+
+  static const _cockpitRejoinRider = 'cockpit';
+
+  bool get _isCockpitRejoin =>
+      _routeStartConnector?.id.startsWith('rejoin-$_cockpitRejoinRider-') ??
+      false;
+
+  bool get _canRejoinPlannedRoute =>
+      _offPlannedRoute && _rejoinRoute == null && !_rejoiningPlannedRoute;
+
+  /// Directions from here to the planned route ahead of where the rider left
+  /// it, never back to its start. Returns why not, or null when they are ready.
+  Future<String?> _rejoinPlannedRoute() async {
+    final route = _route;
+    final fix = _navigationFix;
+    final position = _effectivePosition;
+    if (route == null || position == null || !_offPlannedRoute) {
+      return 'You are already on the route.';
+    }
+    if (_rejoinRoute != null || _rejoiningPlannedRoute) {
+      return 'Directions back to the route are already on their way.';
+    }
+    final now = DateTime.now();
+    final heading = fix?.headingDegrees;
+    final speed = fix?.speedMetersPerSecond;
+    LocationSample sampleAt(GeoPoint point) => LocationSample(
+      position: geo.GeoPoint(
+        latitude: point.latitude,
+        longitude: point.longitude,
+      ),
+      recordedAt: fix?.recordedAt ?? now,
+      accuracyMeters: math.max(0, fix?.accuracyMeters ?? 0),
+      speedMetersPerSecond: speed != null && speed.isFinite && speed >= 0
+          ? speed
+          : null,
+      headingDegrees: heading != null && heading.isFinite
+          ? (heading % 360 + 360) % 360
+          : null,
+    );
+    RouteDeviationAssessment assessed(RouteTrackingState state) =>
+        RouteDeviationAssessment(
+          state: state,
+          alertLevel: RouteAlertLevel.none,
+          audience: RouteAlertAudience.rider,
+          evaluatedAt: now,
+          message: '',
+        );
+    // Only what is left to ride, so that ahead is the only way back there is.
+    final ahead = routeSlice(
+      primaryRoutePoints(route),
+      _progressGeometry.progressMeters,
+      double.infinity,
+    );
+    if (ahead.length < 2) return 'There is no route left to rejoin.';
+    final awarenessAhead = [
+      for (final point in ahead)
+        geo.GeoPoint(latitude: point.latitude, longitude: point.longitude),
+    ];
+    // One planner per press: the rider asked now, so nothing is throttled. A
+    // follower far off course keeps the group's rule, which refuses a way back
+    // that might come out ahead of the leader.
+    final planner = RouteRejoinPlanner(
+      routingService: _roadRoutingService,
+      thresholds: widget.routeAuthority == RouteAuthority.follower
+          ? const RouteRejoinThresholds()
+          : RouteRejoinThresholds.solo,
+      distanceUnit: widget.distanceUnit,
+    );
+    _rejoiningPlannedRoute = true;
+    _refreshCockpit();
+    try {
+      // Tells the planner where the rider left the route.
+      await planner.update(
+        riderId: _cockpitRejoinRider,
+        sample: sampleAt(ahead.first),
+        assessment: assessed(RouteTrackingState.onRoute),
+        plannedRoute: awarenessAhead,
+      );
+      final plan = await planner.update(
+        riderId: _cockpitRejoinRider,
+        sample: sampleAt(position),
+        assessment: assessed(RouteTrackingState.offRoute),
+        plannedRoute: awarenessAhead,
+      );
+      if (!mounted) return 'The map was closed. Try again.';
+      final leg = rejoinNavigationRoute(plan);
+      if (leg == null) return plan.guidance;
+      if (!identical(route.paths, _route?.paths)) {
+        return 'The route has changed. Try again.';
+      }
+      // Back on it, or the ride's own way back arrived first.
+      if (!_offPlannedRoute || _rejoinRoute != null) return null;
+      setState(() {
+        _setRouteStartConnector(leg);
+        _rejoinProgressTracker.reset();
+        _rejoinProgressGeometry = _rejoinProgressTracker.update(
+          leg,
+          _effectivePosition,
+        );
+      });
+      if (_mapRenderingPaused) {
+        _updateBackgroundNavigationGuidance(_effectivePosition);
+      } else {
+        _updateNavigationGuidance(_effectivePosition);
+      }
+      _scheduleMapLibreSync(progress: true, overlays: true);
+      _showMessage('Rejoining the route ahead.');
+      return null;
+    } finally {
+      _rejoiningPlannedRoute = false;
+      if (mounted) _refreshCockpit();
+    }
+  }
+
+  void _finishCockpitRejoinIfReached(GeoPoint? position) {
+    final route = _route;
+    if (!_isCockpitRejoin || route == null || position == null) return;
+    if (_progressGeometry.distanceOffRouteMeters > 40) {
+      // Ridden away from. Dropped, so that Rejoin is offered from here instead
+      // of holding on to directions from a road the rider has left.
+      if (_rejoinProgressGeometry.progressMeters > 0 &&
+          _rejoinProgressGeometry.distanceOffRouteMeters > 150) {
+        _dropCockpitRejoin();
+      }
+      return;
+    }
+    final left =
+        _rejoinProgressGeometry.totalMeters -
+        _rejoinProgressGeometry.progressMeters;
+    // Crossing the route on the way to the join is not joining it.
+    if (left > 60 &&
+        routeTravel(
+              position: position,
+              path: primaryRoutePoints(route),
+              headingDegrees: _navigationFix?.headingDegrees,
+              speedMetersPerSecond: _navigationFix?.speedMetersPerSecond,
+            ) !=
+            RouteTravel.along) {
+      return;
+    }
+    // As when the ride's own rejoin route ends: the junction just completed is
+    // not the next instruction.
+    _mainRouteGuidanceFloorMeters =
+        _progressGeometry.progressMeters +
+        _navigationGuidancePlanner.passedToleranceMeters;
+    _dropCockpitRejoin();
+  }
+
+  void _dropCockpitRejoin() {
+    setState(() {
+      _setRouteStartConnector(null);
+      _rejoinProgressTracker.reset();
+      _rejoinProgressGeometry = const RouteProgressGeometry.empty();
+    });
+    _scheduleMapLibreSync(progress: true, overlays: true);
+  }
+
+  /// Works out what a projected screen can offer, and says so when it changes.
+  void _refreshCockpit() {
+    // A rider yet to reach the route is not off it; "Navigate to start" is for
+    // them. The gap between the two distances stops the offer flickering.
+    _offPlannedRoute =
+        _route != null &&
+        widget.isNavigating &&
+        _progressGeometry.progressMeters > 0 &&
+        _progressGeometry.distanceOffRouteMeters >
+            (_offPlannedRoute ? 60 : 120);
+    final bridge = widget.cockpitBridge;
+    if (bridge == null) return;
+    final stop = _nextSkippableStop;
+    bridge._publish(
+      this,
+      RideMapCockpitAvailability(
+        canSkipNextStop: stop != null,
+        nextStopName: stop?.name,
+        offRoute: _offPlannedRoute,
+        canRejoinRoute: _canRejoinPlannedRoute,
+      ),
+    );
   }
 
   /// Answers whatever is most urgent on screen: another rider first, then this
@@ -7283,7 +7673,9 @@ class _RideMapScreenState extends State<RideMapScreen>
           points: connector.paths
               .expand((path) => path.points)
               .toList(growable: false),
-          label: 'Route to planned start',
+          label: _isCockpitRejoin
+              ? 'Route back to the planned route'
+              : 'Route to planned start',
           kind: RiderTrailKind.rejoin,
         ),
       // A ride shell publishes its rider's rejoin route among the trails it
@@ -9396,6 +9788,7 @@ class _RideMapScreenState extends State<RideMapScreen>
     await widget.routeStore.saveActiveRoute(activeRoute);
     if (!mounted) return activeRoute;
     _routeProgressTracker.reset();
+    _forgetSkip();
     setState(() {
       _route = activeRoute;
       _mainRouteGuidanceFloorMeters = null;
@@ -9417,6 +9810,7 @@ class _RideMapScreenState extends State<RideMapScreen>
     });
     _saveProgressCheckpoint(force: true);
     _updateNavigationGuidance(_effectivePosition);
+    _refreshCockpit();
     await _syncMapLibreSources();
     _fitRoute();
     if (_navigationMode) unawaited(_followNavigationCamera());
@@ -9852,6 +10246,7 @@ class _RideMapScreenState extends State<RideMapScreen>
   void _finishRouteStartConnectorIfReached(GeoPoint? position) {
     final start = _plannedRouteStart;
     if (_routeStartConnector == null ||
+        _isCockpitRejoin ||
         position == null ||
         start == null ||
         _mapDistanceMeters(position, start) > 100) {
@@ -10833,6 +11228,7 @@ class _RideMapScreenState extends State<RideMapScreen>
     await widget.routeStore.clearActiveRoute();
     if (!mounted) return;
     _routeProgressTracker.reset();
+    _forgetSkip();
     setState(() {
       _route = null;
       _mainRouteGuidanceFloorMeters = null;
@@ -10851,6 +11247,7 @@ class _RideMapScreenState extends State<RideMapScreen>
     });
     _navigationGuidance.value = const NavigationGuidanceAssessment.noRoute();
     widget.onNavigationGuidanceChanged?.call(null);
+    _refreshCockpit();
     await _syncMapLibreSources();
     widget.onRouteChanged?.call(null);
     widget.onRouteCommitted?.call(null);
@@ -11136,7 +11533,10 @@ class _RideMapScreenState extends State<RideMapScreen>
       _showMessage(refusal);
       return;
     }
-    final route = _route;
+    // A leader edits the shared plan even after a personal skip.
+    final route = widget.routeAuthority == RouteAuthority.leader
+        ? _unskippedRoute ?? _route
+        : _route;
     if (route == null) {
       await _planDestination();
       return;
@@ -11171,7 +11571,10 @@ class _RideMapScreenState extends State<RideMapScreen>
       _showMessage(refusal);
       return;
     }
-    final route = _route;
+    // A leader edits the shared plan even after a personal skip.
+    final route = widget.routeAuthority == RouteAuthority.leader
+        ? _unskippedRoute ?? _route
+        : _route;
     if (route == null || route.waypoints.length < 2) {
       await _planOnSurface(
         RidePlan.toDestination(
@@ -11316,6 +11719,400 @@ class _RideMapScreenState extends State<RideMapScreen>
   void _continueWithoutRoute() {
     if (_waitingRoutePromptDismissed) return;
     setState(() => _waitingRoutePromptDismissed = true);
+  }
+}
+
+/// What the rider can do about the route in one press, wherever the button is.
+@immutable
+class RideMapCockpitAvailability {
+  const RideMapCockpitAvailability({
+    this.canSkipNextStop = false,
+    this.nextStopName,
+    this.offRoute = false,
+    this.canRejoinRoute = false,
+  });
+
+  static const none = RideMapCockpitAvailability();
+
+  final bool canSkipNextStop;
+  final String? nextStopName;
+  final bool offRoute;
+
+  /// Off the route with no way back being followed yet.
+  final bool canRejoinRoute;
+
+  @override
+  bool operator ==(Object other) =>
+      other is RideMapCockpitAvailability &&
+      other.canSkipNextStop == canSkipNextStop &&
+      other.nextStopName == nextStopName &&
+      other.offRoute == offRoute &&
+      other.canRejoinRoute == canRejoinRoute;
+
+  @override
+  int get hashCode =>
+      Object.hash(canSkipNextStop, nextStopName, offRoute, canRejoinRoute);
+}
+
+/// Connects a projected screen to the map that owns the rider's directions.
+///
+/// The host keeps one for the ride, passes it to `RideMapFeature`, sends
+/// [value] with its snapshot and calls the two actions when the car asks. Both
+/// throw a [FormatException] whose message can be shown to the rider, which is
+/// what `CarPlayBridge` answers the car with. With no map up, nothing is
+/// offered.
+class RideMapCockpitBridge extends ChangeNotifier
+    implements ValueListenable<RideMapCockpitAvailability> {
+  _RideMapScreenState? _map;
+  RideMapCockpitAvailability _value = RideMapCockpitAvailability.none;
+  bool _announcing = false;
+  bool _disposed = false;
+
+  @override
+  RideMapCockpitAvailability get value => _value;
+
+  /// Personal directions can diverge from the group's published route.
+  ImportedRoute? get route => _map?._route;
+  ImportedRoute? get connector => _map?._rejoinRoute;
+  NavigationGuidance? get guidance => _map?._navigationGuidance.value.guidance;
+
+  /// Leaves the next stop out of this rider's directions, not the group's.
+  Future<void> skipNextStop() async => _refuse(_attached._skipNextStop());
+
+  /// Completes once directions back to the route ahead are ready.
+  Future<void> rejoinRoute() async =>
+      _refuse(await _attached._rejoinPlannedRoute());
+
+  _RideMapScreenState get _attached =>
+      _map ??
+      (throw const FormatException(
+        'The ride map is not open. When safely parked, open it on your phone.',
+      ));
+
+  static void _refuse(String? refusal) {
+    if (refusal != null) throw FormatException(refusal);
+  }
+
+  void _attach(_RideMapScreenState map) => _map = map;
+
+  /// A new map can be up before the old one goes, and must keep the bridge.
+  void _detach(_RideMapScreenState map) {
+    if (!identical(_map, map)) return;
+    _map = null;
+    _set(RideMapCockpitAvailability.none);
+  }
+
+  void _publish(
+    _RideMapScreenState map,
+    RideMapCockpitAvailability availability,
+  ) {
+    if (identical(_map, map)) _set(availability);
+  }
+
+  /// Announced after the current build, which a host may not mark dirty.
+  void _set(RideMapCockpitAvailability next) {
+    if (_disposed || next == _value) return;
+    _value = next;
+    if (_announcing) return;
+    _announcing = true;
+    scheduleMicrotask(() {
+      _announcing = false;
+      if (!_disposed) notifyListeners();
+    });
+  }
+
+  @override
+  void dispose() {
+    _disposed = true;
+    super.dispose();
+  }
+}
+
+/// The first stop still ahead that is neither the start nor the destination.
+///
+/// None on a route drawn with waypoints rather than stopping at them.
+@visibleForTesting
+({int index, String? name, double progressMeters})? nextIntermediateStop(
+  ImportedRoute route, {
+  required List<double> waypointProgressMeters,
+  required double progressMeters,
+}) {
+  if (route.waypoints.length > denseWaypointThreshold) return null;
+  final last = math.min(route.waypoints.length, waypointProgressMeters.length);
+  for (var index = 1; index < last - 1; index += 1) {
+    // The same margin the next-stop estimate uses, so both name one stop.
+    if (waypointProgressMeters[index] <= progressMeters + 20) continue;
+    final waypoint = route.waypoints[index];
+    final name = [
+      waypoint.name?.trim(),
+      waypoint.description?.trim(),
+    ].where((text) => text != null && text.isNotEmpty).firstOrNull;
+    return (
+      index: index,
+      name: name,
+      progressMeters: waypointProgressMeters[index],
+    );
+  }
+  return null;
+}
+
+/// [route] on the same line, without the stop at [index].
+///
+/// Unlike `removeRouteWaypoint`, which is for a route about to be planned
+/// again, the directions and timing stay: this one is being ridden. An arrival
+/// that is no longer at a stop is not announced.
+@visibleForTesting
+ImportedRoute routeWithoutStop(ImportedRoute route, int index) {
+  final edited = removeRouteWaypoint(route, index);
+  return _routeWith(
+    route,
+    waypoints: edited.waypoints,
+    shapingPoints: edited.shapingPoints,
+  );
+}
+
+ImportedRoute _routeWith(
+  ImportedRoute route, {
+  DateTime? importedAt,
+  List<RoutePath>? paths,
+  List<RouteWaypoint>? waypoints,
+  List<RouteShapingPoint>? shapingPoints,
+  List<RouteManeuver>? maneuvers,
+  Duration? plannedDuration,
+}) => ImportedRoute(
+  id: route.id,
+  name: route.name,
+  description: route.description,
+  importedAt: importedAt ?? route.importedAt,
+  sourceFileName: route.sourceFileName,
+  paths: paths ?? route.paths,
+  waypoints: waypoints ?? route.waypoints,
+  shapingPoints: shapingPoints ?? route.shapingPoints,
+  maneuvers: maneuvers ?? route.maneuvers,
+  markerReview: route.markerReview,
+  preferences: route.preferences,
+  plannedDuration: plannedDuration ?? route.plannedDuration,
+  sourceRouteId: route.sourceRouteId,
+  derivedFromRouteId: route.derivedFromRouteId,
+  libraryStatus: route.libraryStatus,
+  deletedAt: route.deletedAt,
+  organisation: route.organisation,
+);
+
+int _primaryRoutePathIndex(ImportedRoute route) {
+  var selected = 0;
+  var longest = -1.0;
+  for (final (index, path) in route.paths.indexed) {
+    final length = _lineMeters(path.points);
+    if (length > longest) {
+      selected = index;
+      longest = length;
+    }
+  }
+  return selected;
+}
+
+double _lineMeters(List<GeoPoint> points) {
+  var total = 0.0;
+  for (var index = 1; index < points.length; index += 1) {
+    total += _mapDistanceMeters(points[index - 1], points[index]);
+  }
+  return total;
+}
+
+/// The line progress is measured along: the longest of the route's paths.
+@visibleForTesting
+List<GeoPoint> primaryRoutePoints(ImportedRoute route) => route.paths.isEmpty
+    ? const []
+    : route.paths[_primaryRoutePathIndex(route)].points;
+
+/// The part of [line] between two distances along it, cut where they fall.
+@visibleForTesting
+List<GeoPoint> routeSlice(
+  List<GeoPoint> line,
+  double fromMeters,
+  double toMeters,
+) {
+  final slice = <GeoPoint>[];
+  var travelled = 0.0;
+  for (var index = 1; index < line.length; index += 1) {
+    final start = line[index - 1];
+    final end = line[index];
+    final length = _mapDistanceMeters(start, end);
+    final reached = travelled + length;
+    if (length > 0 && reached >= fromMeters && travelled <= toMeters) {
+      GeoPoint at(double meters) {
+        final fraction = ((meters - travelled) / length).clamp(0.0, 1.0);
+        if (fraction == 0) return start;
+        if (fraction == 1) return end;
+        return GeoPoint(
+          latitude: start.latitude + (end.latitude - start.latitude) * fraction,
+          longitude:
+              start.longitude + (end.longitude - start.longitude) * fraction,
+        );
+      }
+
+      final first = at(fromMeters);
+      if (slice.isEmpty || _pointsDiffer(slice.last, first)) slice.add(first);
+      final last = at(toMeters);
+      if (_pointsDiffer(slice.last, last)) slice.add(last);
+    }
+    travelled = reached;
+  }
+  return slice;
+}
+
+/// The stretch of a route around a stop the rider has skipped, and the road
+/// that could replace it.
+@visibleForTesting
+class StopBypass {
+  const StopBypass._({
+    required this.departureMeters,
+    required this.arrivalMeters,
+    required this.departure,
+    required this.arrival,
+    required this.departureBearingDegrees,
+    required this.arrivalBearingDegrees,
+  });
+
+  final double departureMeters;
+  final double arrivalMeters;
+  final GeoPoint departure;
+  final GeoPoint arrival;
+
+  /// The way the planned line heads as it leaves, and as it is met again.
+  final double departureBearingDegrees;
+  final double arrivalBearingDegrees;
+
+  static const _bearingProbeMeters = 25.0;
+  static const _maximumTurnDegrees = 100.0;
+  static const _snapMeters = 75.0;
+
+  /// Null where there is no room for one: the rider is all but there, or the
+  /// next stop is.
+  static StopBypass? around(
+    ImportedRoute route, {
+    required double stopProgressMeters,
+    required double earliestDepartureMeters,
+    required double reachMeters,
+  }) {
+    final line = primaryRoutePoints(route);
+    final total = _lineMeters(line);
+    final stops = routeWaypointProgressMeters(route);
+    // Never past the stop that is now next, which is still being ridden to.
+    final nextStop = stops
+        .where((progress) => progress > stopProgressMeters + 20)
+        .fold(total, math.min);
+    final departure = math.max(
+      math.max(0.0, stopProgressMeters - reachMeters),
+      earliestDepartureMeters,
+    );
+    final arrival = math.min(stopProgressMeters + reachMeters, nextStop);
+    if (departure > stopProgressMeters - 50 ||
+        arrival < stopProgressMeters + 50) {
+      return null;
+    }
+    final leaving = routeSlice(
+      line,
+      departure,
+      departure + _bearingProbeMeters,
+    );
+    final meeting = routeSlice(line, arrival - _bearingProbeMeters, arrival);
+    if (leaving.length < 2 || meeting.length < 2) return null;
+    return StopBypass._(
+      departureMeters: departure,
+      arrivalMeters: arrival,
+      departure: leaving.first,
+      arrival: meeting.last,
+      departureBearingDegrees: _bearingDegrees(leaving.first, leaving.last),
+      arrivalBearingDegrees: _bearingDegrees(meeting.first, meeting.last),
+    );
+  }
+
+  /// [route] with [road] in place of the stretch past the stop, or null where
+  /// the planned line is the better one to keep: the road is no shorter, or it
+  /// would have the rider turn round to join or leave it.
+  ImportedRoute? apply(ImportedRoute route, RoadRouteResult road) {
+    final points = road.points;
+    if (points.length < 2) return null;
+    final replaced = arrivalMeters - departureMeters;
+    final roadMeters = _lineMeters(points);
+    if (roadMeters < _bearingProbeMeters * 2 ||
+        roadMeters > replaced * 0.95 ||
+        _mapDistanceMeters(points.first, departure) > _snapMeters ||
+        _mapDistanceMeters(points.last, arrival) > _snapMeters) {
+      return null;
+    }
+    final leaving = routeSlice(points, 0, _bearingProbeMeters);
+    final meeting = routeSlice(
+      points,
+      roadMeters - _bearingProbeMeters,
+      roadMeters,
+    );
+    bool turnsRound(List<GeoPoint> line, double bearing) =>
+        line.length < 2 ||
+        GeoCalculations.bearingDifferenceDegrees(
+              _bearingDegrees(line.first, line.last),
+              bearing,
+            ) >
+            _maximumTurnDegrees;
+    if (turnsRound(leaving, departureBearingDegrees) ||
+        turnsRound(meeting, arrivalBearingDegrees)) {
+      return null;
+    }
+
+    final primaryIndex = _primaryRoutePathIndex(route);
+    final primary = route.paths[primaryIndex];
+    final total = _lineMeters(primary.points);
+    // Placed in riding order, so a road used twice keeps its turns apart.
+    final turns = routeWaypointProgressMeters(
+      _routeWith(
+        route,
+        waypoints: [
+          for (final maneuver in route.maneuvers)
+            RouteWaypoint(point: maneuver.position),
+        ],
+      ),
+    );
+    final duration = route.plannedDuration;
+    return _routeWith(
+      route,
+      // A new line, which everything that follows progress has to notice.
+      importedAt: DateTime.now().toUtc(),
+      paths: [
+        for (final (index, path) in route.paths.indexed)
+          index != primaryIndex
+              ? path
+              : RoutePath(
+                  kind: path.kind,
+                  name: path.name,
+                  points: List.unmodifiable([
+                    ...routeSlice(primary.points, 0, departureMeters),
+                    ...points,
+                    ...routeSlice(primary.points, arrivalMeters, total),
+                  ]),
+                ),
+      ],
+      shapingPoints: [
+        for (final shaping in route.shapingPoints)
+          if (routeRejoinProgress(route, shaping.point, departureMeters)
+              case final at?
+              when at.progressMeters < departureMeters ||
+                  at.progressMeters > arrivalMeters)
+            shaping,
+      ],
+      maneuvers: [
+        for (final (index, maneuver) in route.maneuvers.indexed)
+          if (index < turns.length && turns[index] < departureMeters) maneuver,
+        for (final maneuver in road.maneuvers)
+          if (maneuver.type != 'depart' && maneuver.type != 'arrive') maneuver,
+        for (final (index, maneuver) in route.maneuvers.indexed)
+          if (index < turns.length && turns[index] >= arrivalMeters) maneuver,
+      ],
+      plannedDuration: duration == null || total <= 0
+          ? null
+          : duration * ((total - replaced) / total) + road.duration,
+    );
   }
 }
 

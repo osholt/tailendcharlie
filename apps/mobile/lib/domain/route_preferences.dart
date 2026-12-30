@@ -14,6 +14,8 @@
 /// what it was planned for.
 library;
 
+import 'bike_profile.dart';
+
 /// How much extra time a rider will accept in exchange for bends.
 ///
 /// The API values are the web planner's `<select id="route-style">` values, and
@@ -92,6 +94,9 @@ class RoutePreferences {
     this.avoidTolls = false,
     this.avoidFerries = false,
     this.bywaySurface = BywaySurfacePreference.avoidUnsurfaced,
+    this.roadSuitability = RoadSuitabilityPreference.twistyBRoads,
+    this.stayOnMainUrbanRoads = false,
+    this.bikeClass,
   });
 
   static const RoutePreferences defaults = RoutePreferences();
@@ -107,6 +112,27 @@ class RoutePreferences {
   final bool avoidTolls;
   final bool avoidFerries;
   final BywaySurfacePreference bywaySurface;
+  final RoadSuitabilityPreference roadSuitability;
+  final bool stayOnMainUrbanRoads;
+  final BikeDisplacementClass? bikeClass;
+
+  /// Costing, verification and the rider-facing summary use the same rule.
+  bool get avoidUnpaved => switch (roadSuitability) {
+    RoadSuitabilityPreference.mainPavedRoads => true,
+    RoadSuitabilityPreference.gravelAdventureOk => false,
+    _ => bywaySurface.avoidsUnsurfaced,
+  };
+
+  RoutePreferences withBikeProfile(
+    BikeProfile profile, {
+    String? countryCode,
+  }) => copyWith(
+    bikeClass: profile.displacementClass,
+    roadSuitability: profile.roadSuitability,
+    stayOnMainUrbanRoads: profile.stayOnMainUrbanRoads,
+    avoidMotorways:
+        avoidMotorways || profile.mustAvoidMotorwaysInCountry(countryCode),
+  );
 
   bool get isDefault => this == defaults;
 
@@ -131,12 +157,14 @@ class RoutePreferences {
       avoidMajorRoads ||
       avoidTolls ||
       avoidFerries ||
-      !bywaySurface.avoidsUnsurfaced;
+      roadSuitability != RoadSuitabilityPreference.twistyBRoads ||
+      stayOnMainUrbanRoads ||
+      !avoidUnpaved;
 
   /// Valhalla `costing_options.motorcycle`.
   ///
-  /// Identical to `motorcycleCostingOptions` in `planner-core.mjs`, including
-  /// its numbers. `use_trails` and `exclude_unpaved` are documented Valhalla
+  /// Unprofiled requests retain the web planner's exact option set.
+  /// `use_trails` and `exclude_unpaved` are documented Valhalla
   /// options derived from OpenStreetMap surface and track tagging, which is
   /// what makes the byway preference follow the tags instead of guessing from
   /// road class.
@@ -148,16 +176,40 @@ class RoutePreferences {
   /// over a `highway=track` that `auto` costing avoids (#840, #858). So these
   /// are a request, and the route that comes back is checked against the
   /// preferences rather than trusted (`RouteVerifier`).
-  Map<String, Object?> valhallaMotorcycleCostingOptions() => {
-    'use_highways': avoidMajorRoads ? 0.08 : style.highwayPreference ?? 1,
-    'use_tolls': avoidTolls ? 0 : 0.5,
-    'use_ferry': avoidFerries ? 0 : 0.5,
-    'use_trails': bywaySurface.avoidsUnsurfaced ? 0 : 0.5,
-    'exclude_highways': avoidMotorways,
-    'exclude_tolls': avoidTolls,
-    'exclude_ferries': avoidFerries,
-    'exclude_unpaved': bywaySurface.avoidsUnsurfaced,
-  };
+  Map<String, Object?> valhallaMotorcycleCostingOptions() {
+    final mainRoads =
+        roadSuitability == RoadSuitabilityPreference.mainPavedRoads;
+    final gravel =
+        roadSuitability == RoadSuitabilityPreference.gravelAdventureOk;
+    return {
+      'use_highways': avoidMajorRoads
+          ? 0.08
+          : mainRoads && !avoidMotorways
+          ? 1.0
+          : style.highwayPreference ?? 1,
+      'use_tolls': avoidTolls ? 0 : 0.5,
+      'use_ferry': avoidFerries ? 0 : 0.5,
+      if (bikeClass != null ||
+          stayOnMainUrbanRoads ||
+          roadSuitability != RoadSuitabilityPreference.twistyBRoads)
+        'use_tracks': switch (roadSuitability) {
+          RoadSuitabilityPreference.narrowLanesOk => 0.15,
+          RoadSuitabilityPreference.gravelAdventureOk => 0.5,
+          _ => avoidUnpaved ? 0.0 : 0.5,
+        },
+      'use_trails': avoidUnpaved
+          ? 0.0
+          : gravel
+          ? 0.35
+          : 0.5,
+      if (mainRoads || stayOnMainUrbanRoads) 'use_living_streets': 0.0,
+      if (stayOnMainUrbanRoads) 'service_penalty': 45,
+      'exclude_highways': avoidMotorways,
+      'exclude_tolls': avoidTolls,
+      'exclude_ferries': avoidFerries,
+      'exclude_unpaved': avoidUnpaved,
+    };
+  }
 
   /// What the rider asked for, in the order of the web planner's status line.
   ///
@@ -178,10 +230,8 @@ class RoutePreferences {
     if (avoidMajorRoads) 'avoid major roads',
     if (avoidTolls) 'avoid toll roads',
     if (avoidFerries) 'avoid ferries',
-    if (bywaySurface.avoidsUnsurfaced)
-      'avoid unsurfaced byways'
-    else
-      'allow unsurfaced byways',
+    if (stayOnMainUrbanRoads) 'stay on main roads in cities',
+    if (avoidUnpaved) 'avoid unsurfaced byways' else 'allow unsurfaced byways',
   ];
 
   /// The rider-facing summary of what was asked for. Never empty: the byway
@@ -201,6 +251,9 @@ class RoutePreferences {
     bool? avoidTolls,
     bool? avoidFerries,
     BywaySurfacePreference? bywaySurface,
+    RoadSuitabilityPreference? roadSuitability,
+    bool? stayOnMainUrbanRoads,
+    BikeDisplacementClass? bikeClass,
   }) => RoutePreferences(
     style: style ?? this.style,
     avoidMotorways: avoidMotorways ?? this.avoidMotorways,
@@ -208,6 +261,9 @@ class RoutePreferences {
     avoidTolls: avoidTolls ?? this.avoidTolls,
     avoidFerries: avoidFerries ?? this.avoidFerries,
     bywaySurface: bywaySurface ?? this.bywaySurface,
+    roadSuitability: roadSuitability ?? this.roadSuitability,
+    stayOnMainUrbanRoads: stayOnMainUrbanRoads ?? this.stayOnMainUrbanRoads,
+    bikeClass: bikeClass ?? this.bikeClass,
   );
 
   Map<String, Object?> toJson() => {
@@ -217,6 +273,10 @@ class RoutePreferences {
     'avoidTolls': avoidTolls,
     'avoidFerries': avoidFerries,
     'bywaySurface': bywaySurface.apiValue,
+    if (roadSuitability != RoadSuitabilityPreference.twistyBRoads)
+      'roadSuitability': roadSuitability.name,
+    if (stayOnMainUrbanRoads) 'stayOnMainUrbanRoads': true,
+    if (bikeClass != null) 'bikeClass': bikeClass!.name,
   };
 
   /// Reads preferences a route was planned with.
@@ -235,6 +295,11 @@ class RoutePreferences {
         bywaySurface:
             BywaySurfacePreference.fromApiValue(json['bywaySurface']) ??
             BywaySurfacePreference.avoidUnsurfaced,
+        roadSuitability: RoadSuitabilityPreference.fromName(
+          json['roadSuitability'],
+        ),
+        stayOnMainUrbanRoads: json['stayOnMainUrbanRoads'] == true,
+        bikeClass: BikeDisplacementClass.fromName(json['bikeClass']),
       );
 
   @override
@@ -245,7 +310,10 @@ class RoutePreferences {
       other.avoidMajorRoads == avoidMajorRoads &&
       other.avoidTolls == avoidTolls &&
       other.avoidFerries == avoidFerries &&
-      other.bywaySurface == bywaySurface;
+      other.bywaySurface == bywaySurface &&
+      other.roadSuitability == roadSuitability &&
+      other.stayOnMainUrbanRoads == stayOnMainUrbanRoads &&
+      other.bikeClass == bikeClass;
 
   @override
   int get hashCode => Object.hash(
@@ -255,6 +323,9 @@ class RoutePreferences {
     avoidTolls,
     avoidFerries,
     bywaySurface,
+    roadSuitability,
+    stayOnMainUrbanRoads,
+    bikeClass,
   );
 
   @override

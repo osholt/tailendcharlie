@@ -25,6 +25,8 @@ import '../services/transport_evidence_ledger.dart';
 class PreStartPresenceController extends ChangeNotifier {
   PreStartPresenceController(
     this._api, {
+    this.localReadyToRoll,
+    this.localFuelRangeKm,
     this.pollInterval = const Duration(seconds: 4),
     this.freshnessPolicy = const PresenceFreshnessPolicy(),
     DateTime Function()? clock,
@@ -32,6 +34,30 @@ class PreStartPresenceController extends ChangeNotifier {
   }) : _clock = clock ?? DateTime.now;
 
   final PreStartPresenceApi _api;
+  final bool Function()? localReadyToRoll;
+  final double? Function()? localFuelRangeKm;
+  List<RelayPresencePosition> _positions = const [];
+  bool _telemetryPublished = false;
+
+  bool get telemetryPublished =>
+      _telemetryPublished &&
+      _availability == PresenceAvailability.live &&
+      _localPosition != null &&
+      !_localSharingSuspended;
+
+  // Keep position history for the map, but a missing or expired check-in
+  // must not be made current again by a newer journal fix.
+  Iterable<RelayPresencePosition> get livePositions {
+    final now = _clock().add(_relayClockOffset);
+    return _positions.where(
+      (p) =>
+          _internetLocations.containsKey(p.location.riderId) &&
+          freshnessPolicy
+              .classify(now.difference(p.location.receivedAt))
+              .isTrustworthy,
+    );
+  }
+
   final Duration pollInterval;
   final PresenceFreshnessPolicy freshnessPolicy;
   final DateTime Function() _clock;
@@ -185,6 +211,7 @@ class PreStartPresenceController extends ChangeNotifier {
         now: now,
         localRiderId: _session?.localRiderId ?? '',
         internetPresence: _retainedInternet(now),
+        internetPresencePositions: livePositions,
         nearbyPresence: _retained(_nearbyPositions(now), now),
         roster: _roster.values,
         relayClockOffset: _relayClockOffset,
@@ -234,11 +261,17 @@ class PreStartPresenceController extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> start(RideSession session) async {
+  Future<void> start(
+    RideSession session, {
+    RiderLocation? initialPosition,
+  }) async {
     if (_closed) throw StateError('Live presence controller is closed.');
     _session = session;
     _active = true;
     _availability = PresenceAvailability.starting;
+    if (initialPosition != null) {
+      updateLocalPosition(initialPosition, publishImmediately: false);
+    }
     await synchronizeNow();
   }
 
@@ -299,6 +332,7 @@ class PreStartPresenceController extends ChangeNotifier {
   Future<void> clearLocalPosition() async {
     final localId = _session?.localRiderId;
     _localPosition = null;
+    _telemetryPublished = false;
     if (localId != null) {
       _internetLocations.remove(localId);
       _nearbyLocations.remove(localId);
@@ -319,7 +353,10 @@ class PreStartPresenceController extends ChangeNotifier {
     _timer = null;
     _syncing = true;
     try {
+      final publish = !_clearOnNextSync && _localPosition != null;
       final result = await _api.synchronizePreStartPresence(
+        fuelRangeKm: publish ? localFuelRangeKm?.call() : null,
+        readyToRoll: publish ? localReadyToRoll?.call() : null,
         session: session,
         position: _clearOnNextSync ? null : _localPosition,
         clear: _clearOnNextSync,
@@ -334,6 +371,8 @@ class PreStartPresenceController extends ChangeNotifier {
       }
       _unreadablePositionCount = result.unreadablePositionCount;
       _applyInternetResult(result, session);
+      _positions = result.positions;
+      _telemetryPublished = result.telemetryPublished;
       _availability = PresenceAvailability.live;
       notifyListeners();
     } on InternetRelayException catch (error) {
@@ -367,6 +406,8 @@ class PreStartPresenceController extends ChangeNotifier {
     final session = _session;
     _active = false;
     _availability = PresenceAvailability.stopped;
+    _positions = const [];
+    _telemetryPublished = false;
     _internetLocations.clear();
     _nearbyLocations.clear();
     _roster.clear();

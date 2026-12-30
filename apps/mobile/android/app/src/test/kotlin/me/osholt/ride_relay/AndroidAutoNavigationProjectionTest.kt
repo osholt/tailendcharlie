@@ -77,6 +77,41 @@ class AndroidAutoNavigationProjectionTest {
     }
 
     @Test
+    fun `cockpit actions are off for a phone that does not send them`() {
+        val actions = AndroidAutoNavigationProjectionV2.fromSnapshot(fixtureSnapshot())!!.actions
+
+        assertFalse(actions.canSkipNextStop)
+        assertNull(actions.nextStopName)
+        assertFalse(actions.offRoute)
+        assertFalse(actions.canRejoinRoute)
+    }
+
+    @Test
+    fun `cockpit actions decode, and a bad one costs only itself`() {
+        val offered = fixtureSnapshot()
+        offered.projection().map("actions").apply {
+            this["canSkipNextStop"] = true
+            this["nextStopName"] = "  Cafe Racer  "
+            this["offRoute"] = true
+            this["canRejoinRoute"] = true
+        }
+        val actions = AndroidAutoNavigationProjectionV2.fromSnapshot(offered)!!.actions
+        assertTrue(actions.canSkipNextStop)
+        assertEquals("Cafe Racer", actions.nextStopName)
+        assertTrue(actions.offRoute)
+        assertTrue(actions.canRejoinRoute)
+
+        offered.projection().map("actions").apply {
+            this["canSkipNextStop"] = "yes"
+            this["nextStopName"] = 7
+        }
+        val damaged = AndroidAutoNavigationProjectionV2.fromSnapshot(offered)!!.actions
+        assertFalse(damaged.canSkipNextStop)
+        assertNull(damaged.nextStopName)
+        assertTrue(damaged.canRejoinRoute)
+    }
+
+    @Test
     fun `store rejects replay out of order and stale source commands`() {
         val store = AndroidAutoNavigationProjectionStore()
         assertTrue(store.accept(fixtureSnapshot()))

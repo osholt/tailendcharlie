@@ -12,6 +12,7 @@ import 'package:ride_relay/domain/recorded_route_store.dart';
 import 'package:ride_relay/domain/ride_role.dart';
 import 'package:ride_relay/domain/ride_library_organisation.dart';
 import 'package:ride_relay/domain/touring_trip.dart';
+import 'package:ride_relay/features/map/club_gpx_share.dart';
 import 'package:ride_relay/features/map/stored_route_picker.dart';
 import 'package:ride_relay/features/map/flutter_vector_route_preview.dart';
 import 'package:ride_relay/services/approximate_place_index.dart';
@@ -43,6 +44,30 @@ void main() {
     expect(find.text('Ride 392725'), findsOneWidget);
     expect(find.textContaining('Kingswood to Chippenham'), findsOneWidget);
     expect(find.text('Test offline places'), findsOneWidget);
+  });
+
+  testWidgets('the library exports the selected track as Club GPX', (
+    tester,
+  ) async {
+    final recorded = InMemoryRecordedRouteStore();
+    await recorded.save(_route(id: '31', name: 'Brecon ride'));
+    final files = <String, String>{};
+    await _pump(
+      tester,
+      recorded: recorded,
+      places: places,
+      onShareClubGpx: (xml, name, route) async {
+        files[name] = xml;
+      },
+    );
+    await tester.tap(find.byKey(const Key('library-actions-route-31')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('library-export-club-gpx-route-31')));
+    await tester.pumpAndSettle();
+    expect(files.keys.single, 'brecon-ride-club.gpx');
+    expect(files.values.single, contains('<trkpt'));
+    expect(files.values.single, contains('<rtept'));
+    expect((await recorded.list()).single.name, 'Brecon ride');
   });
 
   testWidgets(
@@ -475,6 +500,7 @@ Future<void> _pump(
   required RecordedRouteStore recorded,
   required ApproximatePlaceIndex places,
   CompletedRideStore? completed,
+  ClubGpxSharer? onShareClubGpx,
   BasemapConfiguration basemapConfiguration = const BasemapConfiguration(),
   Future<StoredRouteSelection?> Function(BuildContext, CompletedRide)?
   openPreviousRide,
@@ -491,6 +517,7 @@ Future<void> _pump(
         distanceUnit: DistanceUnit.miles,
         basemapConfiguration: basemapConfiguration,
         openPreviousRide: openPreviousRide,
+        onShareClubGpx: onShareClubGpx,
       ),
     ),
   );

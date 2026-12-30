@@ -12,6 +12,7 @@ export 'ride_map_feature.dart'
         HostMapMenuGroup,
         MapOverlayMarker,
         MapOverlayTrace,
+        RideMapCockpitBridge,
         RideMapFeature,
         RideMapScreen,
         canGenerateNavigableRoute,

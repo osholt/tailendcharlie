@@ -28,6 +28,7 @@ import '../../data/ride_diagnostics_log_store.dart';
 import '../../domain/completed_ride.dart';
 import '../../domain/imported_route.dart' show GeoPoint, ImportedRoute;
 import '../../domain/map_style_mode.dart';
+import '../../services/bike_profile_store.dart';
 import '../../services/road_routing.dart';
 import '../../services/verified_road_routing.dart';
 import 'home_destination_search.dart';
@@ -44,6 +45,7 @@ import '../../domain/ride_plan.dart';
 import '../../internet/plan_directory.dart';
 import '../../services/build_identity.dart';
 import '../../services/basemap_configuration.dart';
+import '../../services/android_auto_navigation_projection.dart';
 import '../../services/carplay_bridge.dart';
 import '../../services/carplay_route_preview.dart';
 import '../../services/gpx_import_source.dart';
@@ -54,7 +56,11 @@ import '../../services/route_preferences_memory.dart';
 import '../../app/tec_theme.dart';
 import '../map/host_map_bar.dart';
 import '../map/ride_map_feature.dart'
-    show HostMapChrome, HostMapMenuAction, HostMapMenuGroup;
+    show
+        RideMapCockpitBridge,
+        HostMapChrome,
+        HostMapMenuAction,
+        HostMapMenuGroup;
 import '../map/route_review_screen.dart';
 import '../map/stored_route_picker.dart';
 import '../ride/previous_rides_screen.dart';
@@ -211,6 +217,7 @@ class HomeScreen extends StatefulWidget {
     required http.Client client,
     required RoutingConfiguration configuration,
   }) => DestinationRoutePlanner(
+    loadBikeProfile: BikeProfileStore.load,
     searchService: buildDestinationSearchService(
       client: client,
       configuration: configuration,
@@ -250,19 +257,29 @@ class _HomeScreenState extends State<HomeScreen> {
       !widget.controller.busy &&
       !_planningDestination &&
       widget.onRetryRestoration == null;
+  final _cockpit = RideMapCockpitBridge();
   late final CarPlayBridge _carPlayBridge;
   String? _carPlayMapStyleJson;
 
   @override
   void initState() {
     super.initState();
+    _cockpit.addListener(_publishHomeCarPlayState);
     _carPlayBridge = CarPlayBridge(
+      onSkipNextStopRequested: _cockpit.skipNextStop,
+      onRejoinRouteRequested: _cockpit.rejoinRoute,
       onDestinationSearch: _searchCarPlayDestinations,
       onDestinationSelected: _planCarPlayDestination,
       onDestinationPreviewRequested: _previewCarPlayDestination,
       onDestinationPreviewCommitted: _commitCarPlayDestinationPreview,
       onDestinationPreviewCancelled: _cancelCarPlayDestinationPreview,
       onFreeRoamRequested: _startCarPlayFreeRoam,
+      onNavigationCancelRequested: _endProjectedDirections,
+      onAndroidAutoNavigationHostEvent: (event) async {
+        if (event.type == AndroidAutoNavigationHostEventType.stopped) {
+          await _endProjectedDirections();
+        }
+      },
       onStateRequested: () async => _publishHomeCarPlayState(),
     );
     _position.addListener(_publishHomeCarPlayState);
@@ -471,6 +488,7 @@ class _HomeScreenState extends State<HomeScreen> {
     _position.removeListener(_observeAutomaticUnits);
     _fuelPreference?.removeListener(_onFuelPreferenceChanged);
     widget.updateGate?.removeListener(_onUpdateGateChanged);
+    _cockpit.dispose();
     unawaited(_carPlayBridge.dispose());
     _position.dispose();
     _routingClient.close();
@@ -548,11 +566,26 @@ class _HomeScreenState extends State<HomeScreen> {
             widget.mapStyleMode.dayStyle == DayMapStyle.restrained,
       );
 
+  bool _directionsSuppressed = false;
+
+  Future<void> _endProjectedDirections() async {
+    if (!mounted || _directionsSuppressed) return;
+    _directionsSuppressed = true;
+    _publishHomeCarPlayState();
+  }
+
   void _publishHomeCarPlayState() {
     if (!mounted) return;
     final position = _position.value;
     unawaited(
       _carPlayBridge.publish(
+        canSkipNextStop: _cockpit.value.canSkipNextStop,
+        nextStopName: _cockpit.value.nextStopName,
+        offRoute: _cockpit.value.offRoute,
+        canRejoinRoute: _cockpit.value.canRejoinRoute,
+        route: _cockpit.connector ?? _cockpit.route ?? _routeOnMap,
+        navigationEnabled: !_directionsSuppressed,
+        navigationGuidance: _directionsSuppressed ? null : _cockpit.guidance,
         session: null,
         riderLocations: const [],
         routeAlerts: const [],
@@ -758,6 +791,7 @@ class _HomeScreenState extends State<HomeScreen> {
         fit: StackFit.expand,
         children: [
           HomeMapBackdrop(
+            cockpitBridge: _cockpit,
             mapStyleMode: widget.mapStyleMode,
             speedLimitDisplay: widget.speedLimitDisplay,
             speedAdaptiveZoom: widget.speedAdaptiveZoom,
@@ -798,9 +832,11 @@ class _HomeScreenState extends State<HomeScreen> {
                 unawaited(_showSavedNavigation(ride)),
             onRouteChanged: (route) {
               setState(() {
+                if (_routeOnMap?.id != route?.id) _directionsSuppressed = false;
                 _routeOnMap = route;
                 _mapRouteResolved = true;
               });
+              _publishHomeCarPlayState();
               _scheduleHeatmapConsentAsk();
             },
             onPersonalNavigationChanged: (rideId) =>

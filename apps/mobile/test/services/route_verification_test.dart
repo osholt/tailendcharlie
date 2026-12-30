@@ -4,6 +4,7 @@ import 'dart:math' as math;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
+import 'package:ride_relay/domain/bike_profile.dart';
 import 'package:ride_relay/domain/distance_unit.dart';
 import 'package:ride_relay/domain/imported_route.dart';
 import 'package:ride_relay/services/road_routing.dart';
@@ -28,6 +29,131 @@ void main() {
     final recorded = trace(name);
     return classifyRouteEdges(recorded.edges, recorded.shape, preferences);
   }
+
+  group('motorcycle profile checks', () {
+    test('domestic trips get profile warnings only when provided', () {
+      const verification = RouteVerification(
+        preferences: RoutePreferences.defaults,
+        checked: true,
+        countryCodes: [' at '],
+      );
+      expect(verification.notices(DistanceUnit.miles), isEmpty);
+      expect(
+        verification.notices(
+          DistanceUnit.miles,
+          bikeProfile: const BikeProfile(stationaryNoiseDb: 96),
+        ),
+        [
+          'Tirol 95 dB(A) noise ban (Apr–Oct): your bike is listed at 96 dB(A). Check restricted valleys.',
+        ],
+      );
+    });
+
+    test('crossings deduplicate shared warnings but keep each turn rule', () {
+      const bike = BikeProfile(
+        displacementClass: BikeDisplacementClass.moped50,
+        emissionBadge: BikeEmissionBadge.preEuro3,
+      );
+      final notices = verifyRouteForBikeProfile(bike, [
+        'FR',
+        'BE',
+        'ES',
+        'IT',
+        'jp',
+        'JP',
+        ' TW ',
+        'PH',
+        'KR',
+      ]);
+      expect(notices, hasLength(5));
+      expect(
+        notices.where((text) => text.contains('Low-emission')),
+        hasLength(1),
+      );
+      expect(notices, contains(contains('Japan')));
+      expect(notices, contains(contains('Taiwan')));
+      expect(notices, contains(contains('400cc+')));
+      expect(
+        notices,
+        contains('Check motorway access for your 50cc moped profile.'),
+      );
+      expect(verifyRouteForBikeProfile(bike, [' ']), isEmpty);
+      expect(
+        verifyRouteForBikeProfile(
+          const BikeProfile(
+            displacementClass: BikeDisplacementClass.large400Plus,
+          ),
+          ['FR', 'TW', 'PH', 'JP', 'AT'],
+        ),
+        isEmpty,
+      );
+    });
+
+    test(
+      'gravel tolerance keeps access checks and catches an unexpected crossing',
+      () {
+        const prefs = RoutePreferences(
+          bikeClass: BikeDisplacementClass.mid250,
+          roadSuitability: RoadSuitabilityPreference.gravelAdventureOk,
+        );
+        expect(classify('trace_track_approach.json', prefs), isEmpty);
+        final concerns = classifyRouteEdges(
+          const [
+            RouteEdge(
+              lengthMeters: 100,
+              beginShapeIndex: 0,
+              endShapeIndex: 1,
+              use: 'track',
+              unpaved: true,
+              motorcycleAccess: false,
+            ),
+            RouteEdge(
+              lengthMeters: 100,
+              beginShapeIndex: 1,
+              endShapeIndex: 2,
+              roadClass: 'motorway',
+              countryCode: 'TW',
+            ),
+          ],
+          const [],
+          prefs,
+        );
+        expect(
+          concerns.map((item) => item.kind),
+          unorderedEquals([
+            RouteConcernKind.motorcycleRestricted,
+            RouteConcernKind.motorway,
+          ]),
+        );
+      },
+    );
+
+    test('narrow lanes accept confirmed paving but still flag dirt', () {
+      const prefs = RoutePreferences(
+        roadSuitability: RoadSuitabilityPreference.narrowLanesOk,
+      );
+      expect(
+        classifyRouteEdges(
+          const [
+            RouteEdge(
+              lengthMeters: 100,
+              beginShapeIndex: 0,
+              endShapeIndex: 1,
+              use: 'track',
+              surface: 'paved',
+            ),
+          ],
+          const [],
+          prefs,
+        ),
+        isEmpty,
+      );
+      expect(
+        classify('trace_track_approach.json', prefs).single.kind,
+        RouteConcernKind.unsurfaced,
+      );
+    });
+  });
 
   group('what a recorded trace says', () {
     test('the approach to the wharf is a track for its last 576 m', () {

@@ -224,6 +224,45 @@ void main() {
       },
     );
 
+    testWidgets('Club GPX shares only the selected touring day', (
+      tester,
+    ) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      await tester.runAsync(() => store.upsert(_sampleWalesTrip()));
+      final files = <String, String>{};
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: tecTheme(),
+          home: Scaffold(
+            body: TouringTripsSheet(
+              store: store,
+              distanceUnit: DistanceUnit.miles,
+              libraryEntries: [_libraryEntry('route-d1', 'Day 1', 160934.4)],
+              onShareDayClubGpx: (xml, name, trip, day) async {
+                files[name] = xml;
+              },
+            ),
+          ),
+        ),
+      );
+      await _settleWithIo(tester);
+      final share = find.byKey(const Key('touring-trip-club-gpx-trip-wales-1'));
+      await tester.ensureVisible(share);
+      await tester.pumpAndSettle();
+      await tester.tap(share);
+      await tester.pumpAndSettle();
+      expect(files.keys.single, 'day-1-bristol-to-brecon-beacons-club.gpx');
+      expect(files.values.single, contains('<trkpt'));
+      expect(files.values.single, contains('<wpt'));
+      expect(files.values.single, isNot(contains('Elan Valley')));
+      expect(
+        find.byKey(const Key('touring-trip-club-gpx-trip-wales-2')),
+        findsNothing,
+      );
+    });
+
     testWidgets(
       'expanded trip supports Load day + next-day prompt, batch offline download, share, and import',
       (tester) async {

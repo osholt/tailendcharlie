@@ -603,3 +603,108 @@ def test_presence_serves_a_position_whose_publisher_clock_is_behind(client, sync
     # is what a reader can age it by.
     assert datetime.fromisoformat(served["sample"]["recordedAt"]) == recorded_at
     assert datetime.fromisoformat(served["receivedAt"]) > recorded_at
+
+
+def test_presence_round_trips_fuel_range_and_ready_to_roll_across_riders(
+    client, synchronize
+) -> None:
+    """Multiple riders publish tank range and ready-to-roll state live via presence."""
+    ride_id = "ride-fuel-and-ready"
+    assert (
+        synchronize(client, ride_id=ride_id, secret=SECRET, device_id="leader").status_code == 200
+    )
+
+    leader_pos = {**_position(51.1, name="Oliver"), "fuelRangeKm": 320.5, "readyToRoll": True}
+    alex_pos = {**_position(51.2, name="Alex"), "fuelRangeKm": 177.0, "readyToRoll": False}
+    sam_pos = {**_position(51.3, name="Sam"), "fuelRangeKm": 2000.0, "readyToRoll": True}
+
+    assert _presence(client, ride_id, "leader", position=leader_pos).status_code == 200
+    assert _presence(client, ride_id, "rider-alex", position=alex_pos).status_code == 200
+    assert _presence(client, ride_id, "rider-sam", position=sam_pos).status_code == 200
+
+    observed = _presence(client, ride_id, "leader").json()["positions"]
+    by_id = {item["riderId"]: item for item in observed}
+    assert by_id["leader"]["fuelRangeKm"] == 320.5
+    assert by_id["leader"]["readyToRoll"] is True
+    assert by_id["rider-alex"]["fuelRangeKm"] == 177.0
+    assert by_id["rider-alex"]["readyToRoll"] is False
+    assert by_id["rider-sam"]["fuelRangeKm"] == 2000.0
+    assert by_id["rider-sam"]["readyToRoll"] is True
+
+    # Toggling readyToRoll replaces cleanly on the next presence update.
+    alex_ready = {**_position(51.2, name="Alex"), "fuelRangeKm": 177.0, "readyToRoll": True}
+    assert _presence(client, ride_id, "rider-alex", position=alex_ready).status_code == 200
+    updated = {
+        item["riderId"]: item for item in _presence(client, ride_id, "leader").json()["positions"]
+    }
+    assert updated["rider-alex"]["readyToRoll"] is True
+
+
+def test_presence_rejects_out_of_bounds_fuel_range(client, synchronize) -> None:
+    ride_id = "ride-fuel-bounds"
+    assert (
+        synchronize(client, ride_id=ride_id, secret=SECRET, device_id="leader").status_code == 200
+    )
+
+    for bad_value in (0, -10.5, 2000.1, 9999):
+        response = _presence(
+            client,
+            ride_id,
+            "rider-a",
+            position={**_position(51.0), "fuelRangeKm": bad_value},
+        )
+        assert response.status_code == 400
+
+
+def test_presence_legacy_payload_and_legacy_stored_snapshot_decode_with_none(
+    client, synchronize
+) -> None:
+    """Older clients omitting fuelRangeKm/readyToRoll and pre-existing encrypted
+    snapshots without those keys both decode cleanly as None."""
+    ride_id = "ride-legacy-telemetry"
+    assert (
+        synchronize(client, ride_id=ride_id, secret=SECRET, device_id="leader").status_code == 200
+    )
+    # 1. Legacy client payload omitting both optional fields.
+    assert _presence(client, ride_id, "rider-legacy", position=_position(51.1)).status_code == 200
+    observed = _presence(client, ride_id, "leader").json()["positions"]
+    assert len(observed) == 1
+    assert observed[0]["fuelRangeKm"] is None
+    assert observed[0]["readyToRoll"] is None
+
+    # 2. Simulate an older encrypted snapshot persisted before these keys existed.
+    service = client.app.state.service
+    now = datetime.now(UTC)
+    expires_at = now + timedelta(seconds=60)
+    legacy_snapshot = {
+        **_position(51.4, name="PreUpgrade"),
+        "riderId": "rider-pre-upgrade",
+        "receivedAt": now.isoformat(),
+        "expiresAt": expires_at.isoformat(),
+        "livePresence": True,
+        "clientProtocol": 1,
+    }
+    assert "fuelRangeKm" not in legacy_snapshot
+    assert "readyToRoll" not in legacy_snapshot
+    ciphertext = service._cipher.encrypt_json(
+        legacy_snapshot,
+        associated_data=service._pre_start_presence_aad(ride_id, "rider-pre-upgrade"),
+    )
+    with client.app.state.session_factory() as session:
+        session.add(
+            PreStartPosition(
+                ride_id=ride_id,
+                rider_id="rider-pre-upgrade",
+                snapshot_ciphertext=ciphertext,
+                received_at=now,
+                expires_at=expires_at,
+            )
+        )
+        session.commit()
+
+    after = {
+        item["riderId"]: item for item in _presence(client, ride_id, "leader").json()["positions"]
+    }
+    assert after["rider-pre-upgrade"]["displayName"] == "PreUpgrade"
+    assert after["rider-pre-upgrade"]["fuelRangeKm"] is None
+    assert after["rider-pre-upgrade"]["readyToRoll"] is None

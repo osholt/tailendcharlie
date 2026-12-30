@@ -1,5 +1,6 @@
 import '../domain/distance_unit.dart';
 import '../domain/imported_route.dart';
+import 'carplay_navigation_projection.dart' show projectCockpitActions;
 import 'guidance_time_remaining.dart';
 import 'navigation_guidance.dart';
 import 'route_journey_progress.dart';
@@ -13,6 +14,8 @@ enum AndroidAutoNavigationHostEventType {
   rerouteRequested,
   arrived,
   restorationAcknowledged,
+  skipNextStopRequested,
+  rejoinRouteRequested,
 }
 
 /// A bounded event sent from the Android Auto host back to the Dart owner.
@@ -120,12 +123,16 @@ Map<String, Object?> projectAndroidAutoNavigationV2({
   required bool canFreeRoam,
   required bool canStartPreparedRide,
   required Map<String, Object?>? alert,
+  bool canSkipNextStop = false,
+  String? nextStopName,
+  bool offRoute = false,
+  bool canRejoinRoute = false,
 }) {
   final navigationPhase = switch ((route, ridePhase, navigationEnabled)) {
     (null, _, _) => 'inactive',
     (_, 'endedRide', _) => 'ended',
     (_, _, false) => 'ended',
-    (_, 'activeRide', true) => 'navigating',
+    (_, 'activeRide' || 'home', true) => 'navigating',
     _ => 'routeReady',
   };
   final trafficSide = _trafficSide(
@@ -198,6 +205,12 @@ Map<String, Object?> projectAndroidAutoNavigationV2({
       'canStartPreparedRide': canStartPreparedRide,
       'canCancelNavigation': navigating,
       'canLeaveRide': ridePhase == 'activeRide',
+      ...projectCockpitActions(
+        canSkipNextStop: canSkipNextStop,
+        nextStopName: nextStopName,
+        offRoute: offRoute,
+        canRejoinRoute: canRejoinRoute,
+      ),
     },
     'alert': alert,
   };

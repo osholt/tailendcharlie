@@ -59,6 +59,8 @@ class PresencePositionRequest(BaseModel):
     motorcycleStyle: str = Field(min_length=1, max_length=40)
     riderColor: str = Field(min_length=1, max_length=40)
     sample: PresenceLocationSample
+    fuelRangeKm: float | None = Field(default=None, gt=0, le=2000)
+    readyToRoll: bool | None = None
 
 
 class PresenceSyncRequest(BaseModel):

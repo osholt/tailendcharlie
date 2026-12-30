@@ -9,6 +9,7 @@ import '../../data/touring_trip_store.dart';
 import '../../domain/distance_unit.dart';
 import '../../domain/imported_route.dart';
 import '../../domain/touring_trip.dart';
+import '../map/club_gpx_share.dart';
 import '../../services/measurement_formatter.dart';
 import '../map/ride_library_browser.dart';
 import '../settings/settings_group.dart';
@@ -33,6 +34,15 @@ typedef TouringTripDayOfflineDownloader =
 /// Optional share seam for encoded [TouringTripBundle] JSON payloads.
 typedef TouringTripBundleSharer =
     Future<void> Function(String bundleJson, TouringTrip trip);
+
+/// Optional share seam for per-day mixed-device Club GPX 1.1 exports.
+typedef TouringTripDayClubGpxSharer =
+    Future<void> Function(
+      String gpxXml,
+      String fileName,
+      TouringTrip trip,
+      TouringTripDay day,
+    );
 
 enum _DayOfflineProgressState { idle, queued, downloading, ready }
 
@@ -64,6 +74,7 @@ class TouringTripsSheet extends StatefulWidget {
     this.onLoadDay,
     this.onDownloadDayOffline,
     this.onShareBundle,
+    this.onShareDayClubGpx,
     this.clock,
     this.idFactory,
   });
@@ -75,6 +86,7 @@ class TouringTripsSheet extends StatefulWidget {
   final TouringTripDayLoader? onLoadDay;
   final TouringTripDayOfflineDownloader? onDownloadDayOffline;
   final TouringTripBundleSharer? onShareBundle;
+  final TouringTripDayClubGpxSharer? onShareDayClubGpx;
   final DateTime Function()? clock;
   final String Function()? idFactory;
 
@@ -87,6 +99,7 @@ class TouringTripsSheet extends StatefulWidget {
     TouringTripDayLoader? onLoadDay,
     TouringTripDayOfflineDownloader? onDownloadDayOffline,
     TouringTripBundleSharer? onShareBundle,
+    TouringTripDayClubGpxSharer? onShareDayClubGpx,
     DateTime Function()? clock,
     String Function()? idFactory,
   }) => showModalBottomSheet<void>(
@@ -105,6 +118,7 @@ class TouringTripsSheet extends StatefulWidget {
         onLoadDay: onLoadDay,
         onDownloadDayOffline: onDownloadDayOffline,
         onShareBundle: onShareBundle,
+        onShareDayClubGpx: onShareDayClubGpx,
         clock: clock,
         idFactory: idFactory,
       ),
@@ -340,12 +354,39 @@ class _TouringTripsSheetState extends State<TouringTripsSheet> {
     }
   }
 
+  ImportedRoute? _resolveDayRoute(TouringTripDay day) {
+    if (day.embeddedRoute != null) return day.embeddedRoute;
+    final routeId = day.routeId;
+    if (routeId == null) return null;
+    return _effectiveRouteLookup[routeId];
+  }
+
   bool _hasLoadableRoute(TouringTripDay day) {
     if (day.embeddedRoute != null) return true;
     final routeId = day.routeId;
     if (routeId == null) return false;
     return _effectiveRouteLookup.containsKey(routeId) ||
         widget.libraryEntries.any((entry) => entry.id == routeId);
+  }
+
+  Future<void> _exportDayClubGpx(
+    TouringTrip trip,
+    TouringTripDay day,
+    ImportedRoute route,
+  ) async {
+    final namedRoute = day.title.trim().isEmpty
+        ? route
+        : route.withLibraryDetails(
+            name: 'Day ${day.dayNumber} - ${day.title.trim()}',
+          );
+    final share = widget.onShareDayClubGpx;
+    await shareClubGpxFile(
+      context,
+      route: namedRoute,
+      onShareClubGpx: share == null
+          ? null
+          : (xml, name, _) => share(xml, name, trip, day),
+    );
   }
 
   bool _canLoadDay(TouringTripDay day) =>
@@ -1023,6 +1064,7 @@ class _TouringTripsSheetState extends State<TouringTripsSheet> {
     final isReady =
         day.offlineMapReady || offlineState == _DayOfflineProgressState.ready;
     final isDownloading = offlineState == _DayOfflineProgressState.downloading;
+    final dayRoute = _resolveDayRoute(day);
     final hasRoute = _hasLoadableRoute(day);
     final canLoad = _canLoadDay(day);
 
@@ -1120,14 +1162,42 @@ class _TouringTripsSheetState extends State<TouringTripsSheet> {
             ],
           ),
           const SizedBox(height: 12),
-          SizedBox(
-            height: TecSize.control,
-            child: OutlinedButton.icon(
-              key: Key('touring-trip-load-day-${trip.id}-${day.dayNumber}'),
-              onPressed: canLoad ? () => unawaited(_loadDay(trip, day)) : null,
-              icon: const Icon(Icons.navigation_outlined),
-              label: const Text('Load day'),
-            ),
+          Row(
+            children: [
+              Expanded(
+                child: SizedBox(
+                  height: TecSize.control,
+                  child: OutlinedButton.icon(
+                    key: Key(
+                      'touring-trip-load-day-${trip.id}-${day.dayNumber}',
+                    ),
+                    onPressed: canLoad
+                        ? () => unawaited(_loadDay(trip, day))
+                        : null,
+                    icon: const Icon(Icons.navigation_outlined),
+                    label: const Text('Load day'),
+                  ),
+                ),
+              ),
+              if (dayRoute != null) ...[
+                const SizedBox(width: TecSize.gap),
+                Tooltip(
+                  message: 'Export Club GPX (Garmin / TomTom)',
+                  child: SizedBox(
+                    height: TecSize.control,
+                    child: OutlinedButton.icon(
+                      key: Key(
+                        'touring-trip-club-gpx-${trip.id}-${day.dayNumber}',
+                      ),
+                      onPressed: () =>
+                          unawaited(_exportDayClubGpx(trip, day, dayRoute)),
+                      icon: const Icon(Icons.ios_share_outlined, size: 18),
+                      label: const Text('Club GPX'),
+                    ),
+                  ),
+                ),
+              ],
+            ],
           ),
           if (!canLoad) ...[
             const SizedBox(height: 6),

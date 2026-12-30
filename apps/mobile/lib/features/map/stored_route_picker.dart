@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../../app/tec_theme.dart';
@@ -9,8 +11,10 @@ import 'cached_route_preview.dart';
 import '../../domain/completed_ride.dart';
 import '../../domain/distance_unit.dart';
 import '../../domain/ride_library_organisation.dart';
-import '../../domain/imported_route.dart' show GeoPoint, ImportedRoute;
+import '../../domain/imported_route.dart'
+    show GeoPoint, ImportedRoute, RoutePath;
 import '../../domain/touring_trip.dart';
+import 'club_gpx_share.dart';
 import '../../services/measurement_formatter.dart';
 import '../../services/approximate_place_index.dart';
 import '../../services/basemap_configuration.dart';
@@ -38,6 +42,7 @@ class StoredRoutePickerScreen extends StatefulWidget {
     this.openPreviousRide,
     this.touringTripStore,
     this.onImportGpx,
+    this.onShareClubGpx,
   });
 
   final StoredRouteLibrary library;
@@ -50,6 +55,7 @@ class StoredRoutePickerScreen extends StatefulWidget {
   openPreviousRide;
   final TouringTripStore? touringTripStore;
   final VoidCallback? onImportGpx;
+  final ClubGpxSharer? onShareClubGpx;
 
   static Future<StoredRouteSelection?> show(
     BuildContext context, {
@@ -63,6 +69,7 @@ class StoredRoutePickerScreen extends StatefulWidget {
     openPreviousRide,
     TouringTripStore? touringTripStore,
     VoidCallback? onImportGpx,
+    ClubGpxSharer? onShareClubGpx,
   }) {
     final resolvedBasemap =
         basemapConfiguration ??
@@ -79,6 +86,7 @@ class StoredRoutePickerScreen extends StatefulWidget {
           openPreviousRide: openPreviousRide,
           touringTripStore: touringTripStore,
           onImportGpx: onImportGpx,
+          onShareClubGpx: onShareClubGpx,
         ),
       ),
     );
@@ -390,6 +398,7 @@ class _StoredRoutePickerScreenState extends State<StoredRoutePickerScreen> {
         candidate: candidate,
         distanceUnit: widget.distanceUnit,
         basemapConfiguration: widget.basemapConfiguration,
+        onShareClubGpx: widget.onShareClubGpx,
       ),
     );
     if (selection == null || !mounted) return false;
@@ -677,6 +686,7 @@ class _StoredRoutePickerScreenState extends State<StoredRoutePickerScreen> {
         candidate: candidate,
         distanceUnit: widget.distanceUnit,
         basemapConfiguration: widget.basemapConfiguration,
+        onShareClubGpx: widget.onShareClubGpx,
       ),
     );
     if (selection == null || !mounted) return;
@@ -724,6 +734,12 @@ class _StoredRoutePickerScreenState extends State<StoredRoutePickerScreen> {
     onSelected: onSelected,
     itemBuilder: (_) => [
       const PopupMenuItem(value: _EntryAction.rename, child: Text('Rename')),
+      if (status == RideLibraryStatus.active)
+        PopupMenuItem(
+          key: Key('library-export-club-gpx-$id'),
+          value: _EntryAction.exportClubGpx,
+          child: const Text('Export Club GPX (Garmin / TomTom)'),
+        ),
       if (status == RideLibraryStatus.active)
         const PopupMenuItem(
           value: _EntryAction.correct,
@@ -777,6 +793,14 @@ class _StoredRoutePickerScreenState extends State<StoredRoutePickerScreen> {
     _EntryAction action,
   ) async {
     final route = candidate.geometry;
+    if (action == _EntryAction.exportClubGpx) {
+      await shareClubGpxFile(
+        context,
+        route: route,
+        onShareClubGpx: widget.onShareClubGpx,
+      );
+      return;
+    }
     await _mutate(() async {
       if (action == _EntryAction.correct) {
         final copy = await RouteCorrectionScreen.show(
@@ -815,6 +839,25 @@ class _StoredRoutePickerScreenState extends State<StoredRoutePickerScreen> {
   }
 
   Future<void> _manageRide(CompletedRide ride, _EntryAction action) async {
+    if (action == _EntryAction.exportClubGpx) {
+      final route = ride.traveledRoute ?? ride.plannedRoute;
+      if (route == null) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text('This ride has no saved route to export.'),
+            ),
+          );
+        }
+        return;
+      }
+      await shareClubGpxFile(
+        context,
+        route: route.withLibraryDetails(name: ride.title),
+        onShareClubGpx: widget.onShareClubGpx,
+      );
+      return;
+    }
     await _mutate(() async {
       if (action == _EntryAction.correct) {
         final route = ride.traveledRoute ?? ride.comparisonPlan;
@@ -942,7 +985,7 @@ class _StoredRoutePickerScreenState extends State<StoredRoutePickerScreen> {
 
 enum _RideLibraryAction { backup, restore }
 
-enum _EntryAction { rename, organise, correct, bin, restore }
+enum _EntryAction { rename, organise, exportClubGpx, correct, bin, restore }
 
 /// One choosable stored route: its shape, what it is, when it was ridden and
 /// how far it goes. A list of dates is not choosable.
@@ -1109,11 +1152,13 @@ class StoredRouteOptionsSheet extends StatefulWidget {
     required this.candidate,
     required this.distanceUnit,
     this.basemapConfiguration = const BasemapConfiguration(),
+    this.onShareClubGpx,
   });
 
   final StoredRouteCandidate candidate;
   final DistanceUnit distanceUnit;
   final BasemapConfiguration basemapConfiguration;
+  final ClubGpxSharer? onShareClubGpx;
 
   @override
   State<StoredRouteOptionsSheet> createState() =>
@@ -1123,6 +1168,43 @@ class StoredRouteOptionsSheet extends StatefulWidget {
 class _StoredRouteOptionsSheetState extends State<StoredRouteOptionsSheet> {
   StoredRouteVariant _variant = StoredRouteVariant.tidied;
   bool _reversed = false;
+  bool _exportingClubGpx = false;
+
+  Future<void> _exportClubGpx() async {
+    if (_exportingClubGpx) return;
+    setState(() => _exportingClubGpx = true);
+    try {
+      final source = widget.candidate.geometry;
+      final route = !_reversed
+          ? source
+          : ImportedRoute(
+              id: source.id,
+              name: source.name,
+              description: source.description,
+              importedAt: source.importedAt,
+              sourceFileName: source.sourceFileName,
+              paths: [
+                for (final path in source.paths.reversed)
+                  RoutePath(
+                    kind: path.kind,
+                    name: path.name,
+                    points: path.points.reversed.toList(growable: false),
+                  ),
+              ],
+              waypoints: source.waypoints.reversed.toList(growable: false),
+              preferences: source.preferences,
+              markerReview: source.markerReview,
+              organisation: source.organisation,
+            );
+      await shareClubGpxFile(
+        context,
+        route: route,
+        onShareClubGpx: widget.onShareClubGpx,
+      );
+    } finally {
+      if (mounted) setState(() => _exportingClubGpx = false);
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -1224,6 +1306,18 @@ class _StoredRouteOptionsSheetState extends State<StoredRouteOptionsSheet> {
                             : isRecording
                             ? 'Runs in the direction it was ridden.'
                             : 'Runs in the planned direction.',
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    SizedBox(
+                      width: double.infinity,
+                      child: OutlinedButton.icon(
+                        key: const Key('export-club-gpx-button'),
+                        onPressed: _exportingClubGpx
+                            ? null
+                            : () => unawaited(_exportClubGpx()),
+                        icon: const Icon(Icons.ios_share_outlined),
+                        label: const Text('Export Club GPX (Garmin / TomTom)'),
                       ),
                     ),
                   ],

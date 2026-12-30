@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:ride_relay/domain/bike_profile.dart';
 import 'package:ride_relay/domain/distance_unit.dart';
 import 'package:ride_relay/domain/imported_route.dart';
 import 'package:ride_relay/domain/ride_coordination_mode.dart';
@@ -7,6 +8,7 @@ import 'package:ride_relay/domain/ride_plan.dart';
 import 'package:ride_relay/features/map/resolved_route_map_preview.dart';
 import 'package:ride_relay/features/map/route_review_screen.dart';
 import 'package:ride_relay/services/basemap_configuration.dart';
+import 'package:ride_relay/services/bike_profile_store.dart';
 import 'package:ride_relay/services/biker_place_catalogue.dart';
 import 'package:ride_relay/services/discovery_layer_preferences.dart';
 import 'package:ride_relay/services/motorcycle_discovery.dart';
@@ -27,6 +29,32 @@ const _townPlace = RidePlanPlace(point: _town, label: 'Town');
 
 void main() {
   setUp(() => SharedPreferences.setMockInitialValues({}));
+
+  testWidgets(
+    'review routes with the saved bike and remembers only route switches',
+    (tester) async {
+      final store = await BikeProfileStore.load();
+      await store.save(
+        const BikeProfile(
+          displacementClass: BikeDisplacementClass.light125,
+          roadSuitability: RoadSuitabilityPreference.gravelAdventureOk,
+          stayOnMainUrbanRoads: true,
+        ),
+      );
+      final harness = _Harness(location: _here);
+      await harness.open(tester, RidePlan.toDestination(_townPlace));
+      final prefs = harness.routing.preferences.single;
+      expect(prefs.bikeClass, BikeDisplacementClass.light125);
+      expect(prefs.avoidMotorways, isTrue);
+      expect(prefs.avoidUnpaved, isFalse);
+      expect(prefs.stayOnMainUrbanRoads, isTrue);
+      await harness.confirm(tester);
+      expect(
+        await const RoutePreferencesMemory().load(),
+        RoutePreferences.defaults,
+      );
+    },
+  );
 
   testWidgets('a destination alone plans from the rider\'s location', (
     tester,

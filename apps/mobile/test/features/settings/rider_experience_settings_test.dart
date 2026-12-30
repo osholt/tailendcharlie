@@ -50,7 +50,7 @@ void main() {
     );
     expect(
       find.text(
-        'Optional. Stored on this phone to help plan fuel stops and reserve reminders.',
+        'Optional. Your typical range is shared with your group during live location sharing. Your reserve stays on this phone.',
       ),
       findsOneWidget,
     );

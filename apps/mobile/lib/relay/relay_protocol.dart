@@ -234,6 +234,27 @@ class RelayProtocol {
           riderColor: position.riderColor,
         );
       }
+      double? fuelRangeKm;
+      if (presence.containsKey('fuelRangeKm') &&
+          presence['fuelRangeKm'] != null) {
+        final rawFuel = presence['fuelRangeKm'];
+        if (rawFuel is! num ||
+            !rawFuel.isFinite ||
+            rawFuel <= 0 ||
+            rawFuel > 2000) {
+          throw const RelayProtocolException('Invalid presence fuelRangeKm');
+        }
+        fuelRangeKm = rawFuel.toDouble();
+      }
+      bool? readyToRoll;
+      if (presence.containsKey('readyToRoll') &&
+          presence['readyToRoll'] != null) {
+        final rawReady = presence['readyToRoll'];
+        if (rawReady is! bool) {
+          throw const RelayProtocolException('Invalid presence readyToRoll');
+        }
+        readyToRoll = rawReady;
+      }
       return RelayFrame(
         kind: kind,
         rideId: rideId,
@@ -246,6 +267,8 @@ class RelayProtocol {
           expiresAt: expiresAt,
           clear: clear,
           position: position,
+          fuelRangeKm: fuelRangeKm,
+          readyToRoll: readyToRoll,
         ),
       );
     }
@@ -345,11 +368,14 @@ class RelayProtocol {
         'clear': frame.presence!.clear,
         if (frame.presence!.position case final position?)
           'position': position.toJson(),
+        'fuelRangeKm': ?frame.presence!.fuelRangeKm,
+        'readyToRoll': ?frame.presence!.readyToRoll,
       },
   };
 
   void _validatePresence(RelayFrame frame) {
     final presence = frame.presence;
+    final fuelRangeKm = presence?.fuelRangeKm;
     if (presence == null ||
         frame.events.isNotEmpty ||
         frame.acknowledgedEventIds.isNotEmpty ||
@@ -362,7 +388,11 @@ class RelayProtocol {
         ) ||
         !presence.expiresAt.isAfter(frame.sentAt) ||
         (presence.position != null &&
-            presence.position!.riderId != presence.riderId)) {
+            presence.position!.riderId != presence.riderId) ||
+        (fuelRangeKm != null &&
+            (!fuelRangeKm.isFinite ||
+                fuelRangeKm <= 0 ||
+                fuelRangeKm > 2000))) {
       throw const RelayProtocolException('Invalid presence update');
     }
   }

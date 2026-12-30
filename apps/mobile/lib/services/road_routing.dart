@@ -7,6 +7,7 @@ import 'package:uuid/uuid.dart';
 
 import '../domain/distance_unit.dart';
 import '../domain/imported_route.dart';
+import 'bike_profile_store.dart';
 import 'measurement_formatter.dart';
 import 'road_jurisdiction.dart';
 import 'route_origin_bearing.dart';
@@ -2100,6 +2101,7 @@ DestinationSearchService buildDestinationSearchService({
 
 class DestinationRoutePlanner {
   DestinationRoutePlanner({
+    this.loadBikeProfile,
     required this.searchService,
     required this.routingService,
     String Function()? idFactory,
@@ -2107,6 +2109,7 @@ class DestinationRoutePlanner {
   }) : _idFactory = idFactory ?? const Uuid().v4,
        _clock = clock ?? DateTime.now;
 
+  final Future<BikeProfileStore> Function()? loadBikeProfile;
   final DestinationSearchService searchService;
   final RoadRoutingService routingService;
   final String Function() _idFactory;
@@ -2175,11 +2178,32 @@ class DestinationRoutePlanner {
       );
     }
     final destination = destinationMatches.first;
-    final roadRoute = await routingService.routeThrough([
+    final points = [
       resolvedOrigin,
       ...resolvedStops.map((stop) => stop.point),
       destination.point,
-    ], preferences: preferences);
+    ];
+    final store = await loadBikeProfile?.call();
+    if (store != null && store.hasProfile) {
+      final bike = store.profile;
+      preferences = preferences.withBikeProfile(bike);
+      if (!preferences.avoidMotorways) {
+        final catalogue = await bundledRoadJurisdictions();
+        if (points.any(
+          (point) => bike.mustAvoidMotorwaysInCountry(
+            catalogue
+                .resolve(latitude: point.latitude, longitude: point.longitude)
+                ?.countryCode,
+          ),
+        )) {
+          preferences = preferences.copyWith(avoidMotorways: true);
+        }
+      }
+    }
+    final roadRoute = await routingService.routeThrough(
+      points,
+      preferences: preferences,
+    );
     // Raised on what came back, not on which engine was asked. Warning every
     // preference-routed plan was how a real absence of turn guidance stayed
     // invisible: it was indistinguishable from the standing notice (#303).
