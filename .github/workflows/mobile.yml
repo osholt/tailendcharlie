@@ -97,7 +97,8 @@ jobs:
   ios:
     name: iOS unsigned debug app
     needs: quality
-    runs-on: macos-26
+    # The macOS 15 and 26 Arm runners both hit capacity before checkout.
+    runs-on: macos-26-intel
     timeout-minutes: 45
     defaults:
       run:
