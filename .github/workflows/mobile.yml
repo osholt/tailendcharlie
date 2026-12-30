@@ -86,8 +86,20 @@ jobs:
       # `android/gradlew` is gitignored by Flutter's own .gitignore and only
       # exists once a build has generated it (#602).
       - name: Run Android unit tests
+        id: android_tests
         working-directory: ${{ env.MOBILE_DIR }}/android
+        # Robolectric fetches Android SDK jars outside Gradle. Use the same
+        # Maven Central endpoint that the debug build already reaches.
+        env:
+          JAVA_TOOL_OPTIONS: -Drobolectric.dependency.repo.url=https://repo.maven.apache.org/maven2
         run: ./gradlew --console=plain :app:testDebugUnitTest
+      - name: Save Android test failure details
+        if: failure() && steps.android_tests.outcome == 'failure'
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        with:
+          name: android-test-results
+          path: ${{ env.MOBILE_DIR }}/build/app/test-results/testDebugUnitTest/TEST-*.xml
+          retention-days: 3
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
         with:
           name: ride-relay-android-debug
@@ -129,6 +141,7 @@ jobs:
             --dart-define=RIDE_RELAY_DISTRIBUTION_TRACK="$RIDE_RELAY_DISTRIBUTION_TRACK" \
             --dart-define=RIDE_RELAY_BUILD_TIMESTAMP="$RIDE_RELAY_BUILD_TIMESTAMP"
       - name: Run iOS native contract tests
+        id: ios_tests
         run: |
           set -euo pipefail
           simulator_id="$(
@@ -137,16 +150,26 @@ jobs:
               | sed -n '1p'
           )"
           test -n "$simulator_id"
+          # RunnerTests is one class. A second simulator clone timed out booting on Intel.
           xcodebuild test \
             -workspace ios/Runner.xcworkspace \
             -scheme Runner \
             -configuration Debug \
             -destination "platform=iOS Simulator,id=$simulator_id" \
+            -parallel-testing-enabled NO \
+            -resultBundlePath "$RUNNER_TEMP/RunnerTests.xcresult" \
             -only-testing:RunnerTests \
             -disableAutomaticPackageResolution \
             -skipPackageUpdates \
             CODE_SIGNING_ALLOWED=NO \
             COMPILER_INDEX_STORE_ENABLE=NO
+      - name: Save iOS test failure details
+        if: failure() && steps.ios_tests.outcome == 'failure'
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        with:
+          name: ios-test-results
+          path: ${{ runner.temp }}/RunnerTests.xcresult
+          retention-days: 3
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
         with:
           name: ride-relay-ios-unsigned-debug
