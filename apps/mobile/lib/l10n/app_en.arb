@@ -1,0 +1,7 @@
+{
+  "@@locale": "en",
+  "appTitle": "Tail End Charlie",
+  "@appTitle": {
+    "description": "Application title"
+  }
+}
