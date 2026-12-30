@@ -137,13 +137,13 @@ import 'place_search_sheet.dart';
 import 'circular_ride_sheet.dart';
 import 'discovery_layer_toggles.dart'
     show
-        ArchiveLayerToggle,
-        LayerLoadFailureNotice,
+        DiscoveryLayerToggles,
+        discoveryColour,
         RainRadarLayerPreference,
-        RainRadarLayerToggle,
         chargerLayerColour,
         fuelStationLayerColour;
 import 'discovery_layer_visibility.dart';
+import 'scrollable_map_sheet.dart';
 import 'fuel_stop_flow.dart';
 import 'fuel_stop_sheet.dart';
 import 'discovery_road_sheet.dart';
@@ -2070,7 +2070,7 @@ class _RideMapScreenState extends State<RideMapScreen>
     _rainRadarService =
         widget.rainRadarService ??
         RainRadarLayerService(client: _routingClient);
-    DiscoveryLayerPreferences.archiveChanges.addListener(_archiveChanged);
+    DiscoveryLayerPreferences.changes.addListener(_layersChanged);
     RainRadarLayerPreference.changes.addListener(_loadRainRadarPreference);
     _suggestionQueue = DiscoverySuggestionQueue.openDefault();
     _suggestionConfiguration =
@@ -2358,7 +2358,7 @@ class _RideMapScreenState extends State<RideMapScreen>
     _chargingRefresh?.cancel();
     _chromeTickTimer?.cancel();
     _chromeTickTimer = null;
-    DiscoveryLayerPreferences.archiveChanges.removeListener(_archiveChanged);
+    DiscoveryLayerPreferences.changes.removeListener(_layersChanged);
     unawaited(_passports?.close());
     if (_personalPoiStore != null) {
       unawaited(_personalPoiStore!.close());
@@ -2605,14 +2605,7 @@ class _RideMapScreenState extends State<RideMapScreen>
       load('the saved layer choices', () async {
         final preferences = await DiscoveryLayerPreferences.load();
         if (!mounted) return;
-        setState(() {
-          _discoveryLayerPreferences = preferences;
-          _enabledDiscoveryCategories
-            ..clear()
-            ..addAll(preferences.categories);
-          _bikerCafesVisible = preferences.bikerCafesVisible;
-          _fuelStationsVisible = preferences.fuelStationsVisible;
-        });
+        setState(() => _applyLayerChoices(preferences));
       }),
       load('the fuel station layer', () async {
         final catalogue = await FuelStationCatalogue.shared();
@@ -4099,7 +4092,7 @@ class _RideMapScreenState extends State<RideMapScreen>
                 .map(
                   (feature) => Polyline(
                     points: feature.points.map(_latLng).toList(growable: false),
-                    color: _discoveryColour(feature.category),
+                    color: discoveryColour(feature.category),
                     strokeWidth: 4,
                     // Opaque, to match the MapLibre casing (#133).
                     borderColor: RouteTrailStyle.casing,
@@ -4135,7 +4128,7 @@ class _RideMapScreenState extends State<RideMapScreen>
                               : Icons.route,
                           color: _passVisited(feature)
                               ? TecColors.ok
-                              : _discoveryColour(feature.category),
+                              : discoveryColour(feature.category),
                           size: 30,
                           shadows: const [
                             Shadow(color: Color(0xFF10151C), blurRadius: 4),
@@ -8340,10 +8333,22 @@ class _RideMapScreenState extends State<RideMapScreen>
     null => '',
   };
 
-  void _archiveChanged() {
-    if (!mounted) return;
-    setState(() => _discoverySelectionKey = null);
+  void _layersChanged() {
+    final preferences = _discoveryLayerPreferences;
+    if (!mounted || preferences == null) return;
+    final fuelChanged = _fuelStationsVisible != preferences.fuelStationsVisible;
+    setState(() => _applyLayerChoices(preferences));
     _scheduleMapLibreSync(overlays: true);
+    if (fuelChanged) _scheduleFuelPriceRefresh(immediate: true);
+  }
+
+  void _applyLayerChoices(DiscoveryLayerPreferences preferences) {
+    _discoveryLayerPreferences = preferences;
+    _enabledDiscoveryCategories
+      ..clear()
+      ..addAll(preferences.categories);
+    _bikerCafesVisible = preferences.bikerCafesVisible;
+    _fuelStationsVisible = preferences.fuelStationsVisible;
   }
 
   Future<void> _openPassportStore() async {
@@ -9019,7 +9024,7 @@ class _RideMapScreenState extends State<RideMapScreen>
           'properties': {
             'name': feature.name,
             'category': feature.category.apiValue,
-            'color': _hexColor(_discoveryColour(feature.category)),
+            'color': _hexColor(discoveryColour(feature.category)),
           },
           'geometry': {
             'type': 'LineString',
@@ -9047,7 +9052,7 @@ class _RideMapScreenState extends State<RideMapScreen>
               : 'R',
           'color': _passVisited(feature)
               ? '#4CD08A'
-              : _hexColor(_discoveryColour(feature.category)),
+              : _hexColor(discoveryColour(feature.category)),
         },
       ),
     for (final place in _visibleBikerCafes)
@@ -10623,13 +10628,6 @@ class _RideMapScreenState extends State<RideMapScreen>
     }
   }
 
-  Color _discoveryColour(MotorcycleDiscoveryCategory category) =>
-      switch (category) {
-        MotorcycleDiscoveryCategory.twistyHighlight => const Color(0xFFF97316),
-        MotorcycleDiscoveryCategory.mountainPass => const Color(0xFF0F9D8A),
-        MotorcycleDiscoveryCategory.goodBikingRoad => const Color(0xFF2583E9),
-      };
-
   Future<void> _showDiscoveryLayersSheet() async {
     await showModalBottomSheet<void>(
       context: context,
@@ -10637,187 +10635,106 @@ class _RideMapScreenState extends State<RideMapScreen>
       isScrollControlled: true,
       useSafeArea: true,
       builder: (sheetContext) => StatefulBuilder(
-        builder: (context, setSheetState) => SafeArea(
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.fromLTRB(12, 0, 12, 16),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Text(
-                  'Map layers',
-                  style: Theme.of(context).textTheme.headlineSmall,
-                ),
-                const SizedBox(height: 4),
-                const Text(
-                  'Remembered on this phone. Zoom in if a layer is not showing.',
-                  style: TextStyle(color: TecColors.textMuted),
-                ),
-                // A toggle that cannot work says so, rather than doing
-                // nothing and leaving the rider to conclude the menu is
-                // broken (#596).
-                if (_discoveryLayerFailures.isNotEmpty) ...[
-                  const SizedBox(height: 8),
-                  LayerLoadFailureNotice(failures: _discoveryLayerFailures),
-                ],
-                const SizedBox(height: 8),
-                SwitchListTile(
-                  key: const Key('biker-cafes-layer-toggle'),
-                  value: _bikerCafesVisible,
-                  secondary: const Icon(
-                    Icons.local_cafe,
-                    color: Color(0xFFFFC857),
-                  ),
-                  title: const Text('Cafés and meeting points'),
-                  contentPadding: EdgeInsets.zero,
-                  onChanged: (enabled) {
-                    final visible = enabled;
-                    setState(() => _bikerCafesVisible = visible);
-                    setSheetState(() {});
-                    unawaited(
-                      _discoveryLayerPreferences?.setBikerCafesVisible(visible),
-                    );
-                    _scheduleMapLibreSync(overlays: true);
-                  },
-                ),
-                ArchiveLayerToggle(preferences: _discoveryLayerPreferences),
-                SwitchListTile(
-                  key: const Key('fuel-stations-layer-toggle'),
-                  value: _fuelStationsVisible,
-                  secondary: const Icon(
-                    Icons.local_gas_station,
-                    color: fuelStationLayerColour,
-                  ),
-                  title: const Text('Fuel stations and chargers'),
-                  subtitle: const Text('For the fuel set in Settings'),
-                  contentPadding: EdgeInsets.zero,
-                  onChanged: (enabled) {
-                    final visible = enabled;
-                    setState(() => _fuelStationsVisible = visible);
-                    setSheetState(() {});
-                    unawaited(
-                      _discoveryLayerPreferences?.setFuelStationsVisible(
-                        visible,
-                      ),
-                    );
-                    _scheduleMapLibreSync(overlays: true);
-                    _scheduleFuelPriceRefresh(immediate: true);
-                  },
-                ),
-                RainRadarLayerToggle(status: _rainRadarStatus),
-                for (final category in MotorcycleDiscoveryCategory.values)
+        builder: (context, setSheetState) => ScrollableMapSheet(
+          title: 'Map layers',
+          children: [
+            const Text(
+              'Zoom in to see more places.',
+              style: TextStyle(color: TecColors.textMuted),
+            ),
+            const SizedBox(height: 8),
+            DiscoveryLayerToggles(
+              preferences: _discoveryLayerPreferences,
+              failures: _discoveryLayerFailures,
+              rainStatus: _rainRadarStatus,
+              showAdditional:
+                  _personalRideHeatmap?.visible == true ||
+                  widget.globalRideHeatmap?.visible == true,
+              additionalLayers: [
+                if (_personalRideHeatmap != null)
                   SwitchListTile(
-                    key: Key('discovery-layer-${category.apiValue}'),
-                    value: _enabledDiscoveryCategories.contains(category),
-                    secondary: Icon(
-                      category == MotorcycleDiscoveryCategory.mountainPass
-                          ? Icons.terrain
-                          : Icons.route,
-                      color: _discoveryColour(category),
-                    ),
-                    title: Text(category.label),
+                    key: const Key('personal-rides-heatmap-toggle'),
+                    value: _personalRideHeatmap?.visible ?? false,
+                    secondary: const Icon(Icons.timeline_rounded),
+                    title: const Text('Personal rides heatmap'),
                     contentPadding: EdgeInsets.zero,
-                    onChanged: (enabled) {
-                      final visible = enabled;
-                      setState(() {
-                        if (visible) {
-                          _enabledDiscoveryCategories.add(category);
-                        } else {
-                          _enabledDiscoveryCategories.remove(category);
-                        }
-                      });
-                      setSheetState(() {});
-                      unawaited(
-                        _discoveryLayerPreferences?.setCategory(
-                          category,
-                          visible,
-                        ),
-                      );
-                      _scheduleMapLibreSync(overlays: true);
+                    onChanged: (_) async {
+                      await _togglePersonalRideHeatmap();
+                      if (sheetContext.mounted) setSheetState(() {});
                     },
                   ),
-                SwitchListTile(
-                  key: const Key('personal-rides-heatmap-toggle'),
-                  value: _personalRideHeatmap?.visible ?? false,
-                  secondary: const Icon(Icons.timeline_rounded),
-                  title: const Text('Personal rides heatmap'),
-                  contentPadding: EdgeInsets.zero,
-                  onChanged: (_) async {
-                    await _togglePersonalRideHeatmap();
-                    if (sheetContext.mounted) setSheetState(() {});
-                  },
-                ),
-                SwitchListTile(
-                  key: const Key('global-rides-heatmap-toggle'),
-                  value: widget.globalRideHeatmap?.visible ?? false,
-                  secondary: const Icon(Icons.public_rounded),
-                  title: const Text('Global rides heatmap'),
-                  contentPadding: EdgeInsets.zero,
-                  onChanged: (_) async {
-                    await _toggleGlobalRideHeatmap();
-                    if (sheetContext.mounted) setSheetState(() {});
-                  },
-                ),
-                SwitchListTile(
-                  key: const Key('layers-speed-limit-toggle'),
-                  value: _speedLimitDisplay.enabled,
-                  secondary: const Icon(Icons.speed_rounded),
-                  title: const Text('Show mapped speed limit'),
-                  contentPadding: EdgeInsets.zero,
-                  onChanged: (_) async {
-                    await _handleMenuAction(_MapAction.speedLimitDisplay);
-                    if (sheetContext.mounted) setSheetState(() {});
-                  },
-                ),
-                const SizedBox(height: 12),
-                FilledButton.tonalIcon(
-                  onPressed: () {
-                    Navigator.of(sheetContext).pop();
-                    unawaited(_showDiscoverySuggestionForm());
-                  },
-                  icon: const Icon(Icons.add_location_alt_outlined),
-                  label: const Text('Suggest an addition'),
-                ),
-                if (_suggestionConfiguration.apiOrigin != null)
-                  FutureBuilder<DiscoverySuggestionQueue>(
-                    future: _suggestionQueue,
-                    builder: (context, snapshot) {
-                      final count = snapshot.data?.drafts.length ?? 0;
-                      if (count == 0) return const SizedBox.shrink();
-                      return Padding(
-                        padding: const EdgeInsets.only(top: TecSize.gap),
-                        child: FilledButton.tonalIcon(
-                          key: const Key('layers-send-suggestions'),
-                          onPressed: () {
-                            Navigator.of(sheetContext).pop();
-                            unawaited(_confirmSendDiscoverySuggestions());
-                          },
-                          icon: const Icon(Icons.outbox_outlined),
-                          label: Text(
-                            'Send $count queued suggestion${count == 1 ? '' : 's'}',
-                          ),
-                        ),
-                      );
+                if (widget.globalRideHeatmap != null)
+                  SwitchListTile(
+                    key: const Key('global-rides-heatmap-toggle'),
+                    value: widget.globalRideHeatmap?.visible ?? false,
+                    secondary: const Icon(Icons.public_rounded),
+                    title: const Text('Global rides heatmap'),
+                    contentPadding: EdgeInsets.zero,
+                    onChanged: (_) async {
+                      await _toggleGlobalRideHeatmap();
+                      if (sheetContext.mounted) setSheetState(() {});
                     },
                   ),
-                const SizedBox(height: TecSize.gap),
-                FilledButton.tonalIcon(
-                  key: const Key('layers-clear-offline-tiles'),
-                  onPressed: () {
-                    Navigator.of(sheetContext).pop();
-                    unawaited(_handleMenuAction(_MapAction.clearOfflineTiles));
-                  },
-                  icon: const Icon(Icons.delete_outline_rounded),
-                  label: const Text('Clear downloaded map data'),
-                ),
-                const SizedBox(height: 12),
-                const Text(
-                  'Map data © OpenStreetMap contributors, ODbL. Check access, closures, weather and road conditions.',
-                  style: TextStyle(fontSize: 12, color: TecColors.textMuted),
-                ),
               ],
             ),
-          ),
+            SwitchListTile(
+              key: const Key('layers-speed-limit-toggle'),
+              value: _speedLimitDisplay.enabled,
+              secondary: const Icon(Icons.speed_rounded),
+              title: const Text('Show mapped speed limit'),
+              contentPadding: EdgeInsets.zero,
+              onChanged: (_) async {
+                await _handleMenuAction(_MapAction.speedLimitDisplay);
+                if (sheetContext.mounted) setSheetState(() {});
+              },
+            ),
+            const SizedBox(height: 12),
+            FilledButton.tonalIcon(
+              onPressed: () {
+                Navigator.of(sheetContext).pop();
+                unawaited(_showDiscoverySuggestionForm());
+              },
+              icon: const Icon(Icons.add_location_alt_outlined),
+              label: const Text('Suggest an addition'),
+            ),
+            if (_suggestionConfiguration.apiOrigin != null)
+              FutureBuilder<DiscoverySuggestionQueue>(
+                future: _suggestionQueue,
+                builder: (context, snapshot) {
+                  final count = snapshot.data?.drafts.length ?? 0;
+                  if (count == 0) return const SizedBox.shrink();
+                  return Padding(
+                    padding: const EdgeInsets.only(top: TecSize.gap),
+                    child: FilledButton.tonalIcon(
+                      key: const Key('layers-send-suggestions'),
+                      onPressed: () {
+                        Navigator.of(sheetContext).pop();
+                        unawaited(_confirmSendDiscoverySuggestions());
+                      },
+                      icon: const Icon(Icons.outbox_outlined),
+                      label: Text(
+                        'Send $count queued suggestion${count == 1 ? '' : 's'}',
+                      ),
+                    ),
+                  );
+                },
+              ),
+            const SizedBox(height: TecSize.gap),
+            TextButton.icon(
+              key: const Key('layers-clear-offline-tiles'),
+              onPressed: () {
+                Navigator.of(sheetContext).pop();
+                unawaited(_handleMenuAction(_MapAction.clearOfflineTiles));
+              },
+              icon: const Icon(Icons.delete_outline_rounded),
+              label: const Text('Clear downloaded map data'),
+            ),
+            const SizedBox(height: 12),
+            const Text(
+              'Map data © OpenStreetMap contributors, ODbL. Check access, closures, weather and road conditions.',
+              style: TextStyle(fontSize: 12, color: TecColors.textMuted),
+            ),
+          ],
         ),
       ),
     );
@@ -11104,12 +11021,8 @@ class _RideMapScreenState extends State<RideMapScreen>
     }
   }
 
-  /// Unified, minimal menu for both Free Roam and standalone / pre-start maps.
-  ///
-  /// Actions are grouped into compact cards with zero duplication: map overlay
-  /// toggles and offline-tile clearing live in the dedicated Map layers sheet
-  /// (always one tap away in Free Roam) and Settings, keeping this sheet
-  /// scannable at a glance without scrolling.
+  /// Free roam has a dedicated layers button. Standalone maps and maps
+  /// without the home bar still need the menu entry to reach those controls.
   Future<void> _openMapMenu() async {
     final host = widget.hostChrome;
     final route = _route;
@@ -11141,128 +11054,132 @@ class _RideMapScreenState extends State<RideMapScreen>
         ),
     ];
 
-    final quickTopEntries = [...routeHostEntries, ...appHostEntries];
+    // Keep ride actions first while navigating. From home, lead with
+    // planning and saved places, ahead of Settings and the simulator.
+    final quickTopEntries = [
+      ...routeHostEntries,
+      if (!_showHostBar) ...appHostEntries,
+    ];
 
-    final sections = <MapMenuSections>[
-      [
-        if (quickTopEntries.isNotEmpty) (null, quickTopEntries),
-        if (route != null)
-          (
-            // Named, because nothing else on a Free Roam map says which it is.
-            route.name,
-            [
-              _menuEntry(
-                _MapAction.fitRoute,
-                Icons.fit_screen_rounded,
-                'Show the whole route',
-                key: 'fit-route-menu-item',
-              ),
-              if (hasTurns)
-                _menuEntry(
-                  _MapAction.maneuverList,
-                  Icons.format_list_bulleted_rounded,
-                  'All turns for this route',
-                ),
-              if (hasTurns && widget.markerFeaturesEnabled)
-                _menuEntry(
-                  _MapAction.markerPlan,
-                  Icons.pin_drop_outlined,
-                  _markerPlanVisible ? 'Hide marker plan' : 'Show marker plan',
-                ),
-              _menuEntry(
-                _MapAction.exportRoute,
-                Icons.ios_share_rounded,
-                'Navigate or export route',
-                key: 'export-route-menu-item',
-                enabled: !_exporting,
-              ),
-              _menuEntry(
-                _MapAction.downloadOffline,
-                Icons.download_for_offline_outlined,
-                _basemap.canDownloadOffline
-                    ? (_offlineMapReady
-                          ? 'Offline map ready'
-                          : 'Offline route map')
-                    : 'Offline map download unavailable',
-                enabled:
-                    _basemap.canDownloadOffline && _downloadProgress == null,
-              ),
-              if (widget.canEditRoute)
-                _menuEntry(
-                  _MapAction.removeRoute,
-                  Icons.close_rounded,
-                  'Remove route',
-                  tint: TecColors.dangerText,
-                ),
-            ],
-          ),
+    final MapMenuSections sections = [
+      if (quickTopEntries.isNotEmpty) (null, quickTopEntries),
+      if (route != null)
         (
-          'Plan & map',
+          // Named, because nothing else on a Free Roam map says which it is.
+          route.name,
           [
-            if (widget.canEditRoute) ...[
-              if (host == null)
-                _menuEntry(
-                  _MapAction.planDestination,
-                  Icons.add_road_rounded,
-                  'Plan a destination',
-                  enabled: !_routing,
-                ),
+            _menuEntry(
+              _MapAction.fitRoute,
+              Icons.fit_screen_rounded,
+              'Show the whole route',
+              key: 'fit-route-menu-item',
+            ),
+            if (hasTurns)
               _menuEntry(
-                _MapAction.circularRide,
-                Icons.loop_rounded,
-                'Create a circular ride',
+                _MapAction.maneuverList,
+                Icons.format_list_bulleted_rounded,
+                'All turns for this route',
               ),
-              ...planHostEntries,
+            if (hasTurns && widget.markerFeaturesEnabled)
               _menuEntry(
-                _MapAction.importGpx,
-                Icons.upload_file_rounded,
-                route == null ? 'Import GPX route' : 'Replace GPX route',
-                enabled: !_importing,
-              ),
-              if (host?.onOpenRideLibrary != null)
-                _menuEntry(
-                  _MapAction.rideLibrary,
-                  Icons.collections_bookmark_outlined,
-                  'Ride library',
-                  key: 'home-ride-library',
-                ),
-            ],
-            if (host != null && !widget.isNavigating)
-              _menuEntry(
-                _MapAction.passports,
-                Icons.beenhere_outlined,
-                'Passports',
-                key: 'menu-passports',
+                _MapAction.markerPlan,
+                Icons.pin_drop_outlined,
+                _markerPlanVisible ? 'Hide marker plan' : 'Show marker plan',
               ),
             _menuEntry(
-              _MapAction.myPlaces,
-              Icons.bookmarks_outlined,
-              'My places',
-              key: 'menu-my-places',
+              _MapAction.exportRoute,
+              Icons.ios_share_rounded,
+              'Navigate or export route',
+              key: 'export-route-menu-item',
+              enabled: !_exporting,
             ),
+            _menuEntry(
+              _MapAction.downloadOffline,
+              Icons.download_for_offline_outlined,
+              _basemap.canDownloadOffline
+                  ? (_offlineMapReady
+                        ? 'Offline map ready'
+                        : 'Offline route map')
+                  : 'Offline map download unavailable',
+              enabled: _basemap.canDownloadOffline && _downloadProgress == null,
+            ),
+            if (widget.canEditRoute)
+              _menuEntry(
+                _MapAction.removeRoute,
+                Icons.close_rounded,
+                'Remove route',
+                tint: TecColors.dangerText,
+              ),
+          ],
+        ),
+      (
+        'Plan & map',
+        [
+          if (widget.canEditRoute) ...[
+            if (host == null)
+              _menuEntry(
+                _MapAction.planDestination,
+                Icons.add_road_rounded,
+                'Plan a destination',
+                enabled: !_routing,
+              ),
+            _menuEntry(
+              _MapAction.circularRide,
+              Icons.loop_rounded,
+              'Create a circular ride',
+            ),
+            ...planHostEntries,
+            _menuEntry(
+              _MapAction.importGpx,
+              Icons.upload_file_rounded,
+              route == null ? 'Import GPX route' : 'Replace GPX route',
+              enabled: !_importing,
+            ),
+            if (host?.onOpenRideLibrary != null)
+              _menuEntry(
+                _MapAction.rideLibrary,
+                Icons.collections_bookmark_outlined,
+                'Ride library',
+                key: 'home-ride-library',
+              ),
+          ],
+          if (_showHostBar && route == null)
+            _menuEntry(
+              _MapAction.passports,
+              Icons.beenhere_outlined,
+              'Passports',
+              key: 'menu-passports',
+            ),
+          _menuEntry(
+            _MapAction.myPlaces,
+            Icons.bookmarks_outlined,
+            'My places',
+            key: 'menu-my-places',
+          ),
+          if (!_showHostBar)
             _menuEntry(
               _MapAction.discoveryLayers,
               Icons.layers_outlined,
               'Map layers',
             ),
-            if (host == null &&
-                !kIsWeb &&
-                defaultTargetPlatform == TargetPlatform.android)
-              _menuEntry(
-                _MapAction.groupPip,
-                Icons.picture_in_picture_alt_outlined,
-                'Show mini-map over another app',
-              ),
-            if (host == null && widget.canEditRoute)
-              _menuEntry(
-                _MapAction.loadDemo,
-                Icons.science_outlined,
-                'Load demo route',
-              ),
-          ],
-        ),
-      ],
-    ].single;
+          if (host == null &&
+              !kIsWeb &&
+              defaultTargetPlatform == TargetPlatform.android)
+            _menuEntry(
+              _MapAction.groupPip,
+              Icons.picture_in_picture_alt_outlined,
+              'Show mini-map over another app',
+            ),
+          if (host == null && widget.canEditRoute)
+            _menuEntry(
+              _MapAction.loadDemo,
+              Icons.science_outlined,
+              'Load demo route',
+            ),
+        ],
+      ),
+      if (_showHostBar && appHostEntries.isNotEmpty) (null, appHostEntries),
+    ];
     await showMapMenuSheet(context, sections: sections);
   }
 

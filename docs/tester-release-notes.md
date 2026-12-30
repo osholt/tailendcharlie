@@ -40,25 +40,33 @@ permissions by design.
 
 ## iOS build 109 / Android build 109 — 1.0.1 — December 2026
 
-Adds 42-language app localisations and multilingual spoken guidance, cost-optimised planned fuel stops with backup stations, clickable Direct / Flowing / Twisty route alternatives on the plan map, faster route previews, and a refreshed website and browser planner.
+Try a ride passport, compare routes or plan fuel stops. The home menu now puts ride planning first. You can find the simulator below Settings and reach map layers from the button on the map.
+
+For a short usability session, pick one journey from the [tester pool](usability-test-pool.md) before reading the steps below.
 
 ### What to test
 
 1. **App language & spoken guidance** — open **Settings → Language**, switch between languages (including Arabic RTL and non-English European/Asian languages), and check turn prompts and voice selection.
 2. **Clickable Direct / Flowing / Twisty routes** — search a destination and compare the **Direct**, **Flowing**, and **Twisty** cards (duration, distance, and `°/km` bendiness) or tap alternative route lines and callout pills directly on the map.
-3. **Open with sheet** — tap **Open with** on a planned route and verify the obsidian layout and the new **Back** button.
+3. **Open with sheet** — tap **Open with** on a planned route. Check that **Back** returns to your plan with your stops intact.
 4. **Planned fuel stops with backups** — open **Planned fuel stops** in Route Insights, switch between *Save on fuel*, *Balanced*, and *Min detour*, inspect the contingency backup stations, add stops to the route, and export a Club GPX.
 5. **Website & browser planner** — test planned fuel stops, bike profile routing, 74-country border briefs, saved places, and Club GPX export at `tailendcharlie.app/planner.html`.
+6. **Passports** — open **Menu → Passports**, join Café stops or use **+** to create a list. Log a visit, add a note or photo, and check the date, map pin and completion count. Try **Suggest a ride on opening** after joining. It starts off.
+7. **Map and ride controls** — check your layers from the map and Settings. During a group ride, compare what the leader and a following rider can do. Check you can get back to the map after each task.
 
 ### Added & improved
 
-- **42 languages across all 74 reviewed countries**: bundled UI translations, searchable **Settings → Language** picker, RTL support for Arabic, Valhalla turn-language requests, native-language TTS voice selection, and 43 iOS `CFBundleLocalizations` entries.
-- **Cost-optimised planned fuel stops**: range-based planning for solo or shared group ranges, reserve protection, live fuel/EV pricing, contingency backup stops, explicit remote-stretch warnings, one-tap route insertion, and optional backup GPX waypoints.
-- **Route setup & clickable alternatives**: Direct, Flowing, and Twisty routes load in parallel as selectable map lines, floating pills, and side-by-side cards with prominent bendiness metrics; in-memory MapLibre style caching removes repeat preview load delays; **Open with** sheet uses the obsidian design with a back button; cleaner itinerary, party, and route-options cards.
-- **Website & browser planner redesign**: replaced the old dark-glow homepage and planner styling with a UK direction-sign / road-book theme, brought the web planner to parity with mobile (planned fuel stops, bike profile, 74-country border notes, mountain passes, saved places, Club GPX), and fixed five pre-existing planner storage and GPX bugs.
+- **Languages** — search for your language in Settings. Where available, the app requests translated turns and selects a matching voice on your phone.
+- **Fuel stops** — compare prices and detours for your bike’s range, check reserve warnings and include backup stops in a GPX file.
+- **Route preview** — compare Direct, Flowing and Twisty on the map. Tap **Edit route line** before dragging a bend. The **Open with** sheet now has a back button.
+- **Website and planner** — current app screenshots, planned fuel stops, bike profiles, country notes, saved places, passports and Club GPX export.
+- **Map layers** — cafés and meeting points are separate from the optional Bike + Brew 2026 archive. Some older venues have closed.
+- **Settings** — tap Helmet & handlebar, Arrival estimates or Global rides heatmap to see the detailed controls.
 
 ### Known limitations
 
+- Passports, visits and photos stay on this phone or in the browser where you saved them. Joining is local. Check with the organiser for Bike + Brew 2027 dates, stops and registration.
+- Some new screens still use English.
 - Live helmet audio wake tone, iOS call-channel prompts, and physical CarPlay / Android Auto head-unit checks still require on-bike hardware validation.
 - Crash & tip-over detection remains disabled until native motion-sensor calibration is wired.
 - Website privacy policy updates (covering local browser storage for bike/fuel/places and coarse grid fuel-price queries) await operator sign-off before public web deploy.

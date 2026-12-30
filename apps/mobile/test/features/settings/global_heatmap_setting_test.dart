@@ -53,6 +53,11 @@ void main() {
       );
 
       final consent = find.byKey(const Key('global-heatmap-consent'));
+      expect(consent, findsNothing);
+      final sharing = find.text('No rides shared');
+      await tester.ensureVisible(sharing);
+      await tester.tap(sharing);
+      await tester.pumpAndSettle();
       await tester.ensureVisible(consent);
       expect(heatmap.visible, isFalse);
       // Nobody who has not chosen is shown as having chosen (#957).

@@ -53,6 +53,45 @@ void main() {
     expect(reloaded.showArchive, isTrue);
   });
 
+  testWidgets(
+    'another sheet updates the map and optional layers open together',
+    (tester) async {
+      final map = await DiscoveryLayerPreferences.load();
+      final settings = await DiscoveryLayerPreferences.load();
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: SingleChildScrollView(
+              child: DiscoveryLayerToggles(
+                preferences: map,
+                additionalLayers: const [Text('Ride heatmap')],
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final cafes = find.byKey(const Key('biker-cafes-layer-toggle'));
+      expect(tester.widget<SwitchListTile>(cafes).value, isTrue);
+      await settings.setBikerCafesVisible(false);
+      await tester.pumpAndSettle();
+      expect(tester.widget<SwitchListTile>(cafes).value, isFalse);
+      final archive = find.byKey(const Key('archive-2026-layer'));
+      expect(archive, findsNothing);
+      final more = find.byKey(const Key('more-map-layers'));
+      await tester.ensureVisible(more);
+      await tester.tap(more);
+      await tester.pumpAndSettle();
+      expect(find.text('Ride heatmap'), findsOneWidget);
+      expect(archive, findsOneWidget);
+      await tester.ensureVisible(archive);
+      await tester.tap(archive);
+      await tester.pumpAndSettle();
+      expect(settings.showArchive, isTrue);
+      expect(settings.bikerCafesVisible, isFalse);
+    },
+  );
+
   testWidgets('a control that cannot work says so instead of doing nothing', (
     tester,
   ) async {

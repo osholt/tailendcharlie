@@ -206,6 +206,7 @@ class _RiderExperienceSettingsSectionState
       children: [
         SettingsGroup(
           title: l10n.settingsSectionHelmetHandlebar,
+          disclosureIcon: Icons.headset_mic_outlined,
           children: [
             AnimatedBuilder(
               animation: handlebar,
@@ -240,18 +241,17 @@ class _RiderExperienceSettingsSectionState
               animation: intercom,
               builder: (context, _) => Column(
                 children: [
-                  SwitchListTile(
-                    key: const Key('intercom-duck-toggle'),
-                    contentPadding: EdgeInsets.zero,
-                    value: !isIos || intercom.duckBackgroundAudio,
-                    onChanged: isIos ? intercom.setDuckBackgroundAudio : null,
-                    title: Text(l10n.duckBackgroundMusic),
-                    subtitle: Text(
-                      isIos
-                          ? 'Turns other audio down while a turn or alert is spoken.'
-                          : 'Android always turns other audio down while a turn or alert is spoken.',
+                  if (isIos)
+                    SwitchListTile(
+                      key: const Key('intercom-duck-toggle'),
+                      contentPadding: EdgeInsets.zero,
+                      value: intercom.duckBackgroundAudio,
+                      onChanged: intercom.setDuckBackgroundAudio,
+                      title: Text(l10n.duckBackgroundMusic),
+                      subtitle: const Text(
+                        'Lower other audio during directions and alerts.',
+                      ),
                     ),
-                  ),
                   SwitchListTile(
                     key: const Key('intercom-hfp-preamble-toggle'),
                     contentPadding: EdgeInsets.zero,
@@ -263,18 +263,21 @@ class _RiderExperienceSettingsSectionState
                       'the start of a prompt.',
                     ),
                   ),
-                  SwitchListTile(
-                    key: const Key('intercom-sco-fallback-toggle'),
-                    contentPadding: EdgeInsets.zero,
-                    value: isIos && intercom.bluetoothScoFallback,
-                    onChanged: isIos ? intercom.setBluetoothScoFallback : null,
-                    title: Text(l10n.useCallAudioForPrompts),
-                    subtitle: Text(
-                      isIos
-                          ? 'Plays prompts like a phone call, for headsets that play nothing else.'
-                          : 'Not available on Android yet.',
+                  if (isIos)
+                    SwitchListTile(
+                      key: const Key('intercom-sco-fallback-toggle'),
+                      contentPadding: EdgeInsets.zero,
+                      value: intercom.bluetoothScoFallback,
+                      onChanged: intercom.setBluetoothScoFallback,
+                      title: Text(l10n.useCallAudioForPrompts),
+                      subtitle: const Text(
+                        'Try call audio if your headset plays no directions.',
+                      ),
+                    )
+                  else
+                    const SettingsNote(
+                      'Android lowers other audio during directions and alerts.',
                     ),
-                  ),
                 ],
               ),
             ),
@@ -292,21 +295,9 @@ class _RiderExperienceSettingsSectionState
         SettingsGroup(
           title: l10n.settingsSectionSafetyRecording,
           children: [
-            // Off and fixed: no motion sensor feeds the detector yet, and a
-            // rider must not believe an alert is armed. The preference and the
-            // engine stay for when one does.
-            SwitchListTile(
-              key: const Key('crash-detection-toggle'),
-              contentPadding: EdgeInsets.zero,
-              value: false,
-              onChanged: null,
-              title: Text(l10n.crashDetectionTitle),
-              subtitle: const Text(
-                'Coming soon · Needs motion sensor calibration before launch. '
-                'Manual SOS is always one tap away.',
-              ),
+            const SettingsNote(
+              'Automatic crash detection is unavailable. Use SOS to send an alert manually.',
             ),
-            const SizedBox(height: 8),
             SwitchListTile(
               key: const Key('auto-record-rides-toggle'),
               contentPadding: EdgeInsets.zero,

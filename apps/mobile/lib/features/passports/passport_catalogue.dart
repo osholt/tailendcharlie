@@ -55,7 +55,7 @@ class PassportCatalogue {
     builtIns = [
       RidePassport(id: 'cafes', name: 'Café stops', stops: cafes),
       RidePassport(id: 'passes', name: 'Mountain passes', stops: passes),
-      RidePassport(id: 'saved', name: 'My places', stops: saved),
+      RidePassport(id: 'saved', name: 'Visit my saved places', stops: saved),
       RidePassport(
         id: 'summer-27',
         name: 'TEC summer café challenge',

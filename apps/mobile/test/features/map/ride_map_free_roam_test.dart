@@ -186,17 +186,26 @@ void main() {
     addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
     final cache = await _pumpMap(tester);
     Future<void> ask() async {
-      await tester.tap(find.byKey(const Key('map-layer-actions')));
-      await tester.pumpAndSettle();
-      await tester.ensureVisible(find.text('Map layers'));
-      await tester.tap(find.text('Map layers'));
+      await tester.tap(find.byKey(const Key('free-roam-layers-button')));
       await tester.pumpAndSettle();
       expect(find.textContaining('Proof-of-concept'), findsNothing);
       expect(find.byKey(const Key('layers-send-suggestions')), findsNothing);
       expect(find.byType(CheckboxListTile), findsNothing);
       final clear = find.byKey(const Key('layers-clear-offline-tiles'));
-      await tester.ensureVisible(clear);
+      final close = find.byKey(const Key('sheet-close-button'));
+      final header = tester.getCenter(close);
+      await tester.scrollUntilVisible(
+        clear,
+        200,
+        scrollable: find
+            .descendant(
+              of: find.byType(BottomSheet),
+              matching: find.byType(Scrollable),
+            )
+            .first,
+      );
       await tester.pumpAndSettle();
+      expect(tester.getCenter(close), header);
       await tester.tap(clear);
       await tester.pumpAndSettle();
     }

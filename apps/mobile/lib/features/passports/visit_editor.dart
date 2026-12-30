@@ -7,6 +7,7 @@ import '../../app/tec_theme.dart';
 import '../../data/passport_store.dart';
 import '../../domain/ride_passport.dart';
 import '../../services/biker_place_catalogue.dart';
+import '../map/scrollable_map_sheet.dart';
 
 String displayDay(BuildContext context, String day) =>
     MaterialLocalizations.of(context).formatShortDate(DateTime.parse(day));
@@ -108,64 +109,59 @@ Future<void> openVisitJournal(
           }
         }
 
-        return SafeArea(
-          child: ListView(
-            padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
-            shrinkWrap: true,
-            children: [
-              Text(name, style: Theme.of(context).textTheme.titleLarge),
-              if (place != null && place.address.isNotEmpty)
-                Text(place.address),
-              const SizedBox(height: 14),
-              if (until != null)
-                Text(
-                  'Only visits ${passport?.start == null ? '' : 'from ${displayDay(context, passport!.start!)} '}through ${displayDay(context, until)} count towards ${passport!.name}.',
-                ),
-              const Text(
-                'Visits, photos and comments stay on this phone.',
-                style: TextStyle(color: TecColors.textMuted),
+        return ScrollableMapSheet(
+          title: name,
+          children: [
+            if (place != null && place.address.isNotEmpty) Text(place.address),
+            const SizedBox(height: 14),
+            if (until != null)
+              Text(
+                'Only visits ${passport?.start == null ? '' : 'from ${displayDay(context, passport!.start!)} '}through ${displayDay(context, until)} count towards ${passport!.name}.',
               ),
-              const SizedBox(height: 14),
-              if (place != null)
-                FilledButton.icon(
-                  key: const Key('passport-log'),
-                  onPressed: () => edit(),
-                  icon: const Icon(Icons.add_task),
-                  label: const Text('Log a visit'),
-                ),
-              for (final day in days)
-                ListTile(
-                  onTap: () => edit(day),
-                  contentPadding: EdgeInsets.zero,
-                  leading: const Icon(Icons.check_circle, color: TecColors.ok),
-                  title: Text(displayDay(context, day)),
-                  subtitle: passport != null && !passport.includes(day)
-                      ? const Text('Outside this passport’s dates')
-                      : null,
-                  trailing: const Icon(Icons.chevron_right),
-                ),
-              if (place != null && !place.archived)
-                SwitchListTile(
-                  contentPadding: EdgeInsets.zero,
-                  title: const Text('Skip in ride suggestions'),
-                  value: store.excluded.contains(placeId),
-                  onChanged: (value) async {
-                    try {
-                      await store.exclude(placeId, value);
-                      if (context.mounted) redraw(() {});
-                    } catch (_) {
-                      if (context.mounted) {
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          const SnackBar(
-                            content: Text('Could not save this preference.'),
-                          ),
-                        );
-                      }
+            const Text(
+              'Visits, photos and comments stay on this phone.',
+              style: TextStyle(color: TecColors.textMuted),
+            ),
+            const SizedBox(height: 14),
+            if (place != null)
+              FilledButton.icon(
+                key: const Key('passport-log'),
+                onPressed: () => edit(),
+                icon: const Icon(Icons.add_task),
+                label: const Text('Log a visit'),
+              ),
+            for (final day in days)
+              ListTile(
+                onTap: () => edit(day),
+                contentPadding: EdgeInsets.zero,
+                leading: const Icon(Icons.check_circle, color: TecColors.ok),
+                title: Text(displayDay(context, day)),
+                subtitle: passport != null && !passport.includes(day)
+                    ? const Text('Outside this passport’s dates')
+                    : null,
+                trailing: const Icon(Icons.chevron_right),
+              ),
+            if (place != null && !place.archived)
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('Skip in ride suggestions'),
+                value: store.excluded.contains(placeId),
+                onChanged: (value) async {
+                  try {
+                    await store.exclude(placeId, value);
+                    if (context.mounted) redraw(() {});
+                  } catch (_) {
+                    if (context.mounted) {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        const SnackBar(
+                          content: Text('Could not save this preference.'),
+                        ),
+                      );
                     }
-                  },
-                ),
-            ],
-          ),
+                  }
+                },
+              ),
+          ],
         );
       },
     ),

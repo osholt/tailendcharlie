@@ -122,12 +122,13 @@ class _PassportScreenState extends State<PassportScreen> {
         children: [
           Text(_dates(context, p)),
           const SizedBox(height: 8),
-          LinearProgressIndicator(
-            value: p.stops.isEmpty ? 0 : count / p.stops.length,
-            semanticsValue: p.progress(store.visits),
-            color: TecColors.ok,
-            backgroundColor: TecColors.surface3,
-            borderRadius: BorderRadius.circular(8),
+          ExcludeSemantics(
+            child: LinearProgressIndicator(
+              value: p.stops.isEmpty ? 0 : count / p.stops.length,
+              color: TecColors.ok,
+              backgroundColor: TecColors.surface3,
+              borderRadius: BorderRadius.circular(8),
+            ),
           ),
           const SizedBox(height: 5),
           Text(p.progress(store.visits)),
@@ -140,41 +141,43 @@ class _PassportScreenState extends State<PassportScreen> {
 
   Widget _section(String title) => Padding(
     padding: const EdgeInsets.fromLTRB(16, 22, 16, 4),
-    child: Text(title, style: Theme.of(context).textTheme.titleLarge),
+    child: Semantics(
+      header: true,
+      child: Text(title, style: Theme.of(context).textTheme.titleLarge),
+    ),
   );
 
   Widget _list(List<RidePassport> all) {
-    final mine = all.where((p) => store.joined.contains(p.id) || p.custom);
+    bool isMine(RidePassport p) => store.joined.contains(p.id) || p.custom;
+    final mine = all.where(isMine);
+    final challenges = all.where(
+      (p) => !p.archive && !isMine(p) && p.stops.isNotEmpty,
+    );
     return ListView(
       children: [
         if (mine.isNotEmpty) ...[_section('My passports'), ...mine.map(_card)],
-        Padding(
-          padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
-          child: OutlinedButton.icon(
-            onPressed: saving ? null : () => _edit(),
-            icon: const Icon(Icons.add),
-            label: const Text('New passport'),
+        if (store.joined.isNotEmpty || store.suggest)
+          SwitchListTile(
+            key: const Key('passport-suggestions'),
+            title: const Text('Suggest a ride on opening'),
+            subtitle: const Text(
+              'When parked, send your location and an unvisited stop to the route planner for a time and distance estimate.',
+            ),
+            value: store.suggest,
+            onChanged: saving
+                ? null
+                : (v) => _save(() => store.setSuggestions(v)),
           ),
-        ),
-        SwitchListTile(
-          key: const Key('passport-suggestions'),
-          title: const Text('Suggest a ride on opening'),
-          subtitle: const Text(
-            'When parked, check the next unvisited stop in your joined passports. Sends your position and the stop to the route planner for an estimate.',
+        if (challenges.isNotEmpty) ...[
+          _section('Challenges'),
+          const Padding(
+            padding: EdgeInsets.symmetric(horizontal: 16),
+            child: Text(
+              'Join on this phone. Check venues are open before you ride.',
+            ),
           ),
-          value: store.suggest,
-          onChanged: saving
-              ? null
-              : (v) => _save(() => store.setSuggestions(v)),
-        ),
-        _section('Challenges'),
-        const Padding(
-          padding: EdgeInsets.symmetric(horizontal: 16),
-          child: Text(
-            'Join on this phone. No account needed. Check a venue is open before setting off.',
-          ),
-        ),
-        ...all.where((p) => !p.archive && !mine.contains(p)).map(_card),
+          ...challenges.map(_card),
+        ],
         if (widget.catalogue.removed.isNotEmpty) ...[
           _section('Visits to removed places'),
           const Padding(
@@ -226,7 +229,7 @@ class _PassportScreenState extends State<PassportScreen> {
         const Padding(
           padding: EdgeInsets.fromLTRB(16, 4, 16, 24),
           child: Text(
-            'The 2026 list is a historical snapshot. Some venues have closed. Stamps in this app are private and do not enter you in an organiser’s event.',
+            'Some 2026 venues have closed. Your stamps stay private. Register separately with the organiser.',
             style: TextStyle(color: TecColors.textMuted),
           ),
         ),
@@ -301,14 +304,15 @@ class _PassportScreenState extends State<PassportScreen> {
                   label: const Text('Show on map'),
                 ),
               if (p.custom)
-                Row(
+                Wrap(
+                  alignment: WrapAlignment.spaceBetween,
+                  crossAxisAlignment: WrapCrossAlignment.center,
                   children: [
                     TextButton.icon(
                       onPressed: saving ? null : () => _edit(p),
                       icon: const Icon(Icons.edit_outlined),
                       label: const Text('Edit passport'),
                     ),
-                    const Spacer(),
                     IconButton(
                       tooltip: 'Delete passport',
                       icon: const Icon(Icons.delete_outline),
@@ -410,6 +414,14 @@ class _PassportScreenState extends State<PassportScreen> {
       child: Scaffold(
         appBar: AppBar(
           title: Text(p?.name ?? 'Passports'),
+          actions: [
+            if (p == null)
+              IconButton(
+                tooltip: 'New passport',
+                onPressed: saving ? null : () => _edit(),
+                icon: const Icon(Icons.add),
+              ),
+          ],
           leading: p == null ? null : BackButton(onPressed: () => _open(null)),
         ),
         body: SafeArea(child: p == null ? _list(all) : _details(p)),

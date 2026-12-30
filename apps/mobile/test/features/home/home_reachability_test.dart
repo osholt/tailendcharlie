@@ -320,8 +320,18 @@ void main() {
     await tester.tap(find.byKey(const Key('home-more-actions')));
     await tester.pumpAndSettle();
 
-    expect(find.byKey(const Key('home-more-settings')), findsOneWidget);
+    final settings = find.byKey(const Key('home-more-settings'));
+    expect(settings, findsOneWidget);
     expect(find.text('Settings'), findsOneWidget);
+    final y = tester.getTopLeft(settings).dy;
+    expect(
+      tester.getTopLeft(find.byKey(const Key('record-a-route-button'))).dy,
+      lessThan(y),
+    );
+    expect(
+      tester.getTopLeft(find.byKey(const Key('start-ride-simulator'))).dy,
+      greaterThan(y),
+    );
   });
 
   testWidgets('a free-roam route does not restore the redundant bottom bar', (

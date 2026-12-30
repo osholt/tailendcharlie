@@ -533,49 +533,72 @@ class _CircularRideSheetState extends State<CircularRideSheet> {
             title: const Text('Avoid motorways'),
             onChanged: (value) => setState(() => _avoidMotorways = value),
           ),
-          const SizedBox(height: 8),
-          DropdownButtonFormField<CircularRideHeatmapPreference>(
-            key: const Key('circular-heatmap-preference'),
-            initialValue: _heatmapPreference,
-            isExpanded: true,
-            decoration: const InputDecoration(
-              labelText: 'Road popularity preference',
-              helperText: 'A gentle preference, never a required road.',
+          ExpansionTile(
+            key: const Key('circular-road-options'),
+            initiallyExpanded:
+                _avoidMajorRoads ||
+                _heatmapPreference != CircularRideHeatmapPreference.none,
+            title: const Text('More road options'),
+            tilePadding: EdgeInsets.zero,
+            childrenPadding: const EdgeInsets.only(bottom: 8),
+            shape: const Border(),
+            collapsedShape: const Border(),
+            subtitle: Text(
+              [
+                if (_avoidMajorRoads) 'Quieter roads',
+                if (_heatmapPreference ==
+                    CircularRideHeatmapPreference.personal)
+                  'My ridden roads',
+                if (_heatmapPreference == CircularRideHeatmapPreference.global)
+                  'Popular roads',
+                if (!_avoidMajorRoads &&
+                    _heatmapPreference == CircularRideHeatmapPreference.none)
+                  'Quieter roads and road popularity',
+              ].join(' · '),
             ),
-            items: [
-              const DropdownMenuItem(
-                value: CircularRideHeatmapPreference.none,
-                child: Text('Off'),
-              ),
-              DropdownMenuItem(
-                value: CircularRideHeatmapPreference.personal,
-                enabled: _heatmapAvailable(widget.personalHeatmapCells),
-                child: Text(
-                  _heatmapAvailable(widget.personalHeatmapCells)
-                      ? 'Prefer my ridden roads'
-                      : 'My ridden roads · not enough coverage',
+            children: [
+              const SizedBox(height: 8),
+              DropdownButtonFormField<CircularRideHeatmapPreference>(
+                key: const Key('circular-heatmap-preference'),
+                initialValue: _heatmapPreference,
+                isExpanded: true,
+                decoration: const InputDecoration(labelText: 'Road popularity'),
+                items: [
+                  const DropdownMenuItem(
+                    value: CircularRideHeatmapPreference.none,
+                    child: Text('Off'),
+                  ),
+                  DropdownMenuItem(
+                    value: CircularRideHeatmapPreference.personal,
+                    enabled: _heatmapAvailable(widget.personalHeatmapCells),
+                    child: Text(
+                      _heatmapAvailable(widget.personalHeatmapCells)
+                          ? 'Prefer my ridden roads'
+                          : 'My ridden roads · not enough coverage',
+                    ),
+                  ),
+                  DropdownMenuItem(
+                    value: CircularRideHeatmapPreference.global,
+                    enabled: _heatmapAvailable(widget.globalHeatmapCells),
+                    child: Text(
+                      _heatmapAvailable(widget.globalHeatmapCells)
+                          ? 'Prefer popular public roads'
+                          : 'Popular public roads · not enough coverage',
+                    ),
+                  ),
+                ],
+                onChanged: (value) => setState(
+                  () => _heatmapPreference =
+                      value ?? CircularRideHeatmapPreference.none,
                 ),
               ),
-              DropdownMenuItem(
-                value: CircularRideHeatmapPreference.global,
-                enabled: _heatmapAvailable(widget.globalHeatmapCells),
-                child: Text(
-                  _heatmapAvailable(widget.globalHeatmapCells)
-                      ? 'Prefer popular public roads'
-                      : 'Popular public roads · not enough coverage',
-                ),
+              SwitchListTile(
+                value: _avoidMajorRoads,
+                contentPadding: EdgeInsets.zero,
+                title: const Text('Prefer quieter roads'),
+                onChanged: (value) => setState(() => _avoidMajorRoads = value),
               ),
             ],
-            onChanged: (value) => setState(
-              () => _heatmapPreference =
-                  value ?? CircularRideHeatmapPreference.none,
-            ),
-          ),
-          SwitchListTile(
-            value: _avoidMajorRoads,
-            contentPadding: EdgeInsets.zero,
-            title: const Text('Prefer quieter roads'),
-            onChanged: (value) => setState(() => _avoidMajorRoads = value),
           ),
           if (_dayLength != RideDayLength.custom) ...[
             DropdownButtonFormField<Duration>(

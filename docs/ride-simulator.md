@@ -6,7 +6,7 @@ without requiring several phones or physical travel.
 ## Start a simulation
 
 1. Leave any active ride.
-2. Select **Try a simulated ride** on the start screen and choose a demo
+2. On the home map, open **Menu → Try a simulated ride** and choose a demo
    route. The last choice is remembered and marked next time.
 3. Press **Start ride** in the slim bar above the map. It is the only control
    a simulated ride shows before the start: no ride code, roster or route

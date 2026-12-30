@@ -58,55 +58,83 @@ class _PassportSuggestionState extends State<PassportSuggestion> {
   @override
   Widget build(BuildContext context) {
     final target = widget.targets[index];
+    final shortScreen = MediaQuery.sizeOf(context).height < 440;
+    final largeText = MediaQuery.textScalerOf(context).scale(14) > 19;
+    final controls = [
+      if (widget.targets.length > 1)
+        IconButton(
+          tooltip: 'Another stop',
+          icon: const Icon(Icons.skip_next),
+          onPressed: () => setState(() {
+            index = (index + 1) % widget.targets.length;
+            estimate = _estimate();
+          }),
+        ),
+      IconButton(
+        tooltip: 'Dismiss suggestion',
+        icon: const Icon(Icons.close),
+        onPressed: widget.onDismiss,
+      ),
+    ];
     return Material(
       color: TecColors.surface1,
       borderRadius: BorderRadius.circular(18),
+      clipBehavior: Clip.antiAlias,
       elevation: 5,
       child: Row(
         children: [
           Expanded(
-            child: ListTile(
-              key: const Key('passport-suggestion'),
-              title: Text(target.place.name, overflow: TextOverflow.ellipsis),
-              subtitle: FutureBuilder<RoadRouteResult?>(
-                future: estimate,
-                builder: (context, snapshot) {
-                  final route = snapshot.data;
-                  final minutes = route == null
-                      ? 0
-                      : (route.duration.inSeconds / 60).ceil();
-                  final time = minutes < 60
-                      ? '$minutes min'
-                      : '${minutes ~/ 60} h ${minutes % 60} min';
-                  final label = snapshot.connectionState != ConnectionState.done
-                      ? 'Checking ride time…'
-                      : route == null
-                      ? 'Road estimate unavailable'
-                      : '${MeasurementFormatter(widget.unit).distance(route.distanceMeters)} · $time one way';
-                  return Text(
-                    '${target.passport.name}\n$label',
-                    maxLines: 3,
-                    overflow: TextOverflow.ellipsis,
-                  );
-                },
+            child: Semantics(
+              button: true,
+              hint: 'Plan a ride to this stop',
+              child: ListTile(
+                key: const Key('passport-suggestion'),
+                contentPadding: const EdgeInsets.only(left: 16, right: 4),
+                title: Text(
+                  target.place.name,
+                  maxLines: shortScreen ? 1 : 2,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                subtitle: FutureBuilder<RoadRouteResult?>(
+                  future: estimate,
+                  builder: (context, snapshot) {
+                    final route = snapshot.data;
+                    final minutes = route == null
+                        ? 0
+                        : (route.duration.inSeconds / 60).ceil();
+                    final time = minutes < 60
+                        ? '$minutes min'
+                        : minutes % 60 == 0
+                        ? '${minutes ~/ 60} h'
+                        : '${minutes ~/ 60} h ${minutes % 60} min';
+                    final label =
+                        snapshot.connectionState != ConnectionState.done
+                        ? 'Checking ride time…'
+                        : route == null
+                        ? 'Road estimate unavailable'
+                        : '${MeasurementFormatter(widget.unit).distance(route.distanceMeters)} · $time one way';
+                    return Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(label),
+                        if (!shortScreen && !largeText)
+                          Text(
+                            target.passport.name,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                      ],
+                    );
+                  },
+                ),
+                onTap: () => widget.onPlan(target.place),
               ),
-              onTap: () => widget.onPlan(target.place),
             ),
           ),
-          if (widget.targets.length > 1)
-            IconButton(
-              tooltip: 'Another stop',
-              icon: const Icon(Icons.skip_next),
-              onPressed: () => setState(() {
-                index = (index + 1) % widget.targets.length;
-                estimate = _estimate();
-              }),
-            ),
-          IconButton(
-            tooltip: 'Dismiss suggestion',
-            icon: const Icon(Icons.close),
-            onPressed: widget.onDismiss,
-          ),
+          if (largeText && !shortScreen)
+            Column(mainAxisSize: MainAxisSize.min, children: controls)
+          else
+            ...controls,
         ],
       ),
     );

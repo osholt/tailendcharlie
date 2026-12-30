@@ -7,7 +7,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../../app/tec_theme.dart';
 import '../../services/discovery_layer_preferences.dart';
 import '../../services/motorcycle_discovery.dart';
-import 'sheet_close_button.dart';
+import 'scrollable_map_sheet.dart';
 
 /// The fuel layer's pin colour, shared by the toggle and both map renderers.
 const fuelStationLayerColour = Color(0xFF7BD389);
@@ -155,12 +155,15 @@ class LayerLoadFailureNotice extends StatelessWidget {
 ///
 /// One widget rather than two matching lists, so the two entry points cannot
 /// disagree about what a layer is called or which are on.
-class DiscoveryLayerToggles extends StatefulWidget {
+class DiscoveryLayerToggles extends StatelessWidget {
   const DiscoveryLayerToggles({
     super.key,
     required this.preferences,
     this.failures = const [],
     this.onChanged,
+    this.rainStatus,
+    this.additionalLayers = const [],
+    this.showAdditional = false,
   });
 
   /// Null while still loading, or when loading failed — see [failures]. The
@@ -174,136 +177,118 @@ class DiscoveryLayerToggles extends StatefulWidget {
   /// Called after a change is persisted, so a host holding a map can redraw.
   final VoidCallback? onChanged;
 
-  @override
-  State<DiscoveryLayerToggles> createState() => _DiscoveryLayerTogglesState();
-}
-
-class ArchiveLayerToggle extends StatelessWidget {
-  const ArchiveLayerToggle({
-    super.key,
-    required this.preferences,
-    this.onChanged,
-  });
-  final DiscoveryLayerPreferences? preferences;
-  final VoidCallback? onChanged;
+  final ValueListenable<String?>? rainStatus;
+  final List<Widget> additionalLayers;
+  final bool showAdditional;
 
   @override
-  Widget build(BuildContext context) {
-    final model = preferences;
-    return ValueListenableBuilder<int>(
-      valueListenable: DiscoveryLayerPreferences.archiveChanges,
-      builder: (context, _, _) => SwitchListTile(
-        key: const Key('archive-2026-layer'),
-        value: model?.showArchive ?? false,
-        secondary: const Icon(Icons.history),
-        title: const Text('Bike + Brew 2026'),
-        subtitle: const Text('Archive only. Some venues have closed.'),
+  Widget build(BuildContext context) => ValueListenableBuilder<int>(
+    valueListenable: DiscoveryLayerPreferences.changes,
+    builder: (context, _, _) {
+      final model = preferences;
+      final categories = model?.categories;
+      Widget layer(
+        String key,
+        String name,
+        Icon icon,
+        bool? value,
+        Future<void> Function(bool)? save, {
+        String? note,
+      }) => SwitchListTile(
+        key: Key(key),
+        title: Text(name),
+        subtitle: note == null ? null : Text(note),
+        secondary: icon,
         contentPadding: EdgeInsets.zero,
-        onChanged: model == null
+        value: value ?? false,
+        onChanged: save == null
             ? null
-            : (visible) async {
+            : (next) async {
                 try {
-                  await model.setArchive(visible);
+                  await save(next);
                   if (context.mounted) onChanged?.call();
                 } catch (_) {
                   if (context.mounted) {
                     ScaffoldMessenger.of(context).showSnackBar(
                       const SnackBar(
-                        content: Text('Could not save the archive setting.'),
+                        content: Text('Could not save this map layer.'),
                       ),
                     );
                   }
                 }
               },
-      ),
-    );
-  }
-}
+      );
 
-class _DiscoveryLayerTogglesState extends State<DiscoveryLayerToggles> {
-  static Color _colour(MotorcycleDiscoveryCategory category) =>
-      switch (category) {
-        MotorcycleDiscoveryCategory.twistyHighlight => const Color(0xFFF97316),
-        MotorcycleDiscoveryCategory.mountainPass => const Color(0xFF0F9D8A),
-        MotorcycleDiscoveryCategory.goodBikingRoad => const Color(0xFF2583E9),
-      };
-
-  @override
-  Widget build(BuildContext context) {
-    final preferences = widget.preferences;
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        if (widget.failures.isNotEmpty)
-          Padding(
-            padding: const EdgeInsets.only(bottom: TecSize.gap),
-            child: LayerLoadFailureNotice(failures: widget.failures),
-          ),
-        SwitchListTile(
-          key: const Key('biker-cafes-layer-toggle'),
-          value: preferences?.bikerCafesVisible ?? false,
-          secondary: const Icon(Icons.local_cafe, color: Color(0xFFFFC857)),
-          title: const Text('Cafés and meeting points'),
-          contentPadding: EdgeInsets.zero,
-          onChanged: preferences == null
-              ? null
-              : (enabled) async {
-                  await preferences.setBikerCafesVisible(enabled);
-                  if (!mounted) return;
-                  setState(() {});
-                  widget.onChanged?.call();
-                },
-        ),
-        ArchiveLayerToggle(
-          preferences: preferences,
-          onChanged: widget.onChanged,
-        ),
-        SwitchListTile(
-          key: const Key('fuel-stations-layer-toggle'),
-          value: preferences?.fuelStationsVisible ?? false,
-          secondary: const Icon(
-            Icons.local_gas_station,
-            color: fuelStationLayerColour,
-          ),
-          title: const Text('Fuel stations and chargers'),
-          subtitle: const Text('For the fuel set in Settings'),
-          contentPadding: EdgeInsets.zero,
-          onChanged: preferences == null
-              ? null
-              : (enabled) async {
-                  await preferences.setFuelStationsVisible(enabled);
-                  if (!mounted) return;
-                  setState(() {});
-                  widget.onChanged?.call();
-                },
-        ),
-        const RainRadarLayerToggle(),
-        for (final category in MotorcycleDiscoveryCategory.values)
-          SwitchListTile(
-            key: Key('discovery-layer-${category.apiValue}'),
-            value: preferences?.categories.contains(category) ?? false,
-            secondary: Icon(
-              category == MotorcycleDiscoveryCategory.mountainPass
-                  ? Icons.terrain
-                  : Icons.route,
-              color: _colour(category),
+      final archive = layer(
+        'archive-2026-layer',
+        'Bike + Brew 2026',
+        const Icon(Icons.history),
+        model?.showArchive,
+        model?.setArchive,
+        note: 'Archive only. Some venues have closed.',
+      );
+      return Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (failures.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(bottom: TecSize.gap),
+              child: LayerLoadFailureNotice(failures: failures),
             ),
-            title: Text(category.label),
-            contentPadding: EdgeInsets.zero,
-            onChanged: preferences == null
-                ? null
-                : (enabled) async {
-                    await preferences.setCategory(category, enabled);
-                    if (!mounted) return;
-                    setState(() {});
-                    widget.onChanged?.call();
-                  },
+          layer(
+            'biker-cafes-layer-toggle',
+            'Cafés and meeting points',
+            const Icon(Icons.local_cafe, color: Color(0xFFFFC857)),
+            model?.bikerCafesVisible,
+            model?.setBikerCafesVisible,
           ),
-      ],
-    );
-  }
+          layer(
+            'fuel-stations-layer-toggle',
+            'Fuel stations and chargers',
+            const Icon(Icons.local_gas_station, color: fuelStationLayerColour),
+            model?.fuelStationsVisible,
+            model?.setFuelStationsVisible,
+            note: 'For the fuel set in Settings',
+          ),
+          RainRadarLayerToggle(status: rainStatus),
+          for (final category in MotorcycleDiscoveryCategory.values)
+            layer(
+              'discovery-layer-${category.apiValue}',
+              category.label,
+              Icon(
+                category == MotorcycleDiscoveryCategory.mountainPass
+                    ? Icons.terrain
+                    : Icons.route,
+                color: discoveryColour(category),
+              ),
+              categories?.contains(category),
+              model == null ? null : (v) => model.setCategory(category, v),
+            ),
+          if (additionalLayers.isEmpty)
+            archive
+          else
+            ExpansionTile(
+              key: const Key('more-map-layers'),
+              tilePadding: EdgeInsets.zero,
+              leading: const Icon(Icons.layers_outlined),
+              title: const Text('More layers'),
+              subtitle: const Text('Ride heatmaps and Bike + Brew 2026'),
+              initiallyExpanded: showAdditional || model?.showArchive == true,
+              children: [...additionalLayers, archive],
+            ),
+        ],
+      );
+    },
+  );
 }
+
+Color discoveryColour(MotorcycleDiscoveryCategory category) =>
+    switch (category) {
+      MotorcycleDiscoveryCategory.twistyHighlight => const Color(0xFFF97316),
+      MotorcycleDiscoveryCategory.mountainPass => const Color(0xFF0F9D8A),
+      MotorcycleDiscoveryCategory.goodBikingRoad => const Color(0xFF2583E9),
+    };
 
 /// The layer controls on their own, for a host with no map of its own to
 /// redraw — Settings.
@@ -358,47 +343,18 @@ class _DiscoveryLayersScreenState extends State<DiscoveryLayersScreen> {
   }
 
   @override
-  Widget build(BuildContext context) => SafeArea(
-    child: Padding(
-      padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Row(
-            children: [
-              Expanded(
-                child: Text(
-                  'Map layers',
-                  style: Theme.of(context).textTheme.titleLarge,
-                ),
-              ),
-              const SheetCloseButton(),
-            ],
-          ),
-          const SizedBox(height: 4),
-          const Text(
-            'Choose which optional layers appear on the map. Choices are '
-            'remembered on this phone and apply wherever the map is shown. '
-            'Café and road layers are hidden while you are navigating.',
-          ),
-          const SizedBox(height: 8),
-          if (_loading)
-            const Padding(
-              padding: EdgeInsets.symmetric(vertical: 24),
-              child: Center(child: CircularProgressIndicator()),
-            )
-          else
-            Flexible(
-              child: SingleChildScrollView(
-                child: DiscoveryLayerToggles(
-                  preferences: _preferences,
-                  failures: _failures,
-                ),
-              ),
-            ),
-        ],
-      ),
-    ),
+  Widget build(BuildContext context) => ScrollableMapSheet(
+    title: 'Map layers',
+    children: [
+      const Text('Cafés and road highlights hide during navigation.'),
+      const SizedBox(height: 8),
+      if (_loading)
+        const Padding(
+          padding: EdgeInsets.symmetric(vertical: 24),
+          child: Center(child: CircularProgressIndicator()),
+        )
+      else
+        DiscoveryLayerToggles(preferences: _preferences, failures: _failures),
+    ],
   );
 }

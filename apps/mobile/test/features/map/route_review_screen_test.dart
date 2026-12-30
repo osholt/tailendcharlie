@@ -313,7 +313,10 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    expect(find.text('Draw route around'), findsOneWidget);
+    final edit = find.text('Edit route line');
+    final hint = find.text('Drag the blue line to change the route.');
+    expect(edit, findsOneWidget);
+    expect(hint, findsNothing);
     expect(
       tester
           .widget<FilterChip>(find.byKey(const Key('toggle-route-reshape')))
@@ -325,6 +328,23 @@ void main() {
       find.byKey(const Key('toggle-route-points-of-interest')),
       findsOneWidget,
     );
+    await tester.ensureVisible(edit);
+    await tester.tap(edit);
+    await tester.pumpAndSettle();
+    expect(hint, findsOneWidget);
+    await tester.tap(find.text('Finish drawing'));
+    await tester.pumpAndSettle();
+    final nearby = find.byKey(const Key('toggle-route-points-of-interest'));
+    await tester.ensureVisible(nearby);
+    await tester.tap(nearby);
+    await tester.pumpAndSettle();
+    expect(find.text('Nearby places (1)'), findsOneWidget);
+    expect(
+      find.byKey(const Key('route-point-of-interest-cafe-1')),
+      findsNothing,
+    );
+    await tester.tap(nearby);
+    await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('route-point-of-interest-cafe-1')));
     await tester.pumpAndSettle();
 

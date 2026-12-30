@@ -10,6 +10,12 @@ class EtaSettingsSection extends StatelessWidget {
     if (controller == null) return const SizedBox.shrink();
     return SettingsGroup(
       title: 'Arrival estimates',
+      disclosureIcon: Icons.schedule_outlined,
+      summary: controller.contributing
+          ? 'Sharing anonymous timing data'
+          : controller.enabled
+          ? 'Learning from your rides on this phone'
+          : null,
       children: [
         SwitchListTile(
           contentPadding: EdgeInsets.zero,

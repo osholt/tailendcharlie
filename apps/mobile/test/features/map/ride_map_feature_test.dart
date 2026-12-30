@@ -7852,16 +7852,47 @@ void main() {
       }
     });
 
-    testWidgets('the layer menu opens, every time', (tester) async {
-      await pumpWithChrome(tester, hosted: true);
-
-      // The reported symptom was that this could not be reached at all: the
-      // settings button was over it and won the hit test.
-      await tester.tap(find.byKey(const Key('map-layer-actions')));
-      await tester.pumpAndSettle();
-
-      expect(find.text('Map layers'), findsOneWidget);
-    });
+    testWidgets(
+      'free roam puts places before settings and has a direct layers button',
+      (tester) async {
+        await pumpWithChrome(
+          tester,
+          hosted: true,
+          menuActions: [
+            HostMapMenuAction(
+              id: 'home-more-settings',
+              label: 'Settings',
+              icon: Icons.settings,
+              onSelected: () {},
+            ),
+          ],
+        );
+        await tester.tap(find.byKey(const Key('map-layer-actions')));
+        await tester.pumpAndSettle();
+        expect(find.text('Map layers'), findsNothing);
+        final passports = find.byKey(const Key('menu-passports'));
+        expect(
+          tester.getTopLeft(passports).dy,
+          lessThan(tester.getTopLeft(find.text('Settings')).dy),
+        );
+        await tester.tapAt(const Offset(10, 10));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('free-roam-layers-button')));
+        await tester.pumpAndSettle();
+        expect(find.text('Map layers'), findsOneWidget);
+        expect(
+          find.byKey(const Key('biker-cafes-layer-toggle')),
+          findsOneWidget,
+        );
+        final archive = tester.widget<SwitchListTile>(
+          find.byKey(const Key('archive-2026-layer')),
+        );
+        expect(archive.value, isFalse);
+        await tester.tap(find.byKey(const Key('sheet-close-button')));
+        await tester.pumpAndSettle();
+        expect(find.text('Map layers'), findsNothing);
+      },
+    );
 
     testWidgets('host secondary actions are in the menu', (tester) async {
       var opened = 0;

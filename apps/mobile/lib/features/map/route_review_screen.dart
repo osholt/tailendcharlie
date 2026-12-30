@@ -2587,7 +2587,7 @@ class _RouteReviewScreenState extends State<RouteReviewScreen> {
                           label: Text(
                             _reshapeEnabled
                                 ? 'Finish drawing'
-                                : 'Draw route around',
+                                : 'Edit route line',
                           ),
                           onSelected: (selected) =>
                               setState(() => _reshapeEnabled = selected),
@@ -2608,7 +2608,7 @@ class _RouteReviewScreenState extends State<RouteReviewScreen> {
                               color: _chipIconColor(_showDiscoveries),
                             ),
                             label: Text(
-                              'Good roads (${visibleDiscoveries.length})',
+                              'Good roads (${_nearbyDiscoveries.length})',
                             ),
                             onSelected: (selected) =>
                                 setState(() => _showDiscoveries = selected),
@@ -2626,7 +2626,7 @@ class _RouteReviewScreenState extends State<RouteReviewScreen> {
                             label: Text(
                               _pointOfInterests.places.isEmpty
                                   ? 'Points of interest'
-                                  : 'Nearby places (${visiblePointsOfInterest.length})',
+                                  : 'Nearby places (${_nearbyPointsOfInterest.length})',
                             ),
                             onSelected: (selected) => setState(
                               () => _showPointsOfInterest = selected,
@@ -2634,18 +2634,11 @@ class _RouteReviewScreenState extends State<RouteReviewScreen> {
                           ),
                       ],
                     ),
-                    if (canEditStops &&
-                        _showPointsOfInterest &&
-                        _pointOfInterests.places.isNotEmpty) ...[
+                    if (_reshapeEnabled) ...[
                       const SizedBox(height: 6),
                       const Text(
-                        'Drag the blue route to shape it. Tap an orange café or '
-                        'biker place to add it as an ordered waypoint; the live '
-                        'preview recalculates before you confirm.',
-                        style: TextStyle(
-                          color: TecColors.textMuted,
-                          fontSize: 12,
-                        ),
+                        'Drag the blue line to change the route.',
+                        style: TextStyle(color: TecColors.textMuted),
                       ),
                     ],
                     if (route.shapingPoints.isNotEmpty) ...[

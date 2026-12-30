@@ -1228,19 +1228,24 @@ class _RideActionsPanel extends StatelessWidget {
                 key: const Key('ride-actions-alerts'),
                 leading: const Icon(Icons.warning_amber_outlined),
                 title: const Text('Alerts and reports'),
-                subtitle: const Text(
-                  'Road alerts, off-route riders and traffic alternatives',
+                subtitle: Text(
+                  coordinationMode.isGroup
+                      ? 'Road alerts, riders off route and traffic'
+                      : 'Road alerts and traffic',
                 ),
                 trailing: const Icon(Icons.chevron_right),
                 onTap: onAlertsAndReports,
               ),
-              ListTile(
-                key: const Key('ride-menu-open-roster'),
-                leading: const Icon(Icons.groups_2_outlined),
-                title: const Text('Ride roster'),
-                subtitle: const Text('Presence, freshness and relay evidence'),
-                onTap: onOpenRoster,
-              ),
+              if (coordinationMode.isGroup)
+                ListTile(
+                  key: const Key('ride-menu-open-roster'),
+                  leading: const Icon(Icons.groups_2_outlined),
+                  title: const Text('Ride roster'),
+                  subtitle: const Text(
+                    'Who’s riding and when they last checked in',
+                  ),
+                  onTap: onOpenRoster,
+                ),
               ...groupActions,
               ListTile(
                 key: const Key('ride-menu-rename'),
@@ -1318,21 +1323,22 @@ class _RideActionsPanel extends StatelessWidget {
                 key: const Key('ride-more-options'),
                 shape: const Border(),
                 leading: const Icon(Icons.more_horiz),
-                title: const Text('Contacts and other sharing'),
-                subtitle: const Text(
-                  'Less common ride setup',
-                  style: TextStyle(color: TecColors.textMuted),
+                title: Text(
+                  coordinationMode.isGroup
+                      ? 'Contacts and notifications'
+                      : 'Emergency info and notifications',
                 ),
                 children: [
-                  ListTile(
-                    key: const Key('ride-menu-share-roster'),
-                    leading: const Icon(Icons.groups_outlined),
-                    title: const Text('Share rider list'),
-                    subtitle: const Text(
-                      'Names and roles, to paste into a group chat you create',
+                  if (coordinationMode.isGroup)
+                    ListTile(
+                      key: const Key('ride-menu-share-roster'),
+                      leading: const Icon(Icons.groups_outlined),
+                      title: const Text('Share rider list'),
+                      subtitle: const Text(
+                        'Names and roles, to paste into a group chat you create',
+                      ),
+                      onTap: onShareRoster,
                     ),
-                    onTap: onShareRoster,
-                  ),
                   ListTile(
                     key: const Key('ride-menu-emergency-info'),
                     leading: const Icon(Icons.medical_information_outlined),
@@ -1351,7 +1357,7 @@ class _RideActionsPanel extends StatelessWidget {
                     ),
                     onTap: onNotifications,
                   ),
-                  if (canShareIceInfo)
+                  if (coordinationMode.isGroup && canShareIceInfo)
                     ListTile(
                       key: const Key('ride-menu-share-ice-info'),
                       leading: const Icon(Icons.contact_emergency_outlined),
@@ -1361,39 +1367,41 @@ class _RideActionsPanel extends StatelessWidget {
                       ),
                       onTap: onShareIceInfo,
                     ),
-                  ListTile(
-                    key: const Key('ride-menu-share-own-number'),
-                    leading: const Icon(Icons.phone_forwarded_outlined),
-                    title: Text(
-                      ownPhoneNumberShared
-                          ? 'Your number is shared'
-                          : 'Share my phone number',
+                  if (coordinationMode.isGroup || ownPhoneNumberShared)
+                    ListTile(
+                      key: const Key('ride-menu-share-own-number'),
+                      leading: const Icon(Icons.phone_forwarded_outlined),
+                      title: Text(
+                        ownPhoneNumberShared
+                            ? 'Your number is shared'
+                            : 'Share my phone number',
+                      ),
+                      subtitle: Text(
+                        !hasOwnPhoneNumber
+                            ? 'Optional. Add your number first, so they can ring you '
+                                  'if you stop'
+                            : ownPhoneNumberShared
+                            ? 'Sent to $ownPhoneNumberRecipientLabel for this ride. '
+                                  'Cleared when the ride ends'
+                            : 'Gives it to $ownPhoneNumberRecipientLabel for this '
+                                  'ride only',
+                      ),
+                      onTap: onShareOwnPhoneNumber,
                     ),
-                    subtitle: Text(
-                      !hasOwnPhoneNumber
-                          ? 'Optional. Add your number first, so they can ring you '
-                                'if you stop'
-                          : ownPhoneNumberShared
-                          ? 'Sent to $ownPhoneNumberRecipientLabel for this ride. '
-                                'Cleared when the ride ends'
-                          : 'Gives it to $ownPhoneNumberRecipientLabel for this '
-                                'ride only',
+                  if (coordinationMode.isGroup || receivedIceShareCount > 0)
+                    ListTile(
+                      key: const Key('ride-menu-view-ice-shares'),
+                      leading: Badge(
+                        isLabelVisible: receivedIceShareCount > 0,
+                        label: Text('$receivedIceShareCount'),
+                        child: const Icon(Icons.contacts_outlined),
+                      ),
+                      title: const Text('Shared emergency contacts'),
+                      subtitle: const Text(
+                        'From other riders, for this ride only',
+                      ),
+                      onTap: onViewIceShares,
                     ),
-                    onTap: onShareOwnPhoneNumber,
-                  ),
-                  ListTile(
-                    key: const Key('ride-menu-view-ice-shares'),
-                    leading: Badge(
-                      isLabelVisible: receivedIceShareCount > 0,
-                      label: Text('$receivedIceShareCount'),
-                      child: const Icon(Icons.contacts_outlined),
-                    ),
-                    title: const Text('Shared emergency contacts'),
-                    subtitle: const Text(
-                      'From other riders, for this ride only',
-                    ),
-                    onTap: onViewIceShares,
-                  ),
                 ],
               ),
             ],
@@ -5942,25 +5950,22 @@ class _ActiveRideShellState extends State<ActiveRideShell>
         selectedColor: TecColors.text,
         onTap: _toggleReadyToRoll,
       ),
-      ListTile(
-        key: const Key('ride-catchup-button'),
-        leading: const Icon(Icons.group_add_outlined),
-        title: const Text('Catch up to group'),
-        subtitle: Text(
-          leading
-              ? 'You are leading this ride'
-              : !started
-              ? 'Once the ride has started'
-              : _catchupRouting
-              ? 'Finding a way…'
-              : _catchupLeg != null
-              ? 'Directions are on the map'
-              : 'To the leader, the next stop or the route',
+      if (!leading && started)
+        ListTile(
+          key: const Key('ride-catchup-button'),
+          leading: const Icon(Icons.group_add_outlined),
+          title: const Text('Catch up to group'),
+          subtitle: Text(
+            _catchupRouting
+                ? 'Finding a way…'
+                : _catchupLeg != null
+                ? 'Directions are on the map'
+                : 'To the leader, the next stop or the route',
+          ),
+          trailing: const Icon(Icons.chevron_right),
+          enabled: !_catchupRouting,
+          onTap: () => unawaited(_openCatchup()),
         ),
-        trailing: const Icon(Icons.chevron_right),
-        enabled: !leading && started && !_catchupRouting,
-        onTap: () => unawaited(_openCatchup()),
-      ),
       ListTile(
         key: const Key('ride-low-fuel-button'),
         leading: const Icon(Icons.local_gas_station_outlined),
@@ -7531,18 +7536,16 @@ class _ActiveRideShellState extends State<ActiveRideShell>
           'Go to',
           [
             for (final destination in destinations)
-              MapMenuEntry(
-                key: Key('ride-menu-destination-${destination.index}'),
-                icon: destination.index == _selectedIndex
-                    ? destination.selectedIcon
-                    : destination.icon,
-                label: destination.label,
-                selected: destination.index == _selectedIndex,
-                onSelected: () {
-                  if (!mounted) return;
-                  setState(() => _selectedIndex = destination.index);
-                },
-              ),
+              if (destination.index != _selectedIndex)
+                MapMenuEntry(
+                  key: Key('ride-menu-destination-${destination.index}'),
+                  icon: destination.icon,
+                  label: destination.label,
+                  onSelected: () {
+                    if (!mounted) return;
+                    setState(() => _selectedIndex = destination.index);
+                  },
+                ),
           ],
         ),
         (

@@ -904,9 +904,16 @@ class _HomeScreenState extends State<HomeScreen> {
                       widget.controller.session!.rideCode,
                     ),
                     icon: Icons.restore,
-                    group: HostMapMenuGroup.app,
+                    group: HostMapMenuGroup.route,
                     onSelected: widget.controller.reopenEndedRide,
                   ),
+                HostMapMenuAction(
+                  id: 'home-more-settings',
+                  label: context.l10n.settingsTitle,
+                  icon: Icons.settings_outlined,
+                  group: HostMapMenuGroup.app,
+                  onSelected: () => unawaited(_openSettings()),
+                ),
                 HostMapMenuAction(
                   id: 'start-ride-simulator',
                   label: context.l10n.trySimulatedRideLabel,
@@ -917,13 +924,6 @@ class _HomeScreenState extends State<HomeScreen> {
                           widget.onRetryRestoration == null
                       ? () => unawaited(_startSimulation())
                       : null,
-                ),
-                HostMapMenuAction(
-                  id: 'home-more-settings',
-                  label: context.l10n.settingsTitle,
-                  icon: Icons.settings_outlined,
-                  group: HostMapMenuGroup.app,
-                  onSelected: () => unawaited(_openSettings()),
                 ),
               ],
               onOpenRideLibrary: () => unawaited(_openRideLibrary(context)),

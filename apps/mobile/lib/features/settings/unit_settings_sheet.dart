@@ -483,6 +483,16 @@ class UnitSettingsSheet extends StatelessWidget {
                 if (globalRideHeatmap case final heatmap?)
                   SettingsGroup(
                     title: l10n.settingsSectionHeatmap,
+                    disclosureIcon: Icons.public_rounded,
+                    summary: !heatmap.consentAnswered
+                        ? 'No rides shared'
+                        : switch (heatmap.consent) {
+                            HeatmapContributionConsent.never => 'Sharing off',
+                            HeatmapContributionConsent.askAfterEachRide =>
+                              'Ask before sharing each ride',
+                            HeatmapContributionConsent.always =>
+                              'Sharing coverage after every ride',
+                          },
                     children: [
                       DropdownButtonFormField<HeatmapContributionConsent>(
                         key: const Key('global-heatmap-consent'),
