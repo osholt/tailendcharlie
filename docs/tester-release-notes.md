@@ -69,7 +69,6 @@ For a short usability session, pick one journey from the [tester pool](usability
 - Some new screens still use English.
 - Live helmet audio wake tone, iOS call-channel prompts, and physical CarPlay / Android Auto head-unit checks still require on-bike hardware validation.
 - Crash & tip-over detection remains disabled until native motion-sensor calibration is wired.
-- Website privacy policy updates (covering local browser storage for bike/fuel/places and coarse grid fuel-price queries) await operator sign-off before public web deploy.
 
 ## iOS build 108 / Android build 108 — 1.0.1 — December 2026
 

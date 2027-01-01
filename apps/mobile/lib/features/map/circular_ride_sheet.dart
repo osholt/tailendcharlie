@@ -81,6 +81,10 @@ class _CircularRideSheetState extends State<CircularRideSheet> {
   SpontaneousLoopPlanSpec? _preset;
   bool _loadingCafe = false;
 
+  /// Stops kept from the loop being edited, such as a preset's café, until an
+  /// edit moves the loop away from them.
+  List<CircularRideStop> _carriedStops = const [];
+
   static const _labels = {
     SpontaneousLoopPreset.quickTwisty1h: '1 hr twisty',
     SpontaneousLoopPreset.halfDay2h: '2 hr twisty',
@@ -133,6 +137,10 @@ class _CircularRideSheetState extends State<CircularRideSheet> {
       _heatmapPreference = initial.heatmapPreference;
       _avoidMotorways = initial.preferences.avoidMotorways;
       _avoidMajorRoads = initial.preferences.avoidMajorRoads;
+      // A half or full day has its stops suggested again when it is planned.
+      if (initial.dayLength == RideDayLength.custom) {
+        _carriedStops = initial.plannedStops;
+      }
     }
     final distance = initial?.distanceMeters;
     _distanceController = TextEditingController(
@@ -180,6 +188,7 @@ class _CircularRideSheetState extends State<CircularRideSheet> {
     setState(() {
       _loadingCafe = false;
       _preset = spec;
+      _carriedStops = const [];
       _dayLength = request.dayLength;
       _distanceController.text = _formatDistance(
         request.distanceMeters / _unitMetres,
@@ -195,6 +204,7 @@ class _CircularRideSheetState extends State<CircularRideSheet> {
   void _clearPreset() {
     _loadingCafe = false;
     _preset = null;
+    _carriedStops = const [];
   }
 
   Widget _presets() => LayoutBuilder(
@@ -366,7 +376,7 @@ class _CircularRideSheetState extends State<CircularRideSheet> {
             _preset?.request.distanceMeters ??
             // 500 mi is a little over the longest loop the planner takes.
             distance.clamp(_plannerMetres.min, _plannerMetres.max),
-        plannedStops: _preset?.request.plannedStops ?? const [],
+        plannedStops: _preset?.request.plannedStops ?? _carriedStops,
         direction: _direction,
         preferences: RoutePreferences(
           style: _style,
@@ -523,7 +533,9 @@ class _CircularRideSheetState extends State<CircularRideSheet> {
                 ),
             ],
             onChanged: (value) => setState(() {
-              if (_preset?.selectedCafe == null) _clearPreset();
+              if (_preset?.selectedCafe == null && _carriedStops.isEmpty) {
+                _clearPreset();
+              }
               _style = value ?? _style;
             }),
           ),

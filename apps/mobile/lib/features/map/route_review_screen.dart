@@ -573,6 +573,22 @@ class _RouteReviewScreenState extends State<RouteReviewScreen> {
     }
   }
 
+  /// The other styles were routed without the line just drawn, so they are
+  /// routed again through it.
+  void _refreshStyleAlternativesAfterReshape(
+    RidePlan plan,
+    GeoPoint? location,
+  ) {
+    if (!(widget.planning?.loadStyleAlternatives ?? false)) return;
+    final fingerprint = _fingerprintFor(plan, location);
+    setState(() {
+      _resetStyleAlternativesIfNeeded(fingerprint);
+      _styleAlternatives[plan.preferences.style] = _currentAsPlanRoute();
+      _loadingStyles.remove(plan.preferences.style);
+    });
+    _prefetchStyleAlternatives(plan, location, fingerprint);
+  }
+
   void _selectRouteStyle(RouteStyle style) {
     final plan = _plan;
     if (plan == null || _reshapeQueued || _generatingAlternative) return;
@@ -1197,6 +1213,7 @@ class _RouteReviewScreenState extends State<RouteReviewScreen> {
           _reshapeError = null;
         });
         try {
+          final location = _currentLocation;
           final result = await callback(route, route.shapingPoints);
           if (!mounted || generation != _reshapeGeneration) return;
           setState(() {
@@ -1216,6 +1233,9 @@ class _RouteReviewScreenState extends State<RouteReviewScreen> {
             _verification = result.verification;
           });
           widget.onRouteChanged?.call(_route);
+          if (_plan case final plan?) {
+            _refreshStyleAlternativesAfterReshape(plan, location);
+          }
         } on Object catch (error) {
           if (!mounted || generation != _reshapeGeneration) return;
           setState(() {
@@ -1870,7 +1890,7 @@ class _RouteReviewScreenState extends State<RouteReviewScreen> {
                                   context,
                                 ).pop(RouteReviewAction.edit),
                           icon: const Icon(Icons.edit_location_alt_outlined),
-                          label: const Text('Edit stops'),
+                          label: const Text('Change loop'),
                         ),
                       // Another app or a GPX file, straight from the plan (#895).
                       // It hands over the route on screen and leaves the plan open,

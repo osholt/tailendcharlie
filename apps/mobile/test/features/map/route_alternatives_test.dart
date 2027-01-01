@@ -109,6 +109,7 @@ void main() {
     WidgetTester tester,
     _StyleVariantRouting routing, {
     ValueChanged<RidePlanOutcome?>? onDone,
+    BasemapConfiguration basemapConfiguration = const BasemapConfiguration(),
   }) async {
     tester.view.physicalSize = const Size(412, 915);
     tester.view.devicePixelRatio = 1.0;
@@ -137,7 +138,7 @@ void main() {
                     loadStyleAlternatives: true,
                   ),
                   distanceUnit: DistanceUnit.miles,
-                  basemapConfiguration: const BasemapConfiguration(),
+                  basemapConfiguration: basemapConfiguration,
                   pointOfInterestLoader: () async => BikerPlaceCatalogue.empty,
                   discoveryLoader: () async =>
                       const MotorcycleDiscoveryCatalogue([]),
@@ -153,7 +154,9 @@ void main() {
     );
 
     await tester.tap(find.text('open-plan'));
-    await tester.pumpAndSettle();
+    await (basemapConfiguration.usesMapLibre
+        ? _frames(tester)
+        : tester.pumpAndSettle());
   }
 
   testWidgets('identical routes share a line and keep every style selectable', (
@@ -208,6 +211,44 @@ void main() {
     expect(flowing, findsOneWidget);
     expect(twisty, findsOneWidget);
     expect(routing.callCount, 3);
+  });
+
+  testWidgets('redrawing the line updates every style card', (tester) async {
+    final routing = _StyleVariantRouting();
+    await openPlan(
+      tester,
+      routing,
+      basemapConfiguration: const BasemapConfiguration(
+        styleUrl: 'https://tiles.example.test/style.json',
+        attribution: 'Test tiles',
+      ),
+    );
+    Finder onCard(String style, String text) => find.descendant(
+      of: find.byKey(Key('route-style-card-$style')),
+      matching: find.text(text),
+    );
+    expect(onCard('quickest', '30 min'), findsOneWidget);
+    expect(onCard('twisty', '46 min'), findsOneWidget);
+
+    routing.extraMinutes = 5;
+    final preview = tester.widget<ResolvedRouteMapPreview>(
+      find.byType(ResolvedRouteMapPreview),
+    );
+    const bend = GeoPoint(latitude: 51.56, longitude: -2.40);
+    preview.onReshapeStart!(const RoutePreviewReshapeStart(point: bend));
+    await tester.pump();
+    preview.onReshapeUpdate!(bend);
+    preview.onReshapeEnd!();
+    await _frames(tester);
+
+    expect(onCard('quickest', '35 min'), findsOneWidget);
+    expect(onCard('twisty', '51 min'), findsOneWidget);
+    expect(routing.callCount, 6);
+
+    // The refreshed styles are ready, so choosing one routes nothing more.
+    await tester.tap(find.byKey(const Key('route-style-card-twisty')));
+    await _frames(tester);
+    expect(routing.callCount, 6);
   });
 
   testWidgets(
@@ -286,11 +327,20 @@ void main() {
   );
 }
 
+/// MapLibre waits for a network style, so a test that mounts it cannot wait for
+/// the screen to settle.
+Future<void> _frames(WidgetTester tester) async {
+  for (var frame = 0; frame < 20; frame += 1) {
+    await tester.pump(const Duration(milliseconds: 50));
+  }
+}
+
 class _StyleVariantRouting
     implements RoadRoutingService, ShapingPointRoadRoutingService {
   _StyleVariantRouting({this.sameAsDirect = const {}});
 
   final Set<RouteStyle> sameAsDirect;
+  int extraMinutes = 0;
   int callCount = 0;
   final Set<RouteStyle> stylesRequested = {};
 
@@ -316,7 +366,7 @@ class _StyleVariantRouting
     return RoadRouteResult(
       points: [waypoints.first, mid, waypoints.last],
       distanceMeters: distanceMeters,
-      duration: Duration(minutes: minutes),
+      duration: Duration(minutes: minutes + extraMinutes),
       twistinessScore: twistiness,
       preferences: preferences,
       maneuvers: [RoadRouteManeuver(position: waypoints.last, type: 'arrive')],
