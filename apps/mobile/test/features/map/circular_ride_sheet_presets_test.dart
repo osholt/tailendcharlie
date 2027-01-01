@@ -142,4 +142,80 @@ void main() {
       expect(request.heatmapCells, isEmpty);
     },
   );
+
+  group('changing a café loop', () {
+    const loop = CircularRideRequest(
+      start: _start,
+      distanceMeters: 80000,
+      direction: CircularRideDirection.east,
+      preferences: RoutePreferences(style: RouteStyle.twisty),
+      plannedStops: [
+        CircularRideStop(
+          fraction: .5,
+          kinds: {CircularRideStopKind.meal},
+          scheduledAfter: Duration(hours: 1),
+          waypoint: RouteWaypoint(
+            point: GeoPoint(latitude: 51.46, longitude: -2.01),
+            name: 'Rider café',
+          ),
+        ),
+      ],
+    );
+
+    Future<CircularRideRequest> change(
+      WidgetTester tester, {
+      String? direction,
+    }) async {
+      late CircularRideRequest result;
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: tecTheme(),
+          home: Builder(
+            builder: (context) => Scaffold(
+              body: TextButton(
+                onPressed: () async {
+                  result = (await CircularRideSheet.show(
+                    context,
+                    start: _start,
+                    distanceUnit: DistanceUnit.kilometres,
+                    initialRequest: loop,
+                  ))!;
+                },
+                child: const Text('Open'),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.text('Open'));
+      await tester.pumpAndSettle();
+      if (direction != null) {
+        final chip = find.byKey(Key('circular-direction-$direction'));
+        await tester.ensureVisible(chip);
+        await tester.tap(chip);
+        await tester.pumpAndSettle();
+      }
+      await tester.tap(find.text('Plan ride'));
+      await tester.pumpAndSettle();
+      return result;
+    }
+
+    testWidgets('keeps the café when the loop is otherwise the same', (
+      tester,
+    ) async {
+      final request = await change(tester);
+      expect(request.plannedStops.single.waypoint.name, 'Rider café');
+    });
+
+    testWidgets('drops the café when the loop heads another way', (
+      tester,
+    ) async {
+      final request = await change(
+        tester,
+        direction: CircularRideDirection.west.label,
+      );
+      expect(request.direction, CircularRideDirection.west);
+      expect(request.plannedStops, isEmpty);
+    });
+  });
 }
