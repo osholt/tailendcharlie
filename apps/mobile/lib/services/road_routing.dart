@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:math' as math;
+import 'dart:ui' show Locale;
 
 import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
@@ -9,6 +10,7 @@ import '../domain/distance_unit.dart';
 import '../domain/imported_route.dart';
 import 'bike_profile_store.dart';
 import 'measurement_formatter.dart';
+import 'navigation_language.dart';
 import 'road_jurisdiction.dart';
 import 'route_origin_bearing.dart';
 import 'route_twistiness.dart';
@@ -138,6 +140,7 @@ class RoadRouteManeuver extends RouteManeuver {
   const RoadRouteManeuver({
     required super.position,
     required super.type,
+    this.localizedInstruction,
     super.modifier,
     super.name,
     super.ref,
@@ -149,6 +152,10 @@ class RoadRouteManeuver extends RouteManeuver {
     super.lanes,
     super.junction,
   });
+
+  /// Live provider text is specific to the requesting rider's language. Keep
+  /// shared route data and the manoeuvre's stable identity language-neutral.
+  final ({String language, String text, String? verbal})? localizedInstruction;
 
   /// OSRM does not expose UK give-way signage, but these manoeuvres are the
   /// routing decisions where the group leaves its current road or must
@@ -1115,6 +1122,7 @@ class ValhallaMotorcycleRoutingService
   const ValhallaMotorcycleRoutingService({
     required this.client,
     required this.routeUrl,
+    this.languageLocaleProvider,
     this.timeout = const Duration(seconds: 20),
     this.maximumResponseBytes = 5 * 1024 * 1024,
     this.readMiniRoundabouts = bundledMiniRoundabouts,
@@ -1123,6 +1131,7 @@ class ValhallaMotorcycleRoutingService
 
   final http.Client client;
   final Uri routeUrl;
+  final Locale? Function()? languageLocaleProvider;
   final Duration timeout;
   final int maximumResponseBytes;
 
@@ -1206,6 +1215,9 @@ class ValhallaMotorcycleRoutingService
     }
     _requireHttps(routeUrl, 'Motorcycle routing');
     final resolved = preferences ?? RoutePreferences.defaults;
+    final language = valhallaLanguageForLocale(
+      languageLocaleProvider?.call() ?? NavigationLanguage.currentLocale,
+    );
     final request = {
       'locations': [
         for (final (index, point) in waypoints.indexed)
@@ -1238,7 +1250,7 @@ class ValhallaMotorcycleRoutingService
             {'lat': location.latitude, 'lon': location.longitude},
         ],
       'units': 'kilometers',
-      'directions_options': {'units': 'kilometers'},
+      'directions_options': {'units': 'kilometers', 'language': language},
     };
     final response = await client
         .get(
@@ -1314,6 +1326,7 @@ class ValhallaMotorcycleRoutingService
         route: points,
         legManeuvers: rawLegManeuvers,
         legShapeOffsets: legShapeOffsets,
+        language: language,
       ),
     );
     return RoadRouteResult(
@@ -1357,6 +1370,7 @@ class ValhallaMotorcycleRoutingService
     required List<GeoPoint> route,
     required List<List<Object?>> legManeuvers,
     required List<int> legShapeOffsets,
+    String language = 'en-GB',
   }) {
     final maneuvers = <RoadRouteManeuver>[];
     for (final (legIndex, raw) in legManeuvers.indexed) {
@@ -1413,6 +1427,7 @@ class ValhallaMotorcycleRoutingService
             RoadRouteManeuver(
               position: position,
               type: mapped.type,
+              localizedInstruction: _instruction(rawManeuver, language),
               modifier: exitModifier,
               name: streetInfo.name,
               ref: streetInfo.ref,
@@ -1432,6 +1447,7 @@ class ValhallaMotorcycleRoutingService
               RoadRouteManeuver(
                 position: route[exitIndex],
                 type: 'exit roundabout',
+                localizedInstruction: _instruction(pairedExit, language),
                 modifier: exitModifier,
                 name: exitStreetInfo.name,
                 ref: exitStreetInfo.ref,
@@ -1447,6 +1463,7 @@ class ValhallaMotorcycleRoutingService
           RoadRouteManeuver(
             position: position,
             type: mapped.type,
+            localizedInstruction: _instruction(rawManeuver, language),
             modifier: mapped.modifier,
             name: streetInfo.name,
             ref: streetInfo.ref,
@@ -1508,6 +1525,22 @@ class ValhallaMotorcycleRoutingService
     r'^[A-Z]{1,3}[\s-]?\d+[A-Z]?$',
     caseSensitive: false,
   );
+
+  static ({String language, String text, String? verbal})? _instruction(
+    Map maneuver,
+    String language,
+  ) {
+    final text = maneuver['instruction'];
+    if (text is! String || text.trim().isEmpty) return null;
+    final verbal = maneuver['verbal_pre_transition_instruction'];
+    return (
+      language: language,
+      text: text.trim(),
+      verbal: verbal is String && verbal.trim().isNotEmpty
+          ? verbal.trim()
+          : null,
+    );
+  }
 
   static ({String? name, String? ref}) _valhallaStreetInfo(
     Object? streetNames, {
@@ -1647,7 +1680,8 @@ class PreferenceAwareRoadRoutingService
         ExclusionRoadRoutingService {
   const PreferenceAwareRoadRoutingService({
     required this.osrm,
-    required this.motorcycle,
+    required this._motorcycle,
+    this.languageLocaleProvider,
   });
 
   /// Warning shown when a planned route came back with no turn instructions.
@@ -1668,7 +1702,25 @@ class PreferenceAwareRoadRoutingService
       'follow.';
 
   final RoadRoutingService osrm;
-  final RoadRoutingService motorcycle;
+  final RoadRoutingService _motorcycle;
+  final Locale? Function()? languageLocaleProvider;
+
+  RoadRoutingService get motorcycle {
+    final service = _motorcycle;
+    if (service is! ValhallaMotorcycleRoutingService ||
+        languageLocaleProvider == null) {
+      return service;
+    }
+    return ValhallaMotorcycleRoutingService(
+      client: service.client,
+      routeUrl: service.routeUrl,
+      languageLocaleProvider: languageLocaleProvider,
+      timeout: service.timeout,
+      maximumResponseBytes: service.maximumResponseBytes,
+      readMiniRoundabouts: service.readMiniRoundabouts,
+      readRoadJurisdictions: service.readRoadJurisdictions,
+    );
+  }
 
   bool usesMotorcycleCosting(RoutePreferences? preferences) =>
       preferences?.requiresMotorcycleCosting ?? false;
@@ -2332,6 +2384,7 @@ List<RoadRouteManeuver> confirmTrafficSides(
       RoadRouteManeuver(
         position: maneuver.position,
         type: maneuver.type,
+        localizedInstruction: maneuver.localizedInstruction,
         modifier: maneuver.modifier,
         name: maneuver.name,
         ref: maneuver.ref,

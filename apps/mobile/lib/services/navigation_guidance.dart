@@ -1,6 +1,11 @@
 import 'dart:math' as math;
+import 'dart:ui' show Locale;
 
 import '../domain/imported_route.dart';
+import '../l10n/generated/app_localizations.dart';
+import 'app_locale_service.dart';
+import 'navigation_language.dart';
+import 'road_routing.dart' show RoadRouteManeuver;
 import 'roundabout_exit_bucket.dart';
 import 'route_travel_alignment.dart';
 
@@ -266,10 +271,13 @@ class NavigationGuidanceAssessment {
   bool get isVisible => state != NavigationGuidanceState.noRoute;
 }
 
-/// Collapsed instruction sequences, held weakly against the route they describe.
-final _instructionCache = Expando<List<RouteInstructionStep>>(
-  'route instructions',
-);
+/// Collapsed instruction sequences, held weakly against the route they describe
+/// and tagged with the active navigation locale so language switches refresh
+/// wording immediately.
+final _instructionCache =
+    Expando<({String localeTag, List<RouteInstructionStep> steps})>(
+      'route instructions',
+    );
 
 /// Selects the next useful route-engine instruction from persisted route data.
 ///
@@ -298,8 +306,9 @@ class NavigationGuidancePlanner {
     }
     // A route is immutable and this is on the live guidance path, called for
     // every position fix, so the collapsed sequence is kept per route instance.
+    final localeTag = NavigationLanguage.currentLocale.toLanguageTag();
     final cached = _instructionCache[route];
-    if (cached != null) return cached;
+    if (cached != null && cached.localeTag == localeTag) return cached.steps;
     final path = _primaryPath(route.paths);
     if (path.length < 2) return const [];
     final steps = <RouteInstructionStep>[];
@@ -337,7 +346,7 @@ class NavigationGuidancePlanner {
     final sequence = List<RouteInstructionStep>.unmodifiable(
       _arrivalsAtStopsOnly(steps, route),
     );
-    _instructionCache[route] = sequence;
+    _instructionCache[route] = (localeTag: localeTag, steps: sequence);
     return sequence;
   }
 
@@ -757,21 +766,32 @@ ManeuverInstruction _roundaboutInstruction({
       .where((value) => value > 0)
       .toList(growable: false);
   final exitNumber = exitNumbers.length == 1 ? exitNumbers.single : null;
+  final localized = _localizedManeuverTexts(
+    maneuver: entry,
+    kind: ManeuverKind.roundabout,
+    direction: direction,
+    exitNumber: exitNumber,
+    locale: NavigationLanguage.currentLocale,
+  );
   return ManeuverInstruction(
     maneuver: entry,
     kind: ManeuverKind.roundabout,
     direction: direction,
-    text: _instructionText(
-      kind: ManeuverKind.roundabout,
-      direction: direction,
-      exitNumber: exitNumber,
-    ),
-    standaloneText: _instructionText(
-      kind: ManeuverKind.roundabout,
-      direction: direction,
-      exitNumber: exitNumber,
-      namesJunction: true,
-    ),
+    text:
+        localized?.text ??
+        _instructionText(
+          kind: ManeuverKind.roundabout,
+          direction: direction,
+          exitNumber: exitNumber,
+        ),
+    standaloneText:
+        localized?.standaloneText ??
+        _instructionText(
+          kind: ManeuverKind.roundabout,
+          direction: direction,
+          exitNumber: exitNumber,
+          namesJunction: true,
+        ),
     exitNumber: exitNumber,
     // The road the rider ends up on is named by the step that leaves the ring.
     roadName: last.name ?? entry.name,
@@ -888,11 +908,18 @@ ManeuverInstruction _simpleInstruction(
           ManeuverDirection.straight,
         _ => reported,
       };
+  final localized = _localizedManeuverTexts(
+    maneuver: maneuver,
+    kind: kind,
+    direction: direction,
+    locale: NavigationLanguage.currentLocale,
+  );
   return ManeuverInstruction(
     maneuver: maneuver,
     kind: kind,
     direction: direction,
-    text: _instructionText(kind: kind, direction: direction),
+    text: localized?.text ?? _instructionText(kind: kind, direction: direction),
+    standaloneText: localized?.standaloneText,
     roadName: maneuver.name,
     roadRef: maneuver.ref,
     lanes: maneuver.lanes,
@@ -1330,6 +1357,74 @@ ManeuverDirection _directionFromTurnDegrees(
 /// Signed heading change in degrees; positive is clockwise (to the right).
 double _signedBearingDelta(double before, double after) =>
     ((after - before + 540) % 360) - 180;
+
+/// Resolves non-English turn text, preferring Valhalla's native translated
+/// maneuver wording when present for the active language and falling back to
+/// bundled [AppLocalizations] turn phrases for offline/imported routes.
+///
+/// Returns null for English so existing UK phrasing stays untouched.
+({String text, String standaloneText})? _localizedManeuverTexts({
+  required RouteManeuver maneuver,
+  required ManeuverKind kind,
+  required ManeuverDirection direction,
+  int? exitNumber,
+  required Locale locale,
+}) {
+  if (locale.languageCode.toLowerCase() == 'en') return null;
+
+  if (maneuver case final RoadRouteManeuver roadManeuver) {
+    final provider = roadManeuver.localizedInstruction;
+    if (provider != null) {
+      final providerLang = provider.language
+          .trim()
+          .replaceAll('_', '-')
+          .split('-')
+          .first
+          .toLowerCase();
+      final text = provider.text.trim();
+      if (providerLang == locale.languageCode.toLowerCase() &&
+          text.isNotEmpty) {
+        final verbal = provider.verbal?.trim();
+        return (
+          text: text,
+          standaloneText: verbal != null && verbal.isNotEmpty ? verbal : text,
+        );
+      }
+    }
+  }
+
+  final canonical = AppLocaleService.parseTag(locale.toLanguageTag());
+  AppLocalizations l10n;
+  try {
+    l10n = lookupAppLocalizations(canonical ?? locale);
+  } on Object {
+    l10n = lookupAppLocalizations(const Locale('en'));
+  }
+
+  final phrase = switch (kind) {
+    ManeuverKind.arrive => l10n.navArriveDestination,
+    ManeuverKind.roundabout when exitNumber != null && exitNumber > 0 =>
+      l10n.navRoundaboutExit('$exitNumber'),
+    ManeuverKind.roundabout when direction == ManeuverDirection.uTurn =>
+      l10n.navMakeUTurn,
+    ManeuverKind.fork when direction.side == ManeuverSide.left =>
+      l10n.navKeepLeft,
+    ManeuverKind.fork when direction.side == ManeuverSide.right =>
+      l10n.navKeepRight,
+    _ => switch (direction) {
+      ManeuverDirection.uTurn => l10n.navMakeUTurn,
+      ManeuverDirection.sharpLeft => l10n.navSharpLeft,
+      ManeuverDirection.left => l10n.navTurnLeft,
+      ManeuverDirection.slightLeft => l10n.navSlightLeft,
+      ManeuverDirection.straight => l10n.navContinueStraight,
+      ManeuverDirection.slightRight => l10n.navSlightRight,
+      ManeuverDirection.right => l10n.navTurnRight,
+      ManeuverDirection.sharpRight => l10n.navSharpRight,
+      ManeuverDirection.unstated => l10n.navContinueStraight,
+    },
+  };
+  return (text: phrase, standaloneText: phrase);
+}
 
 String _instructionText({
   required ManeuverKind kind,

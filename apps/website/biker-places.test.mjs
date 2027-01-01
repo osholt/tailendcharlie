@@ -3,6 +3,8 @@ import test from "node:test";
 
 import {
   BIKER_PLACES,
+  ARCHIVE_2026,
+  visiblePlaces,
   bikerPlaceKey,
   bikerPlacesGeoJson,
   distanceBetweenPlaces,
@@ -13,28 +15,30 @@ import {
 
 test("place normalisation tolerates apostrophes and ampersands", () => {
   assert.equal(normalizePlaceQuery("King's Oak"), normalizePlaceQuery("Kings Oak"));
-  assert.equal(
-    normalizePlaceQuery("Leather & Lace"),
-    normalizePlaceQuery("Leather and Lace"),
-  );
+  assert.equal(normalizePlaceQuery("Leather & Lace"), normalizePlaceQuery("Leather and Lace"));
 });
 
 test("catalogue finds biker stops using common name variants", () => {
   assert.equal(searchBikerPlaces("Chopper's Cafe")[0].name, "Choppers Cafe");
   assert.equal(
     searchBikerPlaces("Leather and Lace near Taunton")[0].name,
-    "Leather and Lace Bar and Grill",
+    "Leather & Lace Bar and Grill",
   );
   assert.equal(searchBikerPlaces("Kings Oak")[0].name, "King's Oak Academy car park");
 });
 
 test("every catalogue entry has a directly mappable location", () => {
-  assert.equal(BIKER_PLACES.length, 294);
-  assert.equal(
-    BIKER_PLACES.filter((place) => place.source === "Bike + Brew Passport 2026")
-      .length,
-    291,
-  );
+  assert.ok(BIKER_PLACES.every((place) => !place.archived && !place.source));
+  assert.equal(ARCHIVE_2026.length, 291);
+  assert.ok(ARCHIVE_2026.every((place) => place.archived));
+  assert.deepEqual(visiblePlaces(true, false), BIKER_PLACES);
+  assert.deepEqual(visiblePlaces(false, true), ARCHIVE_2026);
+  assert.equal(visiblePlaces(false, false).length, 0);
+  assert.equal(searchBikerPlaces("Allscott").length, 0);
+  const combined = visiblePlaces(true, true);
+  assert.equal(combined.length, 294);
+  assert.equal(combined.length, new Set(combined.map(bikerPlaceKey)).size);
+  assert.equal(combined.filter((p) => p.sourceId === 2667).length, 1);
   for (const withdrawnName of [
     "Blackham Station Cafe",
     "Garw Cafe",
@@ -42,27 +46,22 @@ test("every catalogue entry has a directly mappable location", () => {
     "The View Coffee Shop",
   ]) {
     assert.ok(
-      !BIKER_PLACES.some((place) => place.name === withdrawnName),
+      !combined.some((place) => place.name === withdrawnName),
       `${withdrawnName} should stay excluded while absent from the current event map`,
     );
   }
   assert.ok(
-    !BIKER_PLACES.some(
-      (place) => place.latitude === 51.07752 && place.longitude === -1.48757,
-    ),
+    !combined.some((place) => place.latitude === 51.07752 && place.longitude === -1.48757),
     "The withdrawn Hampshire Crown Inn location should stay excluded",
   );
   const coordinateKeys = new Set();
-  for (const place of BIKER_PLACES) {
+  for (const place of combined) {
     assert.ok(Number.isFinite(place.latitude), `${place.name} needs a latitude`);
     assert.ok(Number.isFinite(place.longitude), `${place.name} needs a longitude`);
     assert.ok(place.latitude >= -90 && place.latitude <= 90);
     assert.ok(place.longitude >= -180 && place.longitude <= 180);
     const coordinateKey = `${place.latitude},${place.longitude}`;
-    assert.ok(
-      !coordinateKeys.has(coordinateKey),
-      `${place.name} duplicates another map point`,
-    );
+    assert.ok(!coordinateKeys.has(coordinateKey), `${place.name} duplicates another map point`);
     coordinateKeys.add(coordinateKey);
     if (place.source) {
       assert.match(place.sourceUrl, /^https:\/\/ukbikercafes\.co\.uk\//);
@@ -93,10 +92,7 @@ test("catalogue browsing sorts by name, distance, or road time", () => {
     sortBikerPlaces(places, "distance", start).map((place) => place.name),
     ["Zulu", "Alpha"],
   );
-  assert.ok(
-    distanceBetweenPlaces(start, places[0]) <
-      distanceBetweenPlaces(start, places[1]),
-  );
+  assert.ok(distanceBetweenPlaces(start, places[0]) < distanceBetweenPlaces(start, places[1]));
   assert.deepEqual(
     sortBikerPlaces(
       places,

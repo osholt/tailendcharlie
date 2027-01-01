@@ -54,12 +54,13 @@ List<T> selectDiscoveryMarkers<T>(
   Iterable<DiscoveryMarkerCandidate<T>> candidates, {
   required double zoom,
   List<GeoPoint> viewport = const [],
+  double minimumZoom = discoveryMinimumZoom,
   double separationPixels = 56,
   int maximumMarkers = 64,
   double tileSize = 256,
   bool hidePendingByDefault = true,
 }) {
-  if (!zoom.isFinite || zoom < discoveryMinimumZoom || maximumMarkers <= 0) {
+  if (!zoom.isFinite || zoom < minimumZoom || maximumMarkers <= 0) {
     return [];
   }
   final worldSize = tileSize * math.pow(2, zoom);

@@ -16,6 +16,7 @@ class BikerPlace {
     required this.point,
     required this.source,
     this.sourceUrl,
+    this.archived = false,
     this.category = 'cafe',
     this.aliases = const [],
   });
@@ -28,6 +29,10 @@ class BikerPlace {
   final String? sourceUrl;
   final String category;
   final List<String> aliases;
+
+  double distanceFrom(GeoPoint origin) => _distanceMeters(origin, point);
+
+  final bool archived;
 
   bool get isCafe => category == 'cafe';
 
@@ -54,6 +59,9 @@ class BikerPlace {
       source: _optionalString(json['source']) ?? 'Biker place catalogue',
       sourceUrl: _optionalString(json['sourceUrl']),
       category: _optionalString(json['category']) ?? 'cafe',
+      archived:
+          json['archived'] == true ||
+          json['source'] == 'Bike + Brew Passport 2026',
       aliases:
           (json['aliases'] as List?)
               ?.map(_optionalString)
@@ -102,6 +110,14 @@ class BikerPlaceCatalogue {
   static Future<BikerPlaceCatalogue> loadAsset({AssetBundle? bundle}) async =>
       BikerPlaceCatalogue.fromJson(
         await (bundle ?? rootBundle).loadString('assets/biker_places.json'),
+      );
+
+  // Deliberately outside shared(), search, circular rides and route review.
+  static Future<BikerPlaceCatalogue> loadArchive({AssetBundle? bundle}) async =>
+      BikerPlaceCatalogue.fromJson(
+        await (bundle ?? rootBundle).loadString(
+          'assets/bike_and_brew_2026.json',
+        ),
       );
 
   factory BikerPlaceCatalogue.fromJson(String source) {

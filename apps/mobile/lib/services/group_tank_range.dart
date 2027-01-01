@@ -210,3 +210,61 @@ String _formatWholeDistance(double kilometres, DistanceUnit unit) {
     DistanceUnit.kilometres => '${kilometres.round()} km',
   };
 }
+
+/// Range for a full-tank departure. A shorter personal reserve window still
+/// applies when a different rider has the smallest tank.
+class FuelPlanningRange {
+  const FuelPlanningRange({
+    required this.limitingRangeKm,
+    required this.reserveKm,
+    required this.sourceLabel,
+  });
+
+  final double limitingRangeKm;
+  final double reserveKm;
+  final String sourceLabel;
+
+  double get safeRangeKm {
+    if (!limitingRangeKm.isFinite ||
+        limitingRangeKm <= 0 ||
+        !reserveKm.isFinite ||
+        reserveKm < 0) {
+      throw ArgumentError('Invalid tank range or reserve.');
+    }
+    // An invalid saved reserve must never make progress zero or extend a tank.
+    return (limitingRangeKm - reserveKm)
+        .clamp(limitingRangeKm < 1 ? limitingRangeKm : 1.0, limitingRangeKm)
+        .toDouble();
+  }
+
+  static FuelPlanningRange? resolve({
+    BikeFuelRangeProfile? solo,
+    GroupTankRangeSummary? group,
+  }) {
+    if (group == null) {
+      return solo == null
+          ? null
+          : FuelPlanningRange(
+              limitingRangeKm: solo.typicalRangeKm,
+              reserveKm: solo.reserveWarningKm,
+              sourceLabel: 'Solo tank',
+            );
+    }
+    final localLimits =
+        solo != null && solo.typicalRangeKm < group.limitingRangeKm;
+    final range = localLimits ? solo.typicalRangeKm : group.limitingRangeKm;
+    // The legacy 80 km suggestion floor can exceed a small bike's entire tank.
+    final groupSafe = group.safeStopSpacingKm >= group.limitingRangeKm
+        ? group.limitingRangeKm * _safeRangeFraction
+        : group.safeStopSpacingKm;
+    final localSafe = solo == null
+        ? range
+        : solo.typicalRangeKm - solo.reserveWarningKm;
+    return FuelPlanningRange(
+      limitingRangeKm: range,
+      reserveKm: range - (localSafe < groupSafe ? localSafe : groupSafe),
+      sourceLabel:
+          'Group shortest (${localLimits ? 'you' : group.limitingRiderName})',
+    );
+  }
+}

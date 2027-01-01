@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { readFile } from "node:fs/promises";
+import { readdir, readFile } from "node:fs/promises";
 import test from "node:test";
 
 const plannerCss = await readFile(
@@ -73,6 +73,36 @@ test("planner asset versions match their content so deployed fixes replace cache
       `from "\\./planner-services\\.mjs\\?v=${version(plannerServices)}"`,
     ),
   );
+});
+
+test("every local stylesheet, script and module reference is stamped with its content", async () => {
+  const files = (await readdir(new URL(".", import.meta.url))).filter(
+    (name) => /\.(?:html|js|mjs)$/.test(name) && !name.endsWith(".test.mjs"),
+  );
+  for (const name of files) {
+    const text = await readFile(new URL(name, import.meta.url), "utf8");
+    const references = text.matchAll(
+      /(?:(?:from|import)\s*\(?"\.\/|(?:href|src)="\/)([\w-]+\.(?:css|js|mjs))(?:\?v=([0-9a-f]*))?"/g,
+    );
+    for (const [, target, version] of references) {
+      const content = await readFile(new URL(target, import.meta.url));
+      const expected = createHash("sha256").update(content).digest("hex").slice(0, 8);
+      assert.equal(version, expected, `${name} loads an old ${target}`);
+    }
+  }
+});
+
+test("clearing local data removes everything the planner keeps", () => {
+  const clear = plannerJs.slice(plannerJs.indexOf("function clearSavedPlannerData"));
+  for (const key of [
+    "PLANNER_DRAFT_KEY",
+    "SEARCH_CACHE_KEY",
+    "BIKE_PROFILE_KEY",
+    "FUEL_SETTINGS_KEY",
+    "CUSTOM_PLACES_KEY",
+  ]) {
+    assert.ok(clear.slice(0, 1_200).includes(key), `${key} survives Clear local data`);
+  }
 });
 
 test("the planner may reach a self-hosted routing service on the project domain", () => {

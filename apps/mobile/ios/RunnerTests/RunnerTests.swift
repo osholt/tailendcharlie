@@ -538,23 +538,27 @@ class RunnerTests: XCTestCase {
     wait(for: [completed], timeout: 1)
   }
 
-  func testCarPlayCommandCompletionResolvesExactlyOnce() {
+  @MainActor
+  func testCarPlayCommandCompletionResolvesExactlyOnce() async {
     let completed = expectation(description: "command completed")
     completed.assertForOverFulfill = true
+    let drained = expectation(description: "both resolution attempts processed")
     var results: [(Bool, String?)] = []
     let command = CarPlayCommandCompletion { success, error in
+      XCTAssertTrue(Thread.isMainThread)
       results.append((success, error))
       completed.fulfill()
     }
 
     command.resolve(success: true, error: nil)
     command.resolve(success: false, error: "late timeout")
+    // Both resolve calls enqueue on main. Wait for a marker behind them.
+    DispatchQueue.main.async { drained.fulfill() }
 
-    wait(for: [completed], timeout: 1)
-    RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+    await fulfillment(of: [completed, drained], timeout: 5, enforceOrder: true)
     XCTAssertEqual(results.count, 1)
-    XCTAssertTrue(results[0].0)
-    XCTAssertNil(results[0].1)
+    XCTAssertEqual(results.first?.0, true)
+    XCTAssertNil(results.first?.1)
   }
 
   func testCarPlayV2ProjectionDecodesTypedFrenchRoundabout() throws {

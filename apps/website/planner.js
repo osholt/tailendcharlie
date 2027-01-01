@@ -1,5 +1,7 @@
 import {
   buildGpx,
+  clubGpxFileName,
+  controlBefore,
   biasCircularRideCoordinates,
   buildRouteMarkerPlan,
   chooseRoadRoute,
@@ -23,7 +25,7 @@ import {
   standardRoutingFallbackPreferences,
   standardRoutingFallbackWarning,
   StateHistory,
-} from "./planner-core.mjs?v=f27a1478";
+} from "./planner-core.mjs?v=cc190644";
 import {
   BIKER_PLACES,
   bikerPlaceKey,
@@ -32,19 +34,28 @@ import {
   normalizePlaceQuery,
   searchBikerPlaces,
   sortBikerPlaces,
-} from "./biker-places.mjs";
+} from "./biker-places.mjs?v=677b35c8";
+import { bikeRoutingPreferences, mustAvoidMotorways } from "./planner-bike.mjs?v=fe571e9e";
+import { createBikePanel } from "./planner-bike-panel.mjs?v=6a02a304";
+import { sameSite } from "./planner-fuel.mjs?v=37eb0dfc";
+import { createFuelPanel } from "./planner-fuel-panel.mjs?v=7883d1f6";
+import { createPassports } from "./planner-passports.mjs?v=8f05089e";
+import { createPlacesPanel } from "./planner-places-panel.mjs?v=5104652f";
 import {
+  BIKE_PROFILE_KEY,
+  CUSTOM_PLACES_KEY,
   decodePlannerDraft,
   encodePlannerDraft,
+  FUEL_SETTINGS_KEY,
   PLANNER_DRAFT_KEY,
-} from "./planner-storage.mjs";
+} from "./planner-storage.mjs?v=591a50f0";
 import {
   buildPlanEmailHref,
   buildPlannerPlanUrl,
   createRoutePlan,
   fetchRoutePlan,
   normalizePlanCode,
-} from "./planner-plan.mjs";
+} from "./planner-plan.mjs?v=6d0e2056";
 import {
   DISCOVERY_CATALOGUE_URL,
   DISCOVERY_CATEGORIES,
@@ -54,14 +65,14 @@ import {
   emptyFeatureCollection,
   filterDiscoveryFeatures,
   nearbyDiscoveryFeatures,
-} from "./discovery-catalogue.mjs";
+} from "./discovery-catalogue.mjs?v=ddf1a08d";
 import {
   createSuggestionDraft,
   decodeSuggestionQueue,
   DISCOVERY_SUGGESTION_QUEUE_KEY,
   encodeSuggestionQueue,
   submissionPayload,
-} from "./discovery-suggestions.mjs";
+} from "./discovery-suggestions.mjs?v=b188a7f2";
 import {
   GLOBAL_HEATMAP_INTENSITY,
   GLOBAL_HEATMAP_LAYER_OPACITY,
@@ -79,6 +90,7 @@ import {
 const MAP_STYLE_URL = "https://tiles.openfreemap.org/styles/liberty";
 const ROUTING_TIMEOUT_MS = 8_000;
 const MAX_STOPS = 50;
+const TEC_GPX_NAMESPACE = "https://tailendcharlie.app/gpx/1";
 const SEARCH_CACHE_KEY = "tec-planner-search-v1";
 const SEARCH_CACHE_MAX_AGE = 7 * 24 * 60 * 60 * 1000;
 const CATALOG_TABLE_BATCH_SIZE = 75;
@@ -127,6 +139,7 @@ const elements = {
   createPlanCode: document.querySelector("#create-plan-code"),
   distance: document.querySelector("#route-distance"),
   download: document.querySelector("#download-gpx"),
+  downloadClub: document.querySelector("#download-club-gpx"),
   duration: document.querySelector("#route-duration"),
   draftSaveStatus: document.querySelector("#draft-save-status"),
   editPlan: document.querySelector("#edit-plan"),
@@ -213,6 +226,7 @@ let catalogTravelTimeSequence = 0;
 let catalogTravelTimes = { startKey: "", durations: new Map() };
 let draftSaveTimer = null;
 let restoringDraft = false;
+let draftLoaded = false;
 let creatingPlanCode = false;
 let latestPlanShare = null;
 let discoveryCatalogue = emptyFeatureCollection();
@@ -230,6 +244,12 @@ let suggestionCoordinate = null;
 let suggestionGeometry = null;
 let suggestionSegmentStart = null;
 let suggestionPickMode = false;
+let placePick = null;
+// Stops for which the law keeps this bike off motorways, found from the
+// countries the route crosses. Cleared by comparing with the current stops.
+let motorwayBanFor = null;
+let routeChangeTimer = null;
+const plannedFuelStopIds = new Set();
 let suggestionTargetFeatureId = null;
 let suggestionQueue = loadSuggestionQueue();
 const routeHistory = new StateHistory(50);
@@ -248,7 +268,7 @@ const discoveryLayerElements = [
 ];
 
 elements.browseBikerStops.textContent =
-  `Browse ${BIKER_PLACES.length} biker cafés & start locations`;
+  `${BIKER_PLACES.length} biker cafés and meeting points`;
 pruneSearchCache();
 updateSuggestionQueueStatus();
 try {
@@ -264,6 +284,61 @@ const map = new maplibregl.Map({
   center: [-2.5, 54.4],
   zoom: 5.1,
   attributionControl: false,
+});
+
+const bikePanel = createBikePanel({
+  apiBase: RELAY_API_URL,
+  formatAlong: (km) => formatDistance(km * 1000),
+  onProfileChange: ({ routingChanged }) => {
+    if (!routingChanged) return;
+    motorwayBanFor = null;
+    if (stops.length > 1) void routeStops(false);
+  },
+});
+const fuelPanel = createFuelPanel({
+  map,
+  apiBase: RELAY_API_URL,
+  getRoute: () => routeCoordinates,
+  getSignature: fuelRouteSignature,
+  getCountries: () => bikePanel.countriesOn(routeCoordinates),
+  isOnRoute: (station) => Boolean(fuelStopAt(station)),
+  addToRoute: addFuelStops,
+});
+const placesPanel = createPlacesPanel({
+  map,
+  pickOnMap,
+  onAdd: (place) => {
+    addStop(place);
+    setStatus(`${place.name} added to the route.`);
+  },
+  onChange: () => passports.refresh(),
+});
+
+const passports = createPassports({
+  personal: () => placesPanel.search(""),
+  refreshMap: updatePassportPins,
+  fit: fitBikerPlaces,
+  start: () => stops[0],
+  add: (place) => {
+    const before = stops.length;
+    addStop(place);
+    if (stops.length > before) setStatus(`${place.name} added to the route.`);
+  },
+  estimate: async (from, to, signal) => {
+    await routingServicesReady;
+    const points = [from, to].map(p => `${p.longitude.toFixed(6)},${p.latitude.toFixed(6)}`).join(";");
+    const url = new URL(`${routingServices.osrmBaseUrl}/table/v1/driving/${points}`);
+    url.search = "sources=0&destinations=1&annotations=distance,duration";
+    const response = await fetch(url, { signal: AbortSignal.any([signal, AbortSignal.timeout(10000)]) });
+    if (!response.ok) throw new Error("No road estimate");
+    const data = await response.json();
+    const distance = data.distances?.[0]?.[0];
+    const duration = data.durations?.[0]?.[0];
+    if (!Number.isFinite(distance) || !Number.isFinite(duration) || distance <= 0 || duration <= 0) {
+      throw new Error("No road estimate");
+    }
+    return { distance, duration };
+  },
 });
 
 const globalHeatmapLoader = new GlobalHeatmapLoader({
@@ -313,7 +388,7 @@ map.on("load", () => {
   map.addImage("route-direction-arrow", createRouteArrowImage("#ffffff"), {
     pixelRatio: 2,
   });
-  map.addImage("route-crossing-arrow", createRouteArrowImage("#ffad81"), {
+  map.addImage("route-crossing-arrow", createRouteArrowImage("#f7c52b"), {
     pixelRatio: 2,
   });
   map.addSource("route-draft", emptyLineSource());
@@ -323,7 +398,7 @@ map.on("load", () => {
     source: "route-draft",
     layout: { "line-cap": "round", "line-join": "round" },
     paint: {
-      "line-color": "#ffad81",
+      "line-color": "#14231f",
       "line-width": 3,
       "line-dasharray": [1.5, 2],
       "line-opacity": 0.8,
@@ -347,7 +422,7 @@ map.on("load", () => {
     source: "road-route",
     layout: { "line-cap": "round", "line-join": "round" },
     paint: {
-      "line-color": "#6d2ee8",
+      "line-color": "#0b4f3c",
       "line-width": 6,
     },
   });
@@ -391,7 +466,7 @@ map.on("load", () => {
     source: "road-route",
     layout: { "line-cap": "round", "line-join": "round" },
     paint: {
-      "line-color": "#6d2ee8",
+      "line-color": "#0b4f3c",
       "line-width": 24,
       "line-opacity": 0.01,
     },
@@ -409,19 +484,19 @@ map.on("load", () => {
         "match",
         ["get", "kind"],
         "safety-review",
-        "#ff6b6b",
+        "#b3231a",
         "muster-point",
-        "#54e1c4",
-        "#ffd166",
+        "#2f9e6e",
+        "#f7c52b",
       ],
       "circle-radius": ["case", ["==", ["get", "source"], "manual"], 8, 6],
-      "circle-stroke-color": "#171823",
+      "circle-stroke-color": "#14231f",
       "circle-stroke-width": 2,
     },
   });
   map.addSource("biker-places", {
     type: "geojson",
-    data: bikerPlacesGeoJson(),
+    data: bikerPlacesGeoJson(passports.pins(elements.bikerLayerVisible.checked), passports.latest),
     cluster: true,
     clusterMaxZoom: 9,
     clusterRadius: 42,
@@ -432,9 +507,9 @@ map.on("load", () => {
     source: "biker-places",
     filter: ["has", "point_count"],
     paint: {
-      "circle-color": "#ffad81",
+      "circle-color": "#7b4a1e",
       "circle-radius": ["step", ["get", "point_count"], 15, 6, 19, 12, 23],
-      "circle-stroke-color": "#171823",
+      "circle-stroke-color": "#ffffff",
       "circle-stroke-width": 3,
     },
   });
@@ -445,9 +520,11 @@ map.on("load", () => {
     filter: ["has", "point_count"],
     layout: {
       "text-field": ["get", "point_count_abbreviated"],
+      "text-font": ["Noto Sans Bold"],
       "text-size": 11,
+      "text-allow-overlap": true,
     },
-    paint: { "text-color": "#190c26" },
+    paint: { "text-color": "#ffffff" },
   });
   map.addLayer({
     id: "biker-place-dots",
@@ -455,13 +532,30 @@ map.on("load", () => {
     source: "biker-places",
     filter: ["!", ["has", "point_count"]],
     paint: {
-      "circle-color": "#ffad81",
-      "circle-radius": 7,
-      "circle-stroke-color": "#171823",
-      "circle-stroke-width": 3,
+      "circle-color": [
+        "case",
+        ["!=", ["get", "visited"], ""], "#00764d",
+        ["==", ["get", "archived"], true], "#606c76",
+        "#7b4a1e",
+      ],
+      "circle-radius": ["case", ["!=", ["get", "visited"], ""], 10, 7],
+      "circle-stroke-color": "#ffffff",
+      "circle-stroke-width": 2,
     },
   });
-  for (const layerId of ["biker-place-clusters", "biker-place-dots"]) {
+  map.addSource("own-places", { type: "geojson", data: placesPanel.geoJson(passports.latest) });
+  map.addLayer({
+    id: "own-place-dots",
+    type: "circle",
+    source: "own-places",
+    paint: {
+      "circle-color": ["case", ["!=", ["get", "visited"], ""], "#00764d", "#ffffff"],
+      "circle-radius": 7,
+      "circle-stroke-color": "#7b4a1e",
+      "circle-stroke-width": 5,
+    },
+  });
+  for (const layerId of ["biker-place-clusters", "biker-place-dots", "own-place-dots"]) {
     map.on("mouseenter", layerId, () => {
       map.getCanvas().style.cursor = "pointer";
     });
@@ -492,6 +586,23 @@ map.on("click", async (event) => {
   }
   if (suggestionPickMode) {
     await selectSuggestionMapLocation(event.lngLat);
+    return;
+  }
+  if (placePick) {
+    finishPlacePick({ longitude: event.lngLat.lng, latitude: event.lngLat.lat });
+    return;
+  }
+  const ownPlace = map.getLayer("own-place-dots")
+    ? map.queryRenderedFeatures(event.point, { layers: ["own-place-dots"] })[0]
+    : null;
+  if (ownPlace) {
+    const place = placesPanel.find(ownPlace.properties.id);
+    if (place) {
+      showPlacePopup({ ...place, own: true, address: place.note }, "Your place", [
+        place.longitude,
+        place.latitude,
+      ]);
+    }
     return;
   }
   const cluster = map.getLayer("biker-place-clusters")
@@ -593,7 +704,8 @@ elements.markerReviewList.addEventListener("click", handleMarkerReviewAction);
 elements.markerRejectedList.addEventListener("click", handleMarkerReviewAction);
 elements.addMarkerCandidate.addEventListener("click", addSelectedMarkerCandidate);
 elements.clearSavedDraft.addEventListener("click", clearSavedPlannerData);
-elements.download.addEventListener("click", downloadGpx);
+elements.download.addEventListener("click", () => downloadGpx());
+elements.downloadClub.addEventListener("click", () => downloadGpx({ club: true }));
 elements.importGpx?.addEventListener("change", () => void importGpxFile());
 elements.createPlanCode.addEventListener("click", () => void createPlanCode());
 elements.emailPlan.addEventListener("click", () => void emailRoute());
@@ -621,14 +733,16 @@ for (const preference of routePreferenceElements) {
 document.addEventListener("fullscreenchange", syncExpandedMapState);
 window.addEventListener("pagehide", savePlannerDraft);
 document.addEventListener("keydown", (event) => {
+  if (event.key === "Escape" && placePick) {
+    finishPlacePick(null);
+    return;
+  }
   if (event.key === "Escape" && suggestionPickMode) {
     suggestionPickMode = false;
     suggestionSegmentStart = null;
     suggestionCoordinate = null;
     suggestionGeometry = null;
-    elements.mapInstructions.textContent = stops.length
-      ? "Tap the route to insert a stop · drag it to reshape · drag purple handles again"
-      : "Tap the map to add a route point";
+    showMapInstructions();
     elements.suggestionDialog.showModal();
     updateSuggestionLocation();
     return;
@@ -716,14 +830,14 @@ function updateHeatmapPreferenceAvailability() {
   option.disabled = !available;
   option.textContent = available
     ? "Prefer popular public roads"
-    : "Popular public roads · not enough coverage";
+    : "Popular public roads (not enough coverage)";
   if (!available && elements.circularHeatmapPreference.value === "global") {
     elements.circularHeatmapPreference.value = "none";
   }
 }
 
 function addStop(
-  { id: requestedId, longitude, latitude, name },
+  { id: requestedId, longitude, latitude, name, kind },
   insertIndex = stops.length,
   shouldRoute = true,
   shouldRecord = true,
@@ -779,6 +893,7 @@ function addStop(
     longitude,
     latitude,
     name: cleanPlaceName(name),
+    ...(kind === "fuel" ? { kind } : {}),
     marker,
   });
   updateHeatmapPreferenceAvailability();
@@ -789,23 +904,43 @@ function addStop(
   }
 }
 
+function showMapInstructions() {
+  elements.mapInstructions.textContent = stops.length
+    ? "Tap the route to insert a stop. Drag it to change the road."
+    : "Tap the map to add a stop";
+}
+
+/// Hands the next map tap to a form in the panel instead of adding a stop.
+function pickOnMap(instruction, onPick) {
+  placePick = onPick;
+  elements.mapInstructions.textContent = instruction;
+  elements.mapShell.scrollIntoView({ block: "nearest" });
+}
+
+function finishPlacePick(position) {
+  const onPick = placePick;
+  placePick = null;
+  showMapInstructions();
+  onPick?.(position);
+}
+
 function renderStops() {
+  passports.suggest();
   elements.stopList.replaceChildren();
   elements.emptyStops.hidden = stops.length > 0;
   elements.clearRoute.disabled = stops.length === 0;
   elements.resetAdjustments.hidden = shapingPoints.length === 0;
-  elements.mapInstructions.textContent = stops.length
-    ? "Tap the route to insert a stop · drag it to reshape · drag purple handles again"
-    : "Tap the map to add a route point";
+  if (!placePick) showMapInstructions();
 
   stops.forEach((stop, index) => {
     stop.marker.getElement().textContent = String(index + 1);
+    stop.marker.getElement().classList.toggle("is-fuel", stop.kind === "fuel");
     stop.marker
       .getElement()
       .setAttribute("aria-label", `Edit ${stop.name || `stop ${index + 1}`}`);
 
     const item = document.createElement("li");
-    item.className = "stop-card";
+    item.className = `stop-card${stop.kind === "fuel" ? " is-fuel" : ""}`;
     item.dataset.stopId = String(stop.id);
     item.innerHTML = `
       <button class="stop-number stop-drag-handle" type="button" data-drag-handle aria-label="Drag stop ${index + 1} to reorder" title="Drag to reorder">${index + 1}</button>
@@ -825,10 +960,11 @@ function renderStops() {
           </div>
         </div>
         <div class="stop-actions">
-          <button class="stop-action" type="button" data-action="up" ${index === 0 ? "disabled" : ""}>Move up</button>
-          <button class="stop-action" type="button" data-action="down" ${index === stops.length - 1 ? "disabled" : ""}>Move down</button>
-          <button class="stop-action" type="button" data-action="locate">Show</button>
-          <button class="stop-action" type="button" data-action="remove">Remove</button>
+          <button class="stop-action" type="button" data-action="up" aria-label="Move stop ${index + 1} up" ${index === 0 ? "disabled" : ""}>Up</button>
+          <button class="stop-action" type="button" data-action="down" aria-label="Move stop ${index + 1} down" ${index === stops.length - 1 ? "disabled" : ""}>Down</button>
+          <button class="stop-action" type="button" data-action="locate" aria-label="Show stop ${index + 1} on the map">Show</button>
+          <button class="stop-action" type="button" data-action="save" aria-label="Save stop ${index + 1} to your places">Save</button>
+          <button class="stop-action" type="button" data-action="remove" aria-label="Remove stop ${index + 1}">Remove</button>
         </div>
       </div>`;
     elements.stopList.append(item);
@@ -913,6 +1049,11 @@ function handleStopAction(event) {
       map.flyTo({ center: [stops[index].longitude, stops[index].latitude], zoom: 14 });
       focusStop(stops[index].id);
       return;
+    case "save": {
+      const { name, longitude, latitude } = stops[index];
+      placesPanel.startFrom({ name, longitude, latitude });
+      return;
+    }
     case "remove":
       recordRouteChange();
       clearShapingPoints();
@@ -1141,12 +1282,12 @@ function replaceWithCircularRide({
         ? {
             longitude: cafe.longitude,
             latitude: cafe.latitude,
-            name: `Suggested ${needs} · ${cafe.name}`,
+            name: `Suggested ${needs}: ${cafe.name}`,
           }
         : {
             longitude: target[0],
             latitude: target[1],
-            name: `Suggested ${needs} stop area · verify facilities`,
+            name: `Suggested ${needs} stop area (check facilities)`,
           },
     });
   }
@@ -1223,11 +1364,12 @@ function resetRouteAdjustments() {
 
 function routeStateSnapshot() {
   return {
-    stops: stops.map(({ id, longitude, latitude, name }) => ({
+    stops: stops.map(({ id, longitude, latitude, name, kind }) => ({
       id,
       longitude,
       latitude,
       name,
+      ...(kind ? { kind } : {}),
     })),
     shapingPoints: shapingPoints.map(
       ({ id, segmentStartId, longitude, latitude }) => ({
@@ -1437,19 +1579,23 @@ function routeReadyStatus(route) {
     "very-twisty": "Very-twisty-road bias",
   }[elements.routeStyle.value];
   if (curvePreference) preferenceNotes.push(curvePreference);
-  if (elements.avoidMotorways.checked) preferenceNotes.push("motorways excluded");
+  if (bikeMustAvoidMotorways()) preferenceNotes.push("motorways excluded for your bike");
+  else if (elements.avoidMotorways.checked) preferenceNotes.push("motorways excluded");
   if (elements.avoidMajorRoads.checked) preferenceNotes.push("major roads avoided");
   if (elements.avoidTolls.checked) preferenceNotes.push("tolls excluded");
   if (elements.avoidFerries.checked) preferenceNotes.push("ferries excluded");
+  const { roadSuitability, stayOnMainUrbanRoads } = bikePanel.profile();
   preferenceNotes.push(
-    elements.avoidUnsurfacedByways.checked
-      ? "unsurfaced byways avoided"
-      : "unsurfaced byways allowed",
+    roadSuitability === "gravelAdventureOk" ||
+      (roadSuitability !== "mainPavedRoads" && !elements.avoidUnsurfacedByways.checked)
+      ? "unsurfaced byways allowed"
+      : "unsurfaced byways avoided",
   );
+  if (stayOnMainUrbanRoads) preferenceNotes.push("side streets avoided in towns");
   const preferenceNote = preferenceNotes.length
     ? ` ${preferenceNotes.join(", ").replace(/^./, (letter) => letter.toUpperCase())} applied.`
     : "";
-  return `Road route ready.${preferenceNote} You can keep editing or download the GPX file.`;
+  return `Road route ready.${preferenceNote} Keep editing, or send it to the app.`;
 }
 
 /// The route character the rider has asked for.
@@ -1460,12 +1606,119 @@ function routeReadyStatus(route) {
 function routePreferences() {
   return {
     routeStyle: elements.routeStyle.value,
-    avoidMotorways: elements.avoidMotorways.checked,
+    avoidMotorways: elements.avoidMotorways.checked || bikeMustAvoidMotorways(),
     avoidMajorRoads: elements.avoidMajorRoads.checked,
     avoidTolls: elements.avoidTolls.checked,
     avoidFerries: elements.avoidFerries.checked,
     avoidUnsurfacedByways: elements.avoidUnsurfacedByways.checked,
+    ...bikeRoutingPreferences(bikePanel.profile()),
   };
+}
+
+function bikeMustAvoidMotorways() {
+  return (
+    mustAvoidMotorways(bikePanel.profile().displacementClass, null) ||
+    motorwayBanFor === stopSignature()
+  );
+}
+
+function stopSignature() {
+  return stops.map(({ longitude, latitude }) => `${longitude},${latitude}`).join(";");
+}
+
+/// The route as the rider drew it, leaving out the fuel stops a plan put
+/// there. Adding those must not throw away the plan they came from.
+function fuelRouteSignature(isPlanned) {
+  return JSON.stringify([
+    stops
+      .filter((stop) => stop.kind !== "fuel" || !isPlanned(stop))
+      .map(({ longitude, latitude }) => [longitude, latitude]),
+    shapingPoints.map(({ longitude, latitude }) => [longitude, latitude]),
+    routePreferenceElements.map((element) =>
+      element.type === "checkbox" ? element.checked : element.value,
+    ),
+    bikeRoutingPreferences(bikePanel.profile()),
+  ]);
+}
+
+/// Runs shortly after the line on the map settles, however it changed.
+function routeGeometryChanged() {
+  window.clearTimeout(routeChangeTimer);
+  routeChangeTimer = window.setTimeout(() => {
+    fuelPanel.routeChanged();
+    void updateRouteBrief();
+  }, 350);
+}
+
+async function updateRouteBrief() {
+  const coordinates = routeCoordinates;
+  if (coordinates.length < 2 && stops.length > 1) return; // Still routing.
+  let countries;
+  try {
+    countries = await bikePanel.showRoute(coordinates);
+  } catch {
+    return; // Planning still works without the country notes.
+  }
+  if (coordinates !== routeCoordinates || !routeAppliedPreferences) return;
+  const { displacementClass } = bikePanel.profile();
+  if (
+    !routePreferences().avoidMotorways &&
+    countries.some((code) => mustAvoidMotorways(displacementClass, code))
+  ) {
+    motorwayBanFor = stopSignature();
+    void routeStops(false, true);
+  }
+}
+
+function fuelStopAt(station) {
+  return stops.find((stop) => stop.kind === "fuel" && sameSite(stop, station));
+}
+
+/// Puts planned fuel stops where they fall along the route. The furthest goes
+/// in first, so the positions of the earlier ones stay valid.
+function addFuelStops(planned, { replace }) {
+  // Only stops an earlier plan added are replaced. A rider's own stay put.
+  const outdated = replace
+    ? stops.filter(
+        (stop, index) =>
+          index > 0 &&
+          index < stops.length - 1 &&
+          plannedFuelStopIds.has(stop.id) &&
+          !planned.some((station) => sameSite(stop, station)),
+      )
+    : [];
+  const missing = planned.filter((station) => !fuelStopAt(station));
+  if (!missing.length && !outdated.length) return;
+  if (stops.length - outdated.length + missing.length > MAX_STOPS) {
+    setStatus(`A route can contain up to ${MAX_STOPS} stops. Remove some first.`, true);
+    return;
+  }
+  recordRouteChange();
+  const controls = routingControls();
+  const placed = missing
+    .map((station) => ({
+      station,
+      control: controls[controlBefore(controls, routeCoordinates, station.alongKm * 1000)],
+    }))
+    .sort((first, second) => second.station.alongKm - first.station.alongKm);
+  for (const { station, control } of placed) {
+    const segmentStartId = control.kind === "stop" ? control.id : control.segmentStartId;
+    const index = stops.findIndex((stop) => stop.id === segmentStartId) + 1;
+    const following = shapesAfterControl(segmentStartId, control);
+    addStop({ ...station, kind: "fuel" }, index, false, false);
+    plannedFuelStopIds.add(stops[index].id);
+    for (const shape of following) shape.segmentStartId = stops[index].id;
+  }
+  for (const stop of outdated) {
+    const index = stops.indexOf(stop);
+    for (const shape of shapingPoints) {
+      if (shape.segmentStartId === stop.id) shape.segmentStartId = stops[index - 1].id;
+    }
+    stop.marker.remove();
+    stops.splice(index, 1);
+  }
+  renderStops();
+  void routeStops(false);
 }
 
 async function requestRoadRoute(controls, signal, { onStandardRoute } = {}) {
@@ -1608,13 +1861,22 @@ async function fetchRoutingResponse(url, signal) {
   }
 }
 
-function updateMapLines(draftControls = routingControls()) {
+function updateMapLines(draftControls) {
   if (!map.getSource("route-draft") || !map.getSource("road-route")) return;
-  const draft = draftControls.map((control) => [control.longitude, control.latitude]);
+  // The dashed line stands in until there is a road route, and while dragging.
+  const isPreview = draftControls !== undefined;
+  const draft =
+    isPreview || routeCoordinates.length < 2
+      ? (draftControls ?? routingControls()).map((control) => [
+          control.longitude,
+          control.latitude,
+        ])
+      : [];
   map.getSource("route-draft")?.setData(lineData(draft));
   map.getSource("road-route")?.setData(lineData(routeCoordinates));
   if (routeCoordinates !== crossingArrowRoute) {
     crossingArrowRoute = routeCoordinates;
+    routeGeometryChanged();
     const crossingArrows = routeSelfCrossingArrows(routeCoordinates).map(
       (arrow) => ({
         coordinate: arrow.coordinate,
@@ -1653,7 +1915,7 @@ function updateMarkerReview() {
   const suggestions = plan.points.filter(
     (point) => point.kind !== "muster-point",
   );
-  elements.markerReviewSummary.textContent = `Review marker positions · ${suggestions.length} active`;
+  elements.markerReviewSummary.textContent = `Review marker positions (${suggestions.length})`;
   elements.markerReviewList.replaceChildren(
     ...plan.points.map((point) =>
       markerReviewListItem(point, {
@@ -1792,13 +2054,14 @@ function updateDownloadState() {
     stops.length >= 2 &&
     routeCoordinates.length >= 2;
   elements.download.disabled = !routeIsReady;
+  elements.downloadClub.disabled = !routeIsReady;
   elements.createPlanCode.disabled =
     !routeIsReady || creatingPlanCode || !RELAY_API_URL;
   elements.emailPlan.disabled =
     !routeIsReady || creatingPlanCode || !RELAY_API_URL;
 }
 
-function downloadGpx() {
+function downloadGpx({ club = false } = {}) {
   try {
     const rideName = elements.rideName.value.trim();
     const gpx = buildGpx({
@@ -1808,17 +2071,19 @@ function downloadGpx() {
       createdAt: new Date(),
       preferences: routeAppliedPreferences,
       markerReview,
+      backupFuelStops: fuelPanel.gpxBackups(),
+      club,
     });
     const blob = new Blob([gpx], { type: "application/gpx+xml;charset=utf-8" });
     const url = URL.createObjectURL(blob);
     const link = document.createElement("a");
     link.href = url;
-    link.download = gpxFileName(rideName);
+    link.download = club ? clubGpxFileName(rideName) : gpxFileName(rideName);
     document.body.append(link);
     link.click();
     link.remove();
     URL.revokeObjectURL(url);
-    setStatus(`${link.download} downloaded and ready to import into the app.`);
+    setStatus(`${link.download} downloaded.`);
   } catch (error) {
     setStatus(error.message || "The GPX file could not be created.", true);
   }
@@ -1892,6 +2157,7 @@ async function loadPlanFromUrl() {
     });
     const parsed = parsePlanGpx(plan.gpx, plan.name);
     replaceRouteWithPlan(parsed);
+    draftLoaded = true;
     fitRoute();
     await routeStops(false, true);
     showPlanShareResult({
@@ -1942,6 +2208,7 @@ function parsePlanGpx(gpx, fallbackName) {
   }
 
   const parsedStops = pointElements("wpt")
+    .filter((node) => !node.getElementsByTagNameNS(TEC_GPX_NAMESPACE, "alert").length)
     .slice(0, MAX_STOPS)
     .map((node, index) => {
       const [longitude, latitude] = coordinateFrom(node);
@@ -1949,6 +2216,7 @@ function parsePlanGpx(gpx, fallbackName) {
         longitude,
         latitude,
         name: childText(node, "name") || `Stop ${index + 1}`,
+        ...(childText(node, "sym") === "Gas Station" ? { kind: "fuel" } : {}),
       };
     });
   if (parsedStops.length < 2) {
@@ -2023,6 +2291,7 @@ function replaceRouteWithPlan(plan) {
   stops = [];
   clearShapingPoints();
   routeCoordinates = plan.routeCoordinates;
+  routeAppliedPreferences = null;
   routeLegGeometries = [];
   routeManeuverList = [];
   markerReview = plan.markerReview || { rejected: [], added: [] };
@@ -2081,7 +2350,7 @@ function currentRouteSummary() {
       ? null
       : `Bend score: ${formatRouteBendScore(routeBendScoreValue)}`,
     stops.length
-      ? `Stops: ${stops.map((stop) => cleanPlaceName(stop.name)).join(" → ")}`
+      ? `Stops: ${stops.map((stop) => cleanPlaceName(stop.name)).join(", then ")}`
       : null,
   ]
     .filter(Boolean)
@@ -2096,7 +2365,7 @@ async function searchPlaces(event) {
     return;
   }
 
-  const catalogResults = searchBikerPlaces(query);
+  const catalogResults = [...placesPanel.search(query), ...searchBikerPlaces(query)];
   if (catalogResults.length > 0) {
     renderSearchResults(catalogResults);
     return;
@@ -2151,7 +2420,7 @@ function renderSearchResults(results) {
   const attribution = document.createElement("div");
   attribution.className = "search-attribution";
   attribution.innerHTML =
-    'General search uses <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">OpenStreetMap</a>. Biker venues are authorised from the <a href="https://www.google.com/maps/d/viewer?mid=1N4Oey1CiDFqn2vJuqrgnT4oQhTvyxqU" target="_blank" rel="noreferrer">Bike + Brew 2026 map</a> and checked against its <a href="https://ukbikercafes.co.uk/bike-and-brew-list/" target="_blank" rel="noreferrer">current directory</a>.';
+    'General search uses <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">OpenStreetMap</a>. Check opening hours before riding to a café.';
   elements.searchResults.append(attribution);
 }
 
@@ -2166,7 +2435,7 @@ function createPlaceResultButton(result, metric = "") {
   button.append(title, address);
   if (result.catalog) {
     const badge = document.createElement("small");
-    badge.textContent = bikerPlaceLabel(result);
+    badge.textContent = result.own ? "Your place" : bikerPlaceLabel(result);
     button.prepend(badge);
   }
   if (metric) {
@@ -2362,13 +2631,17 @@ function renderSearchMessage(message) {
 }
 
 function showBikerPlacePopup(feature) {
-  const place = BIKER_PLACES[Number(feature.properties.index)];
-  if (!place) return;
+  const place = passports.pins(elements.bikerLayerVisible.checked)
+    .find(p => bikerPlaceKey(p) === feature.properties.key);
+  if (place) showPlacePopup(place, bikerPlaceLabel(place), feature.geometry.coordinates);
+}
+
+function showPlacePopup(place, kind, coordinates) {
   bikerPlacePopup?.remove();
   const content = document.createElement("div");
   content.className = "biker-place-popup-content";
   const label = document.createElement("span");
-  label.textContent = bikerPlaceLabel(place);
+  label.textContent = kind;
   const title = document.createElement("strong");
   title.textContent = place.name;
   const address = document.createElement("p");
@@ -2387,27 +2660,36 @@ function showBikerPlacePopup(feature) {
     sourceLink.href = place.sourceUrl;
     sourceLink.target = "_blank";
     sourceLink.rel = "noreferrer";
-    sourceLink.textContent = "Check venue details";
+    sourceLink.textContent = place.category === "pass" ? "View on OpenStreetMap" : "Check venue details";
     content.append(sourceLink);
   }
-  content.append(addButton);
+  const day = passports.latest(place);
+  const visits = document.createElement("button");
+  visits.type = "button";
+  visits.textContent = day ? `✓ Visited ${day} · View visits` : "Log a visit";
+  visits.onclick = () => {
+    bikerPlacePopup?.remove();
+    passports.history(place);
+  };
+  content.append(visits);
+  if (!place.archived) content.append(addButton);
   bikerPlacePopup = new maplibregl.Popup({
     className: "biker-place-popup",
     offset: 12,
     maxWidth: "280px",
   })
-    .setLngLat(feature.geometry.coordinates)
+    .setLngLat(coordinates)
     .setDOMContent(content)
     .addTo(map);
 }
 
-function fitBikerPlaces() {
-  if (!map.getSource("biker-places")) return;
-  const bounds = BIKER_PLACES.reduce(
+function fitBikerPlaces(places = passports.pins(elements.bikerLayerVisible.checked)) {
+  if (!map.getSource("biker-places") || !places.length) return;
+  const bounds = places.reduce(
     (current, place) => current.extend([place.longitude, place.latitude]),
     new maplibregl.LngLatBounds(),
   );
-  map.fitBounds(bounds, { padding: 60, maxZoom: 8, duration: 700 });
+  map.fitBounds(bounds, { padding: 60, maxZoom: 13, duration: 700 });
 }
 
 function changeBikerLayerVisibility(event) {
@@ -2417,26 +2699,30 @@ function changeBikerLayerVisibility(event) {
   updateBikerLayerVisibility();
 }
 
-function updateBikerLayerVisibility() {
-  const visibility = elements.bikerLayerVisible.checked ? "visible" : "none";
-  elements.bikerLayerVisibleMenu.checked = elements.bikerLayerVisible.checked;
-  for (const layerId of [
-    "biker-place-clusters",
-    "biker-place-cluster-count",
-    "biker-place-dots",
-  ]) {
-    if (map.getLayer(layerId)) map.setLayoutProperty(layerId, "visibility", visibility);
+function updatePassportPins() {
+  const enabled = elements.bikerLayerVisible.checked;
+  const source = map.getSource("biker-places");
+  if (!source) return;
+  source.setData(bikerPlacesGeoJson(passports.pins(enabled), passports.latest));
+  map.getSource("own-places")?.setData(placesPanel.geoJson(passports.latest));
+  if (map.getLayer("own-place-dots")) {
+    map.setLayoutProperty("own-place-dots", "visibility", passports.focused ? "none" : "visible");
   }
-  if (visibility === "none") bikerPlacePopup?.remove();
+  bikerPlacePopup?.remove();
+}
+
+function updateBikerLayerVisibility() {
+  elements.bikerLayerVisibleMenu.checked = elements.bikerLayerVisible.checked;
+  updatePassportPins();
   scheduleDraftSave();
 }
 
 function bikerPlaceLabel(place) {
-  if (place.category === "start" || /car park/i.test(place.name)) return "Common start";
-  if (place.source === "Bike + Brew Passport 2026") return "Bike + Brew 2026";
-  return place.passportNumber
-    ? `Bike + Brew #${place.passportNumber}`
-    : "Biker café";
+  if (place.archived) return "Bike + Brew 2026 · May have closed";
+  if (place.category === "start") return "Meeting point";
+  if (place.category === "pass") return "Mountain pass";
+  if (place.own) return "Your place";
+  return "Biker café";
 }
 
 function scheduleDraftSave() {
@@ -2449,6 +2735,9 @@ function scheduleDraftSave() {
 
 function savePlannerDraft() {
   if (restoringDraft || routeDrag) return;
+  // The saved ride loads after the map. Until then an empty planner must not
+  // replace it.
+  if (!draftLoaded && !stops.length) return;
   try {
     localStorage.setItem(
       PLANNER_DRAFT_KEY,
@@ -2472,6 +2761,8 @@ function savePlannerDraft() {
 }
 
 function restorePlannerDraft() {
+  draftLoaded = true;
+  if (stops.length) return; // The rider started a new ride before the map loaded.
   let draft;
   try {
     const savedDraft = localStorage.getItem(PLANNER_DRAFT_KEY);
@@ -2539,14 +2830,34 @@ function restorePlannerDraft() {
   }
 }
 
-function clearSavedPlannerData() {
-  if (!window.confirm("Clear this saved route, preferences and cached place searches?")) {
+async function clearSavedPlannerData() {
+  if (
+    !window.confirm(
+      "Clear this route, your preferences, bike, fuel settings, saved places, passports, visits, photos and recent searches from this browser?",
+    )
+  ) {
     return;
   }
-  window.clearTimeout(draftSaveTimer);
   try {
-    localStorage.removeItem(PLANNER_DRAFT_KEY);
-    localStorage.removeItem(SEARCH_CACHE_KEY);
+    await passports.clear();
+  } catch {
+    if (!window.confirm("Could not access the visit journal. Clear the rest of the planner data anyway?")) {
+      return;
+    }
+  }
+  window.clearTimeout(draftSaveTimer);
+  // Leaving the page saves the draft, which would put back what was cleared.
+  window.removeEventListener("pagehide", savePlannerDraft);
+  try {
+    for (const key of [
+      PLANNER_DRAFT_KEY,
+      SEARCH_CACHE_KEY,
+      BIKE_PROFILE_KEY,
+      FUEL_SETTINGS_KEY,
+      CUSTOM_PLACES_KEY,
+    ]) {
+      localStorage.removeItem(key);
+    }
   } finally {
     window.location.reload();
   }
@@ -2900,7 +3211,7 @@ function showRouteAdjustmentPopup(shape) {
   const title = document.createElement("strong");
   title.textContent = "Route adjustment";
   const help = document.createElement("p");
-  help.textContent = "Drag the purple handle to reshape the route again.";
+  help.textContent = "Drag the handle to change the road again.";
   const removeButton = document.createElement("button");
   removeButton.type = "button";
   removeButton.textContent = "Remove adjustment";
@@ -3031,7 +3342,11 @@ function fitRoute() {
     (current, coordinate) => current.extend(coordinate),
     new maplibregl.LngLatBounds(routeCoordinates[0], routeCoordinates[0]),
   );
-  map.fitBounds(bounds, { padding: 70, maxZoom: 14, duration: 700 });
+  map.fitBounds(bounds, {
+    padding: { top: 70, right: 70, bottom: 100, left: 70 }, // Clears the map key.
+    maxZoom: 14,
+    duration: 700,
+  });
 }
 
 function focusStop(id) {
@@ -3061,7 +3376,7 @@ function installDiscoveryLayers() {
       type: "line",
       source: "discovery-lines",
       paint: {
-        "line-color": "#17202a",
+        "line-color": "#14231f",
         "line-width": 7,
         "line-opacity": 0.78,
       },
@@ -3112,7 +3427,7 @@ function installDiscoveryLayers() {
           DISCOVERY_CATEGORIES.good_biking_road.colour,
         ],
         "circle-radius": 6,
-        "circle-stroke-color": "#171823",
+        "circle-stroke-color": "#14231f",
         "circle-stroke-width": 2,
       },
     },
@@ -3127,7 +3442,7 @@ function installDiscoveryLayers() {
       paint: {
         "circle-color": DISCOVERY_CATEGORIES.mountain_pass.colour,
         "circle-radius": ["step", ["get", "point_count"], 14, 6, 18],
-        "circle-stroke-color": "#171823",
+        "circle-stroke-color": "#14231f",
         "circle-stroke-width": 3,
       },
     },
@@ -3139,7 +3454,12 @@ function installDiscoveryLayers() {
       type: "symbol",
       source: "discovery-passes",
       filter: ["has", "point_count"],
-      layout: { "text-field": ["get", "point_count_abbreviated"], "text-size": 11 },
+      layout: {
+        "text-field": ["get", "point_count_abbreviated"],
+        "text-font": ["Noto Sans Bold"],
+        "text-size": 11,
+        "text-allow-overlap": true,
+      },
       paint: { "text-color": "#ffffff" },
     },
     beforeRoute,
@@ -3153,7 +3473,7 @@ function installDiscoveryLayers() {
       paint: {
         "circle-color": DISCOVERY_CATEGORIES.mountain_pass.colour,
         "circle-radius": 7,
-        "circle-stroke-color": "#171823",
+        "circle-stroke-color": "#14231f",
         "circle-stroke-width": 3,
       },
     },
@@ -3346,7 +3666,7 @@ function showDiscoveryPopup(feature, clickedLocation, { hover = false } = {}) {
     properties.confidence ? `${properties.confidence} confidence` : null,
     properties.lastVerified ? `checked ${properties.lastVerified}` : null,
   ].filter(Boolean);
-  detail.textContent = details.join(" · ");
+  detail.textContent = details.join(", ");
   const roadFacts = discoveryFactsElement(facts);
   const warning = document.createElement("p");
   warning.className = "discovery-warning";
@@ -3486,7 +3806,7 @@ function pickSuggestionLocation() {
 function updateSuggestionLocation() {
   elements.suggestionLocation.textContent =
     suggestionGeometry?.type === "LineString"
-      ? `Road-following segment · ${suggestionGeometry.coordinates.length} trace points`
+      ? `Road section with ${suggestionGeometry.coordinates.length} trace points`
       : suggestionCoordinate
         ? `${suggestionCoordinate[1].toFixed(5)}, ${suggestionCoordinate[0].toFixed(5)}`
         : "No point or road segment selected";
@@ -3528,7 +3848,7 @@ async function selectSuggestionMapLocation(lngLat) {
   if (!suggestionSegmentStart) {
     suggestionSegmentStart = coordinate;
     elements.mapInstructions.textContent =
-      "Now tap the end of this road section · Esc to cancel";
+      "Now tap the end of this road section. Press Esc to cancel.";
     return;
   }
   elements.mapInstructions.textContent = "Matching your selected section to roads…";
@@ -3962,11 +4282,14 @@ function parseGpxPoints(gpx, tagName) {
       throw new Error("The GPX file contains an invalid map position.");
     }
     const inner = match[2] || "";
+    // Backup fuel and alert pins are notes on the route, never stops.
+    if (/<tec:alert\b/i.test(inner)) continue;
     const nameMatch = inner.match(/<name\b[^>]*>([\s\S]*?)<\/name>/i);
     points.push({
       longitude,
       latitude,
       name: decodeXmlEntities(nameMatch?.[1] || "").trim(),
+      ...(/<sym\b[^>]*>\s*Gas Station\s*<\/sym>/i.test(inner) ? { kind: "fuel" } : {}),
     });
   }
   return points;
@@ -3991,6 +4314,7 @@ function parseImportedGpx(gpx, fallbackName = "Imported ride") {
     longitude: point.longitude,
     latitude: point.latitude,
     name: point.name || `Stop ${index + 1}`,
+    ...(point.kind ? { kind: point.kind } : {}),
   }));
   if (stops.length < 2 && routePoints.length >= 2) {
     stops = routePoints.slice(0, MAX_STOPS).map((point, index) => ({
@@ -4024,6 +4348,8 @@ function parseImportedGpx(gpx, fallbackName = "Imported ride") {
     name,
     stops,
     routeCoordinates: linePoints.map((point) => [point.longitude, point.latitude]),
+    // More route points than stops means the file spells out the road itself.
+    hasRoadLine: trackPoints.length >= 2 || routePoints.length > MAX_STOPS,
     markerReview: { rejected: [], added: [] },
   };
 }
@@ -4040,12 +4366,12 @@ async function importGpxFile() {
       return;
     }
     replaceRouteWithPlan(plan);
-    if (plan.routeCoordinates.length >= 2) {
-      fitRoute();
+    if (plan.routeCoordinates.length >= 2) fitRoute();
+    if (plan.hasRoadLine) {
       setStatus(`Imported ${file.name}.`);
     } else {
+      // Route points alone are joined by straight lines, so find the roads.
       await routeStops();
-      setStatus(`Imported ${file.name}.`);
     }
   } catch (error) {
     setStatus(error.message || "The GPX file could not be imported.", true);

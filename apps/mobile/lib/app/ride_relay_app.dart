@@ -24,11 +24,15 @@ import '../controllers/spoken_guidance_controller.dart';
 import '../controllers/test_control_controller.dart';
 import '../domain/recorded_route_store.dart';
 import '../features/home/home_screen.dart';
+import '../l10n/generated/app_localizations.dart';
+import '../l10n/l10n_extensions.dart';
 import 'ride_invitation_link_gate.dart';
 import 'tec_theme.dart';
 import '../features/onboarding/onboarding_screen.dart';
 import '../features/ride/active_ride_shell.dart';
 import '../internet/plan_directory.dart';
+import '../services/app_locale_service.dart';
+import '../services/navigation_language.dart';
 import '../services/ride_screen_awake.dart';
 import '../services/test_control_registry.dart';
 
@@ -57,6 +61,7 @@ class RideRelayApp extends StatelessWidget {
     this.spokenGuidance,
     this.rideDiagnostics,
     this.updateGate,
+    this.localeService,
     this.screenWakeLock = const WakelockPlusScreenWakeLock(),
     this.screenWakeReassertInterval = const Duration(seconds: 15),
     this.enableNativeServices = true,
@@ -101,6 +106,10 @@ class RideRelayApp extends StatelessWidget {
   /// Asks the ride service whether this build is still supported (#37). Null in
   /// tests that do not exercise it; null never means "supported".
   final AppUpdateGateController? updateGate;
+
+  /// Controls the active UI and navigation language. Defaults to
+  /// [AppLocaleService.shared] so Settings changes take effect live.
+  final AppLocaleService? localeService;
 
   final bool enableNativeServices;
 
@@ -267,21 +276,36 @@ class RideRelayApp extends StatelessWidget {
       },
     );
     final links = rideInvitationLinks;
+    final activeLocaleService = localeService ?? AppLocaleService.shared;
 
-    return MaterialApp(
-      title: 'Tail End Charlie',
-      debugShowCheckedModeBanner: false,
-      theme: tecTheme(),
-      home: links == null
-          ? rideSurface
-          : RideInvitationLinkGate(
-              links: links,
-              rideController: controller,
-              rideCodePreference: rideCodePreference,
-              riderProfile: riderProfile,
-              ready: restorationComplete,
-              child: rideSurface,
-            ),
+    return AnimatedBuilder(
+      animation: activeLocaleService,
+      builder: (context, _) => MaterialApp(
+        title: 'Tail End Charlie',
+        onGenerateTitle: (context) => context.l10n.appTitle,
+        debugShowCheckedModeBanner: false,
+        theme: tecTheme(),
+        locale: activeLocaleService.overrideLocale,
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        localeResolutionCallback: (deviceLocale, _) {
+          final resolved = activeLocaleService.resolve(
+            deviceLocale ?? const Locale('en', 'GB'),
+          );
+          NavigationLanguage.currentLocale = resolved;
+          return resolved;
+        },
+        home: links == null
+            ? rideSurface
+            : RideInvitationLinkGate(
+                links: links,
+                rideController: controller,
+                rideCodePreference: rideCodePreference,
+                riderProfile: riderProfile,
+                ready: restorationComplete,
+                child: rideSurface,
+              ),
+      ),
     );
   }
 }
@@ -295,7 +319,8 @@ class _RideRestoreGate extends StatefulWidget {
   State<_RideRestoreGate> createState() => _RideRestoreGateState();
 }
 
-class _RideRestoreGateState extends State<_RideRestoreGate> {
+class _RideRestoreGateState extends State<_RideRestoreGate>
+    with WidgetsBindingObserver {
   late final RideScreenAwakeCoordinator _screenAwake;
   Timer? _fallbackTimer;
   bool _restorationComplete = false;
@@ -305,9 +330,25 @@ class _RideRestoreGateState extends State<_RideRestoreGate> {
   bool _openJoinGroup = false;
   bool _showRecoveredRideChoice = false;
 
+  AppLocaleService get _localeService =>
+      widget.app.localeService ?? AppLocaleService.shared;
+
+  void _publishNavigationLocale(Locale locale) {
+    NavigationLanguage.currentLocale = locale;
+  }
+
+  void _syncNavigationLocale() {
+    _publishNavigationLocale(
+      _localeService.resolve(WidgetsBinding.instance.platformDispatcher.locale),
+    );
+  }
+
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _localeService.onResolvedLocaleChanged = _publishNavigationLocale;
+    _syncNavigationLocale();
     // Started here rather than in the ride shell so the display stays on
     // wherever the app is: the home map, the pre-ride shell, free roam and the
     // sheets, not only inside a started ride (#607).
@@ -327,7 +368,29 @@ class _RideRestoreGateState extends State<_RideRestoreGate> {
   }
 
   @override
+  void didUpdateWidget(covariant _RideRestoreGate oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final oldService = oldWidget.app.localeService ?? AppLocaleService.shared;
+    if (oldService != _localeService) {
+      if (oldService.onResolvedLocaleChanged == _publishNavigationLocale) {
+        oldService.onResolvedLocaleChanged = null;
+      }
+      _localeService.onResolvedLocaleChanged = _publishNavigationLocale;
+      _syncNavigationLocale();
+    }
+  }
+
+  @override
+  void didChangeLocales(List<Locale>? locales) {
+    _syncNavigationLocale();
+  }
+
+  @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    if (_localeService.onResolvedLocaleChanged == _publishNavigationLocale) {
+      _localeService.onResolvedLocaleChanged = null;
+    }
     _fallbackTimer?.cancel();
     unawaited(_screenAwake.stop());
     super.dispose();

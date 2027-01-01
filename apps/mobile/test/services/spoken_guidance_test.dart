@@ -1,9 +1,12 @@
 import 'dart:async';
+import 'dart:ui' show Locale;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_tts/flutter_tts.dart';
+import 'package:ride_relay/controllers/spoken_guidance_controller.dart';
 import 'package:ride_relay/services/intercom_audio_policy.dart';
+import 'package:ride_relay/services/navigation_language.dart';
 import 'package:ride_relay/services/spoken_audio_mode.dart';
 import 'package:ride_relay/services/spoken_guidance.dart';
 import 'package:ride_relay/services/spoken_guidance_audio_focus.dart';
@@ -343,6 +346,119 @@ void main() {
     ]);
     expect(voices.single.label, 'Daniel · en-GB · Enhanced');
   });
+
+  test('the active language and exact region rank ahead of English', () async {
+    final voices = await loadSpokenGuidanceVoices(
+      _VoiceListTts(),
+      const Locale('fr', 'CA'),
+    );
+    expect(voices.map((voice) => voice.name), ['Chantal', 'Thomas', 'Daniel']);
+    expect(voices.first.isRecommended, isTrue);
+    final byRegion = await loadSpokenGuidanceVoices(
+      _VoiceListTts(),
+      const Locale('fr'),
+    );
+    expect(byRegion.map((voice) => voice.name), [
+      'Thomas',
+      'Chantal',
+      'Daniel',
+    ]);
+  });
+
+  test(
+    'a native voice overrides Daniel until the language changes back',
+    () async {
+      final original = NavigationLanguage.currentLocale;
+      addTearDown(() => NavigationLanguage.currentLocale = original);
+      const daniel = SpokenGuidanceController.preferredDefaultVoice;
+      final tts = _VoiceRecordingTts(
+        installed: [
+          daniel.platformArguments,
+          {'name': 'Thomas', 'locale': 'fr-FR'},
+          {'name': 'Kyoko', 'locale': 'ja-JP'},
+        ],
+      );
+      final engine = FlutterTtsSpokenGuidanceEngine(
+        tts: tts,
+        voiceProvider: () => daniel,
+      );
+      NavigationLanguage.currentLocale = const Locale('fr');
+      await engine.configure();
+      await engine.speak('Dans 180 m, tournez à droite.');
+      await engine.speak('Continuez sur 2 km.');
+      NavigationLanguage.currentLocale = const Locale('ja');
+      await engine.speak('右に曲がってください。');
+      NavigationLanguage.currentLocale = const Locale('en', 'GB');
+      await engine.speak('Turn in 2 km.');
+      expect(tts.voices.map((v) => v['name']), ['Thomas', 'Kyoko', 'Daniel']);
+      expect(tts.catalogueReads, 2);
+      expect(tts.spoken, [
+        'Dans 180 m, tournez à droite.',
+        'Continuez sur 2 km.',
+        '右に曲がってください。',
+        'Turn in 2 kilometres.',
+      ]);
+    },
+  );
+
+  test('a saved native voice wins over automatic regional selection', () async {
+    const chosen = SpokenGuidanceVoice(name: 'Chantal', locale: 'fr-CA');
+    final tts = _VoiceRecordingTts();
+    final engine = FlutterTtsSpokenGuidanceEngine(
+      tts: tts,
+      preferredLocale: const Locale('fr'),
+      voiceProvider: () => chosen,
+    );
+    await engine.speak('Dans 151 m, tournez à droite.');
+    expect(tts.voices, [chosen.platformArguments]);
+    expect(tts.catalogueReads, 0);
+    expect(tts.spoken.single, 'Dans 151 m, tournez à droite.');
+  });
+
+  test(
+    'a missing voice falls through the native tags before English',
+    () async {
+      final tts = _VoiceRecordingTts(
+        voiceResult: 0,
+        languages: {'ar', 'en-GB'},
+      );
+      var locale = const Locale('ar', 'AE');
+      final engine = FlutterTtsSpokenGuidanceEngine(
+        tts: tts,
+        languageLocaleProvider: () => locale,
+        voiceProvider: () =>
+            const SpokenGuidanceVoice(name: 'Removed', locale: 'ar-AE'),
+      );
+      await engine.speak('انعطف يمينًا.');
+      expect(tts.requestedLanguages, ['ar-AE', 'ar']);
+      locale = const Locale('de');
+      await engine.speak('Rechts abbiegen.');
+      expect(tts.requestedLanguages, ['ar-AE', 'ar', 'de-DE', 'de', 'en-GB']);
+      expect(tts.spoken, ['انعطف يمينًا.', 'Rechts abbiegen.']);
+    },
+  );
+
+  test(
+    'the controller previews a native phrase and retains a saved voice',
+    () async {
+      final original = NavigationLanguage.currentLocale;
+      addTearDown(() => NavigationLanguage.currentLocale = original);
+      NavigationLanguage.currentLocale = const Locale('fr');
+      final controller = SpokenGuidanceController.inMemory(
+        engine: () => engine,
+        voice: SpokenGuidanceController.preferredDefaultVoice,
+      );
+      addTearDown(controller.dispose);
+      expect(controller.voice, isNull);
+      const native = SpokenGuidanceVoice(name: 'Thomas', locale: 'fr-FR');
+      await controller.setVoiceAndPreview(native);
+      expect(engine.spoken, ['Tournez à droite.']);
+      NavigationLanguage.currentLocale = const Locale('en');
+      expect(controller.voice, isNull);
+      NavigationLanguage.currentLocale = const Locale('fr');
+      expect(controller.voice, native);
+    },
+  );
 
   test('Daniel and natural British voices sort ahead of novelty voices', () {
     final voices = [
@@ -770,12 +886,37 @@ class _VoiceListTts extends FlutterTts {
       'gender': 'male',
     },
     {'name': 'Thomas', 'locale': 'fr-FR', 'identifier': 'thomas'},
+    {'name': 'Chantal', 'locale': 'fr_CA'},
+    {'name': 'Kyoko', 'locale': 'ja-JP'},
+    {'name': 'Unrelated', 'locale': 'eng'},
     {'name': '', 'locale': 'en-US'},
   ];
 }
 
 class _VoiceRecordingTts extends FlutterTts {
-  _VoiceRecordingTts({this.voiceResult = 1, this.speakResult = 1});
+  _VoiceRecordingTts({
+    this.voiceResult = 1,
+    this.speakResult = 1,
+    this.installed = const [],
+    this.languages = const {'en-GB'},
+  });
+
+  final List<Map<String, String>> installed;
+  final Set<String> languages;
+  final requestedLanguages = <String>[];
+  int catalogueReads = 0;
+
+  @override
+  Future<dynamic> get getVoices async {
+    catalogueReads++;
+    return installed;
+  }
+
+  @override
+  Future<dynamic> setLanguage(String language) async {
+    requestedLanguages.add(language);
+    return languages.contains(language) ? 1 : 0;
+  }
 
   final int voiceResult;
   final int speakResult;

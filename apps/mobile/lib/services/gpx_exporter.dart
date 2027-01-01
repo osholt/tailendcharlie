@@ -52,6 +52,49 @@ class GpxAlertWaypoint {
   final String description;
 }
 
+/// A human-readable note on the primary survives route storage, road replans
+/// and GPX round trips. Only primary stops belong in ImportedRoute.waypoints.
+const _backupPrefix = 'Contingency backup fuel stop — ';
+
+RouteWaypoint withFuelBackup(RouteWaypoint primary, RouteWaypoint backup) {
+  final point = backup.point;
+  final name = (backup.name ?? 'Fuel station').replaceAll(
+    RegExp(r'[\r\n]+'),
+    ' ',
+  );
+  return RouteWaypoint(
+    point: primary.point,
+    name: primary.name,
+    symbol: primary.symbol,
+    description:
+        '${primary.description ?? 'Fuel station'} · '
+        '$_backupPrefix$name (${point.latitude.toStringAsFixed(6)}, '
+        '${point.longitude.toStringAsFixed(6)})',
+  );
+}
+
+RouteWaypoint? fuelBackupFor(RouteWaypoint primary) {
+  if (primary.symbol != 'Gas Station') return null;
+  final note = primary.description ?? '';
+  final offset = note.indexOf(_backupPrefix);
+  if (offset < 0) return null;
+  final match = RegExp(
+    r'^(.+) \((-?[\d.]+), (-?[\d.]+)\)$',
+  ).firstMatch(note.substring(offset + _backupPrefix.length));
+  if (match == null) return null;
+  final lat = double.tryParse(match[2]!);
+  final lon = double.tryParse(match[3]!);
+  if (lat == null || lon == null || lat.abs() > 90 || lon.abs() > 180) {
+    return null;
+  }
+  return RouteWaypoint(
+    point: GeoPoint(latitude: lat, longitude: lon),
+    name: match[1],
+    symbol: 'Gas Station',
+    description: 'Alternative to ${primary.name ?? 'planned stop'}',
+  );
+}
+
 class GpxExporter {
   const GpxExporter();
 
@@ -61,6 +104,7 @@ class GpxExporter {
   String export(
     ImportedRoute route, {
     List<GpxAlertWaypoint> alerts = const [],
+    List<RouteWaypoint> contingencyFuelWaypoints = const [],
     GpxExportProfile profile = GpxExportProfile.standard,
     int maxRoutePoints = defaultClubMaxRoutePoints,
   }) {
@@ -69,8 +113,10 @@ class GpxExporter {
         route,
         maxRoutePoints: maxRoutePoints,
         alerts: alerts,
+        contingencyFuelWaypoints: contingencyFuelWaypoints,
       );
     }
+    final backups = _backups(route, contingencyFuelWaypoints);
     final builder = XmlBuilder();
     builder.processing('xml', 'version="1.0" encoding="UTF-8"');
     builder.element(
@@ -81,12 +127,14 @@ class GpxExporter {
         'xmlns': 'http://www.topografix.com/GPX/1/1',
         if (route.preferences != null ||
             route.markerReview.isNotEmpty ||
-            alerts.isNotEmpty)
+            alerts.isNotEmpty ||
+            backups.isNotEmpty)
           'xmlns:tec': gpxTecNamespace,
       },
       nest: () {
         _writeMetadata(builder, route, description: route.description);
         _writeWaypoints(builder, route.waypoints);
+        _writeWaypoints(builder, backups, backup: true);
         _writeAlerts(builder, alerts);
         for (final path in route.paths) {
           switch (path.kind) {
@@ -147,6 +195,7 @@ class GpxExporter {
     ImportedRoute route, {
     int maxRoutePoints = defaultClubMaxRoutePoints,
     List<GpxAlertWaypoint> alerts = const [],
+    List<RouteWaypoint> contingencyFuelWaypoints = const [],
   }) {
     if (maxRoutePoints < 2) {
       throw ArgumentError.value(
@@ -170,6 +219,7 @@ class GpxExporter {
         ? clubGpxExportDescription
         : '$existingDescription · $clubGpxExportDescription';
 
+    final backups = _backups(route, contingencyFuelWaypoints);
     final builder = XmlBuilder();
     builder.processing('xml', 'version="1.0" encoding="UTF-8"');
     builder.element(
@@ -180,12 +230,14 @@ class GpxExporter {
         'xmlns': 'http://www.topografix.com/GPX/1/1',
         if (route.preferences != null ||
             route.markerReview.isNotEmpty ||
-            alerts.isNotEmpty)
+            alerts.isNotEmpty ||
+            backups.isNotEmpty)
           'xmlns:tec': gpxTecNamespace,
       },
       nest: () {
         _writeMetadata(builder, route, description: description);
         _writeWaypoints(builder, route.waypoints);
+        _writeWaypoints(builder, backups, backup: true);
         _writeAlerts(builder, alerts);
         if (routePoints.isNotEmpty) {
           builder.element(
@@ -312,10 +364,34 @@ class GpxExporter {
     );
   }
 
+  static List<RouteWaypoint> _backups(
+    ImportedRoute route,
+    List<RouteWaypoint> extra,
+  ) {
+    String key(RouteWaypoint w) =>
+        '${w.point.latitude.toStringAsFixed(6)},${w.point.longitude.toStringAsFixed(6)}';
+    final seen = route.waypoints.map(key).toSet();
+    return [
+      for (final waypoint in [
+        ...extra,
+        ...route.waypoints.map(fuelBackupFor).nonNulls,
+      ])
+        if (seen.add(key(waypoint)))
+          RouteWaypoint(
+            name: waypoint.name ?? 'Backup fuel',
+            point: waypoint.point,
+            description:
+                '$_backupPrefix${waypoint.description ?? waypoint.name ?? 'Optional stop'}',
+            symbol: 'Gas Station',
+          ),
+    ];
+  }
+
   static void _writeWaypoints(
     XmlBuilder builder,
-    List<RouteWaypoint> waypoints,
-  ) {
+    List<RouteWaypoint> waypoints, {
+    bool backup = false,
+  }) {
     for (final waypoint in waypoints) {
       builder.element(
         'wpt',
@@ -330,6 +406,16 @@ class GpxExporter {
           }
           if (waypoint.symbol case final symbol?) {
             builder.element('sym', nest: symbol);
+          }
+          if (backup) {
+            // Older TEC readers already know to skip these non-routing pins.
+            builder.element(
+              'extensions',
+              nest: () => builder.element(
+                'tec:$gpxAlertMarkerElement',
+                attributes: {'kind': 'contingency-fuel'},
+              ),
+            );
           }
         },
       );

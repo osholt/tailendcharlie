@@ -14,39 +14,65 @@ class SettingsGroup extends StatelessWidget {
     required this.title,
     required this.children,
     this.surfaceColor = TecColors.surface1,
+    this.disclosureIcon,
+    this.summary,
   });
 
   final String title;
   final List<Widget> children;
   final Color surfaceColor;
 
+  /// Specialist controls open in place. The summary can keep a sharing
+  /// choice or other important state readable while the group is closed.
+  final IconData? disclosureIcon;
+  final String? summary;
+
   @override
-  Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.only(bottom: 24),
-    child: Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        SettingsGroupTitle(title),
-        Material(
-          color: surfaceColor,
-          borderRadius: BorderRadius.circular(TecRadius.card),
-          clipBehavior: Clip.antiAlias,
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
-            // The card has the inset, so a row's icon lines up with the words
-            // and fields above and below it.
-            child: ListTileTheme.merge(
-              contentPadding: EdgeInsets.zero,
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: children,
-              ),
-            ),
+  Widget build(BuildContext context) {
+    final contents = ListTileTheme.merge(
+      contentPadding: EdgeInsets.zero,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: children,
+      ),
+    );
+    final icon = disclosureIcon;
+    return Padding(
+      padding: EdgeInsets.only(bottom: icon == null ? 24 : 12),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (icon == null) SettingsGroupTitle(title),
+          Material(
+            color: surfaceColor,
+            borderRadius: BorderRadius.circular(TecRadius.card),
+            clipBehavior: Clip.antiAlias,
+            child: icon == null
+                ? Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
+                    child: contents,
+                  )
+                : ExpansionTile(
+                    leading: Icon(icon),
+                    title: Text(
+                      title,
+                      style: Theme.of(context).textTheme.titleMedium,
+                    ),
+                    subtitle: summary == null ? null : Text(summary!),
+                    tilePadding: const EdgeInsets.symmetric(
+                      horizontal: 16,
+                      vertical: 4,
+                    ),
+                    childrenPadding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
+                    shape: const Border(),
+                    collapsedShape: const Border(),
+                    children: [contents],
+                  ),
           ),
-        ),
-      ],
-    ),
-  );
+        ],
+      ),
+    );
+  }
 }
 
 /// The name of a [SettingsGroup], or of a run of cards that need the same one.

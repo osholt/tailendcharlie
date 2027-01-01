@@ -9,7 +9,7 @@ import {
   remainingLabel,
   rideStatusLabel,
   describeAssistance,
-} from "./observer-core.mjs";
+} from "./observer-core.mjs?v=8c0a2273";
 
 const CONFIGURED_API_URL = document
   .querySelector('meta[name="tec-observer-api"]')

@@ -25,6 +25,8 @@ import '../../domain/map_style_mode.dart';
 import '../../domain/ride_role.dart';
 import '../../domain/riding_display_size.dart';
 import '../../domain/rider_color.dart';
+import '../../l10n/l10n_extensions.dart';
+import '../../services/app_locale_service.dart';
 import '../../services/basemap_configuration.dart';
 import '../../services/build_identity.dart';
 import '../../services/natural_voice_pack.dart';
@@ -57,6 +59,7 @@ class UnitSettingsSheet extends StatelessWidget {
     this.rideDiagnostics,
     this.globalRideHeatmap,
     this.completedRideStore,
+    this.localeService,
     this.embedded = false,
     this.showTitle = true,
   });
@@ -92,6 +95,7 @@ class UnitSettingsSheet extends StatelessWidget {
   final RideDiagnosticsController? rideDiagnostics;
   final GlobalRideHeatmapController? globalRideHeatmap;
   final CompletedRideStore? completedRideStore;
+  final AppLocaleService? localeService;
 
   /// Present only in a build carrying the test-control define. Null everywhere
   /// else, and [TestControlSection] renders nothing when the define is absent,
@@ -124,10 +128,11 @@ class UnitSettingsSheet extends StatelessWidget {
     RideDiagnosticsController? rideDiagnostics,
     GlobalRideHeatmapController? globalRideHeatmap,
     CompletedRideStore? completedRideStore,
+    AppLocaleService? localeService,
   }) => Navigator.of(context).push<void>(
     MaterialPageRoute(
-      builder: (_) => Scaffold(
-        appBar: AppBar(title: const Text('Settings')),
+      builder: (routeContext) => Scaffold(
+        appBar: AppBar(title: Text(routeContext.l10n.settingsTitle)),
         body: UnitSettingsSheet(
           embedded: true,
           showTitle: false,
@@ -147,495 +152,542 @@ class UnitSettingsSheet extends StatelessWidget {
           rideDiagnostics: rideDiagnostics,
           globalRideHeatmap: globalRideHeatmap,
           completedRideStore: completedRideStore,
+          localeService: localeService,
         ),
       ),
     ),
   );
 
   @override
-  Widget build(BuildContext context) => AnimatedBuilder(
-    animation: Listenable.merge([
-      controller,
-      mapStyleMode,
-      riderProfile,
-      speedLimitDisplay,
-      ?routeProgressDisplay,
-      ?miniMapDisplay,
-      ?speedAdaptiveZoom,
-      ?globalRideHeatmap,
-    ]),
-    builder: (context, _) => SafeArea(
-      top: false,
-      child: SingleChildScrollView(
-        padding: const EdgeInsets.fromLTRB(16, 12, 16, 28),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            if (showTitle)
-              Padding(
-                padding: const EdgeInsets.only(left: 4, bottom: 16),
-                child: Text(
-                  'Settings',
-                  style: Theme.of(context).textTheme.headlineSmall,
-                ),
-              ),
-            SettingsGroup(
-              title: 'You',
+  Widget build(BuildContext context) {
+    final activeLocaleService = localeService ?? AppLocaleService.shared;
+    return AnimatedBuilder(
+      animation: Listenable.merge([
+        controller,
+        mapStyleMode,
+        riderProfile,
+        speedLimitDisplay,
+        activeLocaleService,
+        ?routeProgressDisplay,
+        ?miniMapDisplay,
+        ?speedAdaptiveZoom,
+        ?globalRideHeatmap,
+      ]),
+      builder: (context, _) {
+        final l10n = context.l10n;
+        final selectedLanguage = activeLocaleService.selectedLanguage;
+        return SafeArea(
+          top: false,
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 28),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                ListTile(
-                  key: const Key('open-rider-profile'),
-                  contentPadding: EdgeInsets.zero,
-                  leading: const Icon(Icons.two_wheeler),
-                  title: Text(
-                    riderProfile.displayName.isEmpty
-                        ? 'Set up rider profile'
-                        : riderProfile.displayName,
-                  ),
-                  subtitle: Text(
-                    '${riderProfile.riderSymbol.label(riderProfile.displayName, riderProfile.motorcycleStyle)} · ${riderProfile.riderColor.label}',
-                  ),
-                  trailing: const Icon(Icons.chevron_right),
-                  onTap: () {
-                    final appContext = Navigator.of(
-                      context,
-                      rootNavigator: true,
-                    ).context;
-                    unawaited(
-                      RiderProfileSheet.show(
-                        appContext,
-                        riderProfile,
-                        currentRideActive: currentRideActive,
-                      ),
-                    );
-                  },
-                ),
-              ],
-            ),
-            SettingsGroup(
-              title: 'Riding screen',
-              children: [
-                const SettingsLabel('Riding display size'),
-                SegmentedButton<RidingDisplaySize>(
-                  key: const Key('riding-display-size'),
-                  showSelectedIcon: false,
-                  segments: [
-                    for (final size in RidingDisplaySize.values)
-                      ButtonSegment(value: size, label: Text(size.label)),
-                  ],
-                  selected: {mapStyleMode.ridingDisplaySize},
-                  onSelectionChanged: (sizes) => unawaited(
-                    mapStyleMode.setRidingDisplaySize(sizes.single),
-                  ),
-                ),
-                const SettingsNote(
-                  'Larger turn arrows, directions and distances.',
-                ),
-                const SizedBox(height: 12),
-                SwitchListTile(
-                  key: const Key('posted-speed-limit-toggle'),
-                  contentPadding: EdgeInsets.zero,
-                  value: speedLimitDisplay.enabled,
-                  onChanged: speedLimitDisplay.setEnabled,
-                  title: const Text('Show mapped speed limit'),
-                  subtitle: const Text(
-                    'Mapped limits in local road units. Roadside signs always apply.',
-                  ),
-                ),
-                if (speedAdaptiveZoom case final speedZoom?) ...[
-                  const SizedBox(height: 8),
-                  SwitchListTile(
-                    key: const Key('speed-adaptive-zoom-toggle'),
-                    contentPadding: EdgeInsets.zero,
-                    value: speedZoom.enabled,
-                    onChanged: speedZoom.setEnabled,
-                    title: const Text('Zoom the map with speed'),
-                    subtitle: const Text(
-                      'While the map follows you: closer around town, further out '
-                      'on faster roads.',
+                if (showTitle)
+                  Padding(
+                    padding: const EdgeInsets.only(left: 4, bottom: 16),
+                    child: Text(
+                      l10n.settingsTitle,
+                      style: Theme.of(context).textTheme.headlineSmall,
                     ),
                   ),
-                ],
-                if (routeProgressDisplay case final progressDisplay?) ...[
-                  const SizedBox(height: 8),
-                  SwitchListTile(
-                    key: const Key('route-progress-display-toggle'),
-                    contentPadding: EdgeInsets.zero,
-                    value: progressDisplay.enabled,
-                    onChanged: progressDisplay.setEnabled,
-                    title: const Text('Show route time and distance'),
-                    subtitle: const Text(
-                      'Distance remaining, arrival time and the next stop. Uses the '
-                      'route estimate with suitable ride history when available.',
-                    ),
-                  ),
-                ],
-                if (miniMapDisplay case final miniMap?) ...[
-                  const SizedBox(height: 8),
-                  SwitchListTile(
-                    key: const Key('mini-map-display-toggle'),
-                    contentPadding: EdgeInsets.zero,
-                    value: miniMap.visibleFor(miniMapRole),
-                    onChanged: miniMap.setVisible,
-                    title: const Text('Show the group mini-map'),
-                    subtitle: Text(
-                      miniMap.hasExplicitChoice
-                          ? 'A map of the whole group beside the ride controls. '
-                                'Your choice, whatever your role.'
-                          : 'A map of the whole group beside the ride controls. '
-                                'On for the leader and Tail End Charlie, off for '
-                                'other riders.',
-                    ),
-                  ),
-                  if (miniMap.hasExplicitChoice)
-                    OutlinedButton(
-                      key: const Key('mini-map-display-use-role-default'),
-                      onPressed: () => unawaited(miniMap.useRoleDefault()),
-                      child: const Text('Use the default for my role'),
-                    ),
-                ],
-              ],
-            ),
-            if (spokenGuidance case final spoken?)
-              SettingsGroup(
-                title: 'Spoken guidance',
-                children: [
-                  AnimatedBuilder(
-                    animation: spoken,
-                    builder: (context, _) => SwitchListTile(
-                      key: const Key('spoken-guidance-toggle'),
+                SettingsGroup(
+                  title: l10n.settingsSectionYou,
+                  children: [
+                    ListTile(
+                      key: const Key('open-rider-profile'),
                       contentPadding: EdgeInsets.zero,
-                      value: spoken.enabled,
-                      onChanged: spoken.setEnabled,
-                      title: const Text('Speak turn instructions'),
-                      subtitle: const Text(
-                        'Reads the next turn aloud so you do not have to look '
-                        'down. Mixes with music or an intercom rather than '
-                        'stopping it.',
+                      leading: const Icon(Icons.two_wheeler),
+                      title: Text(
+                        riderProfile.displayName.isEmpty
+                            ? l10n.setUpRiderProfile
+                            : riderProfile.displayName,
                       ),
-                    ),
-                  ),
-                  const SizedBox(height: 8),
-                  _NaturalVoicePackSetting(controller: spoken),
-                  const SizedBox(height: 18),
-                  const SettingsLabel(
-                    'Phone voice, when there is no voice pack',
-                  ),
-                  _SpokenVoiceSetting(controller: spoken),
-                ],
-              ),
-            RiderExperienceSettingsSection(
-              spokenGuidance: spokenGuidance,
-              distanceUnit: controller.value,
-            ),
-            SettingsGroup(
-              title: 'Map',
-              children: [
-                const SettingsLabel('Appearance'),
-                SegmentedButton<MapStyleMode>(
-                  key: const Key('map-style-mode-selector'),
-                  showSelectedIcon: false,
-                  style: const ButtonStyle(
-                    padding: WidgetStatePropertyAll(
-                      EdgeInsets.symmetric(horizontal: 8),
-                    ),
-                  ),
-                  segments: MapStyleMode.values
-                      .map(
-                        (mode) => ButtonSegment<MapStyleMode>(
-                          value: mode,
-                          tooltip: mode.label,
-                          label: Text(switch (mode) {
-                            MapStyleMode.system => 'Device',
-                            MapStyleMode.sunriseSunset => 'Sun',
-                            _ => mode.label,
-                          }),
-                        ),
-                      )
-                      .toList(growable: false),
-                  selected: {mapStyleMode.value},
-                  onSelectionChanged: (selection) {
-                    unawaited(mapStyleMode.setMode(selection.single));
-                  },
-                ),
-                SettingsNote(_mapAppearanceStatus(context, mapStyleMode)),
-                const SizedBox(height: 16),
-                const SettingsLabel('Daytime map'),
-                SegmentedButton<DayMapStyle>(
-                  key: const Key('day-map-style-selector'),
-                  showSelectedIcon: false,
-                  segments: DayMapStyle.values
-                      .map(
-                        (style) => ButtonSegment<DayMapStyle>(
-                          value: style,
-                          label: Text(style.label),
-                        ),
-                      )
-                      .toList(growable: false),
-                  selected: {mapStyleMode.dayStyle},
-                  onSelectionChanged: (selection) {
-                    unawaited(mapStyleMode.setDayStyle(selection.single));
-                  },
-                ),
-                const SettingsNote(
-                  'Restrained is quieter and puts the roads first. Original keeps '
-                  'the full OpenFreeMap colours and labels.',
-                ),
-                const SizedBox(height: 8),
-                // Here as well as in the map's own menu, which a rider following
-                // a route does not have (#593).
-                ListTile(
-                  key: const Key('open-discovery-layers'),
-                  contentPadding: EdgeInsets.zero,
-                  leading: const Icon(Icons.layers_outlined),
-                  title: const Text('Map layers'),
-                  subtitle: const Text(
-                    'Which optional layers appear on the map',
-                  ),
-                  trailing: const Icon(Icons.chevron_right),
-                  onTap: () {
-                    final appContext = Navigator.of(
-                      context,
-                      rootNavigator: true,
-                    ).context;
-                    unawaited(DiscoveryLayersScreen.show(appContext));
-                  },
-                ),
-                // What the bike takes, for Navigate to fuel and the prices on the
-                // map (#951).
-                const FuelPreferenceTile(),
-                SettingsNote(
-                  BasemapConfiguration.fromEnvironment().attribution,
-                ),
-              ],
-            ),
-            SettingsGroup(
-              title: 'Distance units',
-              children: [
-                SegmentedButton<DistanceUnit>(
-                  key: const Key('distance-unit-selector'),
-                  showSelectedIcon: false,
-                  segments: DistanceUnit.values
-                      .map(
-                        (unit) => ButtonSegment<DistanceUnit>(
-                          value: unit,
-                          label: Text(unit.label),
-                        ),
-                      )
-                      .toList(growable: false),
-                  selected: {controller.value},
-                  onSelectionChanged: (selection) {
-                    unawaited(controller.setUnit(selection.single));
-                  },
-                ),
-                SettingsNote(
-                  controller.followsAutomatic
-                      ? controller.roadJurisdiction == null
-                            ? 'Automatic: using the device locale default '
-                                  '(${controller.localeDefault.label.toLowerCase()}) until your road country is known.'
-                            : 'Automatic for ${controller.roadJurisdiction!.name}: '
-                                  '${controller.automaticDefault.label.toLowerCase()}.'
-                      : 'Manual override. Automatic is '
-                            '${controller.automaticDefault.label.toLowerCase()}'
-                            '${controller.roadJurisdiction == null ? ' from the device locale' : ' for ${controller.roadJurisdiction!.name}'}.',
-                ),
-                if (!controller.followsAutomatic) ...[
-                  const SizedBox(height: 12),
-                  OutlinedButton(
-                    key: const Key('use-locale-distance-unit'),
-                    onPressed: () =>
-                        unawaited(controller.useAutomaticDefault()),
-                    child: const Text('Use automatic units'),
-                  ),
-                ],
-              ],
-            ),
-            const EtaSettingsSection(),
-            if (globalRideHeatmap case final heatmap?)
-              SettingsGroup(
-                title: 'Global rides heatmap',
-                children: [
-                  DropdownButtonFormField<HeatmapContributionConsent>(
-                    key: const Key('global-heatmap-consent'),
-                    isExpanded: true,
-                    // Empty until the rider has chosen (#957), rather than showing
-                    // Never as though they had. Nothing is shared meanwhile.
-                    initialValue: heatmap.consentAnswered
-                        ? heatmap.consent
-                        : null,
-                    hint: const Text('Not chosen yet: nothing is shared'),
-                    decoration: const InputDecoration(
-                      labelText: 'Contribute completed rides',
-                    ),
-                    items: const [
-                      DropdownMenuItem(
-                        value: HeatmapContributionConsent.never,
-                        child: Text('Never'),
+                      subtitle: Text(
+                        '${riderProfile.riderSymbol.label(riderProfile.displayName, riderProfile.motorcycleStyle)} · ${riderProfile.riderColor.label}',
                       ),
-                      DropdownMenuItem(
-                        value: HeatmapContributionConsent.askAfterEachRide,
-                        child: Text('Ask after each ride'),
-                      ),
-                      DropdownMenuItem(
-                        value: HeatmapContributionConsent.always,
-                        child: Text('Always after a ride'),
-                      ),
-                    ],
-                    onChanged: (value) async {
-                      if (value == null ||
-                          (value == heatmap.consent &&
-                              heatmap.consentAnswered)) {
-                        return;
-                      }
-                      if (value != HeatmapContributionConsent.never &&
-                          !await _confirmHeatmapContribution(
-                            context,
-                            heatmap,
-                            controller.value,
-                          )) {
-                        return;
-                      }
-                      await heatmap.setConsent(value);
-                    },
-                  ),
-                  const SizedBox(height: 12),
-                  DropdownButtonFormField<int>(
-                    key: const Key('global-heatmap-trim'),
-                    isExpanded: true,
-                    initialValue: heatmap.trimMeters,
-                    decoration: const InputDecoration(
-                      labelText: 'Hide at each end',
-                    ),
-                    items: [
-                      const DropdownMenuItem(value: 0, child: Text('Nothing')),
-                      for (final meters in const [500, 1000, 2000])
-                        DropdownMenuItem(
-                          value: meters,
-                          child: Text(
-                            '${_trimLabel(meters, controller.value)}'
-                            '${meters == 1000 ? ' (recommended)' : ''}',
+                      trailing: const Icon(Icons.chevron_right),
+                      onTap: () {
+                        final appContext = Navigator.of(
+                          context,
+                          rootNavigator: true,
+                        ).context;
+                        unawaited(
+                          RiderProfileSheet.show(
+                            appContext,
+                            riderProfile,
+                            currentRideActive: currentRideActive,
                           ),
+                        );
+                      },
+                    ),
+                  ],
+                ),
+                SettingsGroup(
+                  title: l10n.settingsSectionLanguage,
+                  children: [
+                    ListTile(
+                      key: const Key('open-app-language-picker'),
+                      contentPadding: EdgeInsets.zero,
+                      leading: const Icon(Icons.translate_outlined),
+                      title: Text(l10n.languagePickerTitle),
+                      subtitle: Text(
+                        selectedLanguage == null
+                            ? l10n.systemDefaultLabel
+                            : selectedLanguage.nativeName,
+                      ),
+                      trailing: const Icon(Icons.chevron_right),
+                      onTap: () => unawaited(
+                        _AppLanguagePickerSheet.show(
+                          context,
+                          activeLocaleService,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                SettingsGroup(
+                  title: l10n.settingsSectionRidingScreen,
+                  children: [
+                    SettingsLabel(l10n.ridingDisplaySizeLabel),
+                    SegmentedButton<RidingDisplaySize>(
+                      key: const Key('riding-display-size'),
+                      showSelectedIcon: false,
+                      segments: [
+                        for (final size in RidingDisplaySize.values)
+                          ButtonSegment(value: size, label: Text(size.label)),
+                      ],
+                      selected: {mapStyleMode.ridingDisplaySize},
+                      onSelectionChanged: (sizes) => unawaited(
+                        mapStyleMode.setRidingDisplaySize(sizes.single),
+                      ),
+                    ),
+                    SettingsNote(l10n.ridingDisplaySizeNote),
+                    const SizedBox(height: 12),
+                    SwitchListTile(
+                      key: const Key('posted-speed-limit-toggle'),
+                      contentPadding: EdgeInsets.zero,
+                      value: speedLimitDisplay.enabled,
+                      onChanged: speedLimitDisplay.setEnabled,
+                      title: Text(l10n.showMappedSpeedLimit),
+                      subtitle: Text(l10n.showMappedSpeedLimitSubtitle),
+                    ),
+                    if (speedAdaptiveZoom case final speedZoom?) ...[
+                      const SizedBox(height: 8),
+                      SwitchListTile(
+                        key: const Key('speed-adaptive-zoom-toggle'),
+                        contentPadding: EdgeInsets.zero,
+                        value: speedZoom.enabled,
+                        onChanged: speedZoom.setEnabled,
+                        title: Text(l10n.zoomMapWithSpeed),
+                        subtitle: const Text(
+                          'While the map follows you: closer around town, further out '
+                          'on faster roads.',
+                        ),
+                      ),
+                    ],
+                    if (routeProgressDisplay case final progressDisplay?) ...[
+                      const SizedBox(height: 8),
+                      SwitchListTile(
+                        key: const Key('route-progress-display-toggle'),
+                        contentPadding: EdgeInsets.zero,
+                        value: progressDisplay.enabled,
+                        onChanged: progressDisplay.setEnabled,
+                        title: Text(l10n.showRouteTimeAndDistance),
+                        subtitle: const Text(
+                          'Distance remaining, arrival time and the next stop. Uses the '
+                          'route estimate with suitable ride history when available.',
+                        ),
+                      ),
+                    ],
+                    if (miniMapDisplay case final miniMap?) ...[
+                      const SizedBox(height: 8),
+                      SwitchListTile(
+                        key: const Key('mini-map-display-toggle'),
+                        contentPadding: EdgeInsets.zero,
+                        value: miniMap.visibleFor(miniMapRole),
+                        onChanged: miniMap.setVisible,
+                        title: Text(l10n.showGroupMiniMap),
+                        subtitle: Text(
+                          miniMap.hasExplicitChoice
+                              ? 'A map of the whole group beside the ride controls. '
+                                    'Your choice, whatever your role.'
+                              : 'A map of the whole group beside the ride controls. '
+                                    'On for the leader and Tail End Charlie, off for '
+                                    'other riders.',
+                        ),
+                      ),
+                      if (miniMap.hasExplicitChoice)
+                        OutlinedButton(
+                          key: const Key('mini-map-display-use-role-default'),
+                          onPressed: () => unawaited(miniMap.useRoleDefault()),
+                          child: Text(l10n.useRoleDefault),
                         ),
                     ],
-                    onChanged:
-                        heatmap.consent == HeatmapContributionConsent.never
-                        ? null
-                        : (value) {
-                            if (value != null) {
-                              unawaited(heatmap.setTrimMeters(value));
-                            }
-                          },
-                  ),
-                  const SettingsNote(
-                    'The phone removes both ends, converts the travelled track to an '
-                    'unordered set of coarse cells, and sends no ride name, route '
-                    'order, time, speed, rider identity or ride code. Public cells '
-                    'appear only after at least three contributors. Viewing the map '
-                    'layer never opts you in.',
-                  ),
-                  if (heatmap.consent != HeatmapContributionConsent.never) ...[
-                    const SizedBox(height: 8),
-                    if (completedRideStore case final rides?) ...[
-                      OutlinedButton.icon(
-                        key: const Key('global-heatmap-share-history'),
-                        onPressed: heatmap.sharingHistory
-                            ? null
-                            : () => unawaited(
-                                _shareHeatmapHistory(context, heatmap, rides),
-                              ),
-                        icon: heatmap.sharingHistory
-                            ? const SizedBox.square(
-                                dimension: 16,
-                                child: CircularProgressIndicator(
-                                  strokeWidth: 2,
-                                ),
-                              )
-                            : const Icon(Icons.cloud_upload_outlined),
-                        label: Text(
-                          heatmap.sharingHistory
-                              ? 'Sharing saved coverage…'
-                              : 'Share existing ride history',
+                  ],
+                ),
+                if (spokenGuidance case final spoken?)
+                  SettingsGroup(
+                    title: l10n.settingsSectionSpokenGuidance,
+                    children: [
+                      AnimatedBuilder(
+                        animation: spoken,
+                        builder: (context, _) => SwitchListTile(
+                          key: const Key('spoken-guidance-toggle'),
+                          contentPadding: EdgeInsets.zero,
+                          value: spoken.enabled,
+                          onChanged: spoken.setEnabled,
+                          title: Text(l10n.speakTurnInstructions),
+                          subtitle: const Text(
+                            'Reads the next turn aloud so you do not have to look '
+                            'down. Mixes with music or an intercom rather than '
+                            'stopping it.',
+                          ),
                         ),
                       ),
                       const SizedBox(height: 8),
-                    ],
-                    OutlinedButton.icon(
-                      key: const Key('global-heatmap-remove-data'),
-                      onPressed: () => unawaited(
-                        _removeHeatmapContributions(context, heatmap),
+                      _NaturalVoicePackSetting(controller: spoken),
+                      const SizedBox(height: 18),
+                      const SettingsLabel(
+                        'Phone voice, when there is no voice pack',
                       ),
-                      icon: const Icon(Icons.delete_sweep_outlined),
-                      label: const Text('Stop contributing and remove my data'),
+                      _SpokenVoiceSetting(controller: spoken),
+                    ],
+                  ),
+                RiderExperienceSettingsSection(
+                  spokenGuidance: spokenGuidance,
+                  distanceUnit: controller.value,
+                ),
+                SettingsGroup(
+                  title: l10n.settingsSectionMap,
+                  children: [
+                    SettingsLabel(l10n.mapAppearanceLabel),
+                    SegmentedButton<MapStyleMode>(
+                      key: const Key('map-style-mode-selector'),
+                      showSelectedIcon: false,
+                      style: const ButtonStyle(
+                        padding: WidgetStatePropertyAll(
+                          EdgeInsets.symmetric(horizontal: 8),
+                        ),
+                      ),
+                      segments: MapStyleMode.values
+                          .map(
+                            (mode) => ButtonSegment<MapStyleMode>(
+                              value: mode,
+                              tooltip: mode.label,
+                              label: Text(switch (mode) {
+                                MapStyleMode.system => 'Device',
+                                MapStyleMode.sunriseSunset => 'Sun',
+                                _ => mode.label,
+                              }),
+                            ),
+                          )
+                          .toList(growable: false),
+                      selected: {mapStyleMode.value},
+                      onSelectionChanged: (selection) {
+                        unawaited(mapStyleMode.setMode(selection.single));
+                      },
+                    ),
+                    SettingsNote(_mapAppearanceStatus(context, mapStyleMode)),
+                    const SizedBox(height: 16),
+                    SettingsLabel(l10n.daytimeMapLabel),
+                    SegmentedButton<DayMapStyle>(
+                      key: const Key('day-map-style-selector'),
+                      showSelectedIcon: false,
+                      segments: DayMapStyle.values
+                          .map(
+                            (style) => ButtonSegment<DayMapStyle>(
+                              value: style,
+                              label: Text(style.label),
+                            ),
+                          )
+                          .toList(growable: false),
+                      selected: {mapStyleMode.dayStyle},
+                      onSelectionChanged: (selection) {
+                        unawaited(mapStyleMode.setDayStyle(selection.single));
+                      },
+                    ),
+                    const SettingsNote(
+                      'Restrained is quieter and puts the roads first. Original keeps '
+                      'the full OpenFreeMap colours and labels.',
+                    ),
+                    const SizedBox(height: 8),
+                    // Here as well as in the map's own menu, which a rider following
+                    // a route does not have (#593).
+                    ListTile(
+                      key: const Key('open-discovery-layers'),
+                      contentPadding: EdgeInsets.zero,
+                      leading: const Icon(Icons.layers_outlined),
+                      title: Text(l10n.mapLayersTitle),
+                      subtitle: Text(l10n.mapLayersSubtitle),
+                      trailing: const Icon(Icons.chevron_right),
+                      onTap: () {
+                        final appContext = Navigator.of(
+                          context,
+                          rootNavigator: true,
+                        ).context;
+                        unawaited(DiscoveryLayersScreen.show(appContext));
+                      },
+                    ),
+                    // What the bike takes, for Navigate to fuel and the prices on the
+                    // map (#951).
+                    const FuelPreferenceTile(),
+                    SettingsNote(
+                      BasemapConfiguration.fromEnvironment().attribution,
                     ),
                   ],
-                ],
-              ),
-            SettingsGroup(
-              title: 'About',
-              children: [
-                if (testControl case final testControl?)
-                  TestControlSection(controller: testControl),
-                if (rideDiagnostics case final diagnostics?)
-                  RideDiagnosticsSection(controller: diagnostics),
-                ListTile(
-                  key: const Key('open-tec-pro'),
-                  contentPadding: EdgeInsets.zero,
-                  leading: const Icon(Icons.workspace_premium_outlined),
-                  title: const Text('Tail End Charlie Pro'),
-                  subtitle: Text(
-                    TecEntitlements.instance.monetisationEnabled
-                        ? (TecEntitlements.instance.tier ==
-                                  TecSubscriptionTier.pro
-                              ? 'Pro active'
-                              : 'Offline regions, curvy planner & unlimited places')
-                        : 'All features unlocked during open beta',
-                  ),
-                  trailing: const Icon(Icons.chevron_right),
-                  onTap: () {
-                    final appContext = Navigator.of(
-                      context,
-                      rootNavigator: true,
-                    ).context;
-                    unawaited(TecProSheet.show(appContext));
-                  },
                 ),
-                _AboutBuildTile(
-                  identity: buildIdentity ?? BuildIdentity.fromEnvironment(),
-                  lastRelaySync: lastRelaySync,
-                  dismissSettingsBeforeOpening: false,
-                ),
-                const SizedBox(height: 8),
-                OutlinedButton(
-                  key: const Key('open-privacy-policy'),
-                  onPressed: () =>
-                      unawaited(_openLegalPage(context, 'privacy.html')),
-                  child: const Text('Privacy Policy'),
-                ),
-                const SizedBox(height: 8),
-                OutlinedButton(
-                  key: const Key('open-terms-of-use'),
-                  onPressed: () =>
-                      unawaited(_openLegalPage(context, 'terms.html')),
-                  child: const Text('Terms of Use'),
-                ),
-                const SizedBox(height: 8),
-                OutlinedButton(
-                  key: const Key('open-beta-support'),
-                  onPressed: () => unawaited(
-                    emailBetaSupport(
-                      context,
-                      buildIdentity ?? BuildIdentity.fromEnvironment(),
+                SettingsGroup(
+                  title: l10n.settingsSectionDistanceUnits,
+                  children: [
+                    SegmentedButton<DistanceUnit>(
+                      key: const Key('distance-unit-selector'),
+                      showSelectedIcon: false,
+                      segments: DistanceUnit.values
+                          .map(
+                            (unit) => ButtonSegment<DistanceUnit>(
+                              value: unit,
+                              label: Text(unit.label),
+                            ),
+                          )
+                          .toList(growable: false),
+                      selected: {controller.value},
+                      onSelectionChanged: (selection) {
+                        unawaited(controller.setUnit(selection.single));
+                      },
                     ),
+                    SettingsNote(
+                      controller.followsAutomatic
+                          ? controller.roadJurisdiction == null
+                                ? 'Automatic: using the device locale default '
+                                      '(${controller.localeDefault.label.toLowerCase()}) until your road country is known.'
+                                : 'Automatic for ${controller.roadJurisdiction!.name}: '
+                                      '${controller.automaticDefault.label.toLowerCase()}.'
+                          : 'Manual override. Automatic is '
+                                '${controller.automaticDefault.label.toLowerCase()}'
+                                '${controller.roadJurisdiction == null ? ' from the device locale' : ' for ${controller.roadJurisdiction!.name}'}.',
+                    ),
+                    if (!controller.followsAutomatic) ...[
+                      const SizedBox(height: 12),
+                      OutlinedButton(
+                        key: const Key('use-locale-distance-unit'),
+                        onPressed: () =>
+                            unawaited(controller.useAutomaticDefault()),
+                        child: Text(l10n.useAutomaticUnits),
+                      ),
+                    ],
+                  ],
+                ),
+                const EtaSettingsSection(),
+                if (globalRideHeatmap case final heatmap?)
+                  SettingsGroup(
+                    title: l10n.settingsSectionHeatmap,
+                    disclosureIcon: Icons.public_rounded,
+                    summary: !heatmap.consentAnswered
+                        ? 'No rides shared'
+                        : switch (heatmap.consent) {
+                            HeatmapContributionConsent.never => 'Sharing off',
+                            HeatmapContributionConsent.askAfterEachRide =>
+                              'Ask before sharing each ride',
+                            HeatmapContributionConsent.always =>
+                              'Sharing coverage after every ride',
+                          },
+                    children: [
+                      DropdownButtonFormField<HeatmapContributionConsent>(
+                        key: const Key('global-heatmap-consent'),
+                        isExpanded: true,
+                        // Empty until the rider has chosen (#957), rather than showing
+                        // Never as though they had. Nothing is shared meanwhile.
+                        initialValue: heatmap.consentAnswered
+                            ? heatmap.consent
+                            : null,
+                        hint: const Text('Not chosen yet: nothing is shared'),
+                        decoration: const InputDecoration(
+                          labelText: 'Contribute completed rides',
+                        ),
+                        items: const [
+                          DropdownMenuItem(
+                            value: HeatmapContributionConsent.never,
+                            child: Text('Never'),
+                          ),
+                          DropdownMenuItem(
+                            value: HeatmapContributionConsent.askAfterEachRide,
+                            child: Text('Ask after each ride'),
+                          ),
+                          DropdownMenuItem(
+                            value: HeatmapContributionConsent.always,
+                            child: Text('Always after a ride'),
+                          ),
+                        ],
+                        onChanged: (value) async {
+                          if (value == null ||
+                              (value == heatmap.consent &&
+                                  heatmap.consentAnswered)) {
+                            return;
+                          }
+                          if (value != HeatmapContributionConsent.never &&
+                              !await _confirmHeatmapContribution(
+                                context,
+                                heatmap,
+                                controller.value,
+                              )) {
+                            return;
+                          }
+                          await heatmap.setConsent(value);
+                        },
+                      ),
+                      const SizedBox(height: 12),
+                      DropdownButtonFormField<int>(
+                        key: const Key('global-heatmap-trim'),
+                        isExpanded: true,
+                        initialValue: heatmap.trimMeters,
+                        decoration: const InputDecoration(
+                          labelText: 'Hide at each end',
+                        ),
+                        items: [
+                          const DropdownMenuItem(
+                            value: 0,
+                            child: Text('Nothing'),
+                          ),
+                          for (final meters in const [500, 1000, 2000])
+                            DropdownMenuItem(
+                              value: meters,
+                              child: Text(
+                                '${_trimLabel(meters, controller.value)}'
+                                '${meters == 1000 ? ' (recommended)' : ''}',
+                              ),
+                            ),
+                        ],
+                        onChanged:
+                            heatmap.consent == HeatmapContributionConsent.never
+                            ? null
+                            : (value) {
+                                if (value != null) {
+                                  unawaited(heatmap.setTrimMeters(value));
+                                }
+                              },
+                      ),
+                      const SettingsNote(
+                        'The phone removes both ends, converts the travelled track to an '
+                        'unordered set of coarse cells, and sends no ride name, route '
+                        'order, time, speed, rider identity or ride code. Public cells '
+                        'appear only after at least three contributors. Viewing the map '
+                        'layer never opts you in.',
+                      ),
+                      if (heatmap.consent !=
+                          HeatmapContributionConsent.never) ...[
+                        const SizedBox(height: 8),
+                        if (completedRideStore case final rides?) ...[
+                          OutlinedButton.icon(
+                            key: const Key('global-heatmap-share-history'),
+                            onPressed: heatmap.sharingHistory
+                                ? null
+                                : () => unawaited(
+                                    _shareHeatmapHistory(
+                                      context,
+                                      heatmap,
+                                      rides,
+                                    ),
+                                  ),
+                            icon: heatmap.sharingHistory
+                                ? const SizedBox.square(
+                                    dimension: 16,
+                                    child: CircularProgressIndicator(
+                                      strokeWidth: 2,
+                                    ),
+                                  )
+                                : const Icon(Icons.cloud_upload_outlined),
+                            label: Text(
+                              heatmap.sharingHistory
+                                  ? 'Sharing saved coverage…'
+                                  : 'Share existing ride history',
+                            ),
+                          ),
+                          const SizedBox(height: 8),
+                        ],
+                        OutlinedButton.icon(
+                          key: const Key('global-heatmap-remove-data'),
+                          onPressed: () => unawaited(
+                            _removeHeatmapContributions(context, heatmap),
+                          ),
+                          icon: const Icon(Icons.delete_sweep_outlined),
+                          label: const Text(
+                            'Stop contributing and remove my data',
+                          ),
+                        ),
+                      ],
+                    ],
                   ),
-                  child: const Text('Beta support'),
+                SettingsGroup(
+                  title: l10n.settingsSectionAbout,
+                  children: [
+                    if (testControl case final testControl?)
+                      TestControlSection(controller: testControl),
+                    if (rideDiagnostics case final diagnostics?)
+                      RideDiagnosticsSection(controller: diagnostics),
+                    ListTile(
+                      key: const Key('open-tec-pro'),
+                      contentPadding: EdgeInsets.zero,
+                      leading: const Icon(Icons.workspace_premium_outlined),
+                      title: Text(l10n.tecProTitle),
+                      subtitle: Text(
+                        TecEntitlements.instance.monetisationEnabled
+                            ? (TecEntitlements.instance.tier ==
+                                      TecSubscriptionTier.pro
+                                  ? 'Pro active'
+                                  : 'Offline regions, curvy planner & unlimited places')
+                            : 'All features unlocked during open beta',
+                      ),
+                      trailing: const Icon(Icons.chevron_right),
+                      onTap: () {
+                        final appContext = Navigator.of(
+                          context,
+                          rootNavigator: true,
+                        ).context;
+                        unawaited(TecProSheet.show(appContext));
+                      },
+                    ),
+                    _AboutBuildTile(
+                      identity:
+                          buildIdentity ?? BuildIdentity.fromEnvironment(),
+                      lastRelaySync: lastRelaySync,
+                      dismissSettingsBeforeOpening: false,
+                    ),
+                    const SizedBox(height: 8),
+                    OutlinedButton(
+                      key: const Key('open-privacy-policy'),
+                      onPressed: () =>
+                          unawaited(_openLegalPage(context, 'privacy.html')),
+                      child: Text(l10n.privacyPolicyLabel),
+                    ),
+                    const SizedBox(height: 8),
+                    OutlinedButton(
+                      key: const Key('open-terms-of-use'),
+                      onPressed: () =>
+                          unawaited(_openLegalPage(context, 'terms.html')),
+                      child: Text(l10n.termsOfUseLabel),
+                    ),
+                    const SizedBox(height: 8),
+                    OutlinedButton(
+                      key: const Key('open-beta-support'),
+                      onPressed: () => unawaited(
+                        emailBetaSupport(
+                          context,
+                          buildIdentity ?? BuildIdentity.fromEnvironment(),
+                        ),
+                      ),
+                      child: Text(l10n.betaSupportLabel),
+                    ),
+                  ],
                 ),
               ],
             ),
-          ],
-        ),
-      ),
-    ),
-  );
+          ),
+        );
+      },
+    );
+  }
 
   static Future<bool> _confirmHeatmapContribution(
     BuildContext context,
@@ -1205,4 +1257,166 @@ String _mapAppearanceStatus(
     MapStyleMode.light ||
     MapStyleMode.dark => 'Takes effect next time you open the map.',
   };
+}
+
+class _AppLanguagePickerSheet extends StatefulWidget {
+  const _AppLanguagePickerSheet({required this.localeService});
+
+  final AppLocaleService localeService;
+
+  static Future<void> show(
+    BuildContext context,
+    AppLocaleService localeService,
+  ) => showModalBottomSheet<void>(
+    context: context,
+    isScrollControlled: true,
+    useSafeArea: true,
+    showDragHandle: true,
+    builder: (_) => _AppLanguagePickerSheet(localeService: localeService),
+  );
+
+  @override
+  State<_AppLanguagePickerSheet> createState() =>
+      _AppLanguagePickerSheetState();
+}
+
+class _AppLanguagePickerSheetState extends State<_AppLanguagePickerSheet> {
+  final _searchController = TextEditingController();
+  String _query = '';
+
+  @override
+  void dispose() {
+    _searchController.dispose();
+    super.dispose();
+  }
+
+  List<SupportedAppLanguage> get _filteredLanguages {
+    final trimmed = _query.trim().toLowerCase();
+    if (trimmed.isEmpty) return AppLocaleService.supportedLanguages;
+    return [
+      for (final lang in AppLocaleService.supportedLanguages)
+        if (lang.nativeName.toLowerCase().contains(trimmed) ||
+            lang.englishName.toLowerCase().contains(trimmed) ||
+            lang.storageTag.toLowerCase().contains(trimmed))
+          lang,
+    ];
+  }
+
+  bool _matchesSystem(String systemLabel) {
+    final trimmed = _query.trim().toLowerCase();
+    if (trimmed.isEmpty) return true;
+    return systemLabel.toLowerCase().contains(trimmed) ||
+        'system'.contains(trimmed);
+  }
+
+  Future<void> _choose(Locale? locale) async {
+    await widget.localeService.setLocale(locale);
+    if (mounted) Navigator.of(context).pop();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = context.l10n;
+    final filtered = _filteredLanguages;
+    final showSystem = _matchesSystem(l10n.systemDefaultLabel);
+    final selected = widget.localeService.selectedLanguage;
+    return SafeArea(
+      top: false,
+      child: ConstrainedBox(
+        constraints: BoxConstraints(
+          maxHeight: MediaQuery.sizeOf(context).height * 0.85,
+        ),
+        child: Padding(
+          padding: EdgeInsets.fromLTRB(
+            16,
+            0,
+            16,
+            16 + MediaQuery.viewInsetsOf(context).bottom,
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(
+                l10n.languagePickerTitle,
+                style: Theme.of(context).textTheme.headlineSmall,
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                key: const Key('language-search-field'),
+                controller: _searchController,
+                onChanged: (value) => setState(() => _query = value),
+                decoration: InputDecoration(
+                  prefixIcon: const Icon(Icons.search),
+                  hintText: l10n.languageSearchHint,
+                  suffixIcon: _query.isEmpty
+                      ? null
+                      : IconButton(
+                          onPressed: () {
+                            _searchController.clear();
+                            setState(() => _query = '');
+                          },
+                          icon: const Icon(Icons.close),
+                        ),
+                ),
+              ),
+              const SizedBox(height: 12),
+              Flexible(
+                child: Material(
+                  color: TecColors.surface2,
+                  borderRadius: BorderRadius.circular(TecRadius.card),
+                  clipBehavior: Clip.antiAlias,
+                  child: ListView.separated(
+                    shrinkWrap: true,
+                    itemCount: (showSystem ? 1 : 0) + filtered.length,
+                    separatorBuilder: (_, _) => const Divider(
+                      height: 1,
+                      thickness: 1,
+                      color: TecColors.hairline,
+                    ),
+                    itemBuilder: (context, index) {
+                      if (showSystem && index == 0) {
+                        final isSelected = widget.localeService.followsSystem;
+                        return ListTile(
+                          key: const Key('language-option-system'),
+                          minVerticalPadding: 14,
+                          title: Text(l10n.systemDefaultLabel),
+                          subtitle: Text(l10n.languageSystemSubtitle),
+                          trailing: isSelected
+                              ? const Icon(
+                                  Icons.check_rounded,
+                                  color: TecColors.brand,
+                                )
+                              : null,
+                          onTap: () => unawaited(_choose(null)),
+                        );
+                      }
+                      final lang = filtered[index - (showSystem ? 1 : 0)];
+                      final isSelected =
+                          selected?.storageTag == lang.storageTag;
+                      return ListTile(
+                        key: Key('language-option-${lang.storageTag}'),
+                        minVerticalPadding: 14,
+                        title: Text(lang.nativeName),
+                        subtitle: lang.englishName == lang.nativeName
+                            ? null
+                            : Text(lang.englishName),
+                        trailing: isSelected
+                            ? const Icon(
+                                Icons.check_rounded,
+                                color: TecColors.brand,
+                              )
+                            : null,
+                        onTap: () => unawaited(_choose(lang.locale)),
+                      );
+                    },
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
 }

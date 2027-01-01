@@ -8,8 +8,14 @@ void main() {
   test('loads the packaged web-planner catalogue', () async {
     final catalogue = await BikerPlaceCatalogue.loadAsset();
 
-    expect(catalogue.places.length, greaterThan(250));
-    expect(catalogue.checkedAt, '2026-07-22');
+    final archive = await BikerPlaceCatalogue.loadArchive();
+    expect(archive.places, hasLength(291));
+    expect(archive.checkedAt, '2026-07-22');
+    expect(archive.places.every((p) => p.archived), isTrue);
+    expect(catalogue.places.any((p) => p.archived), isFalse);
+    expect(catalogue.search('Allscott'), isEmpty);
+    expect(archive.search('Allscott'), isNotEmpty);
+    expect(catalogue.search('Loomies'), isNotEmpty);
     expect(catalogue.places.every((place) => place.name.isNotEmpty), isTrue);
   });
 

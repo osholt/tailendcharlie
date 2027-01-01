@@ -9,7 +9,11 @@ import '../../domain/geo_point.dart' as geo;
 import '../../domain/imported_route.dart' as gpx;
 import '../../domain/ride_plan.dart';
 import '../../domain/route_stop_policy.dart';
+import '../../l10n/l10n_extensions.dart';
 import '../../services/geo_calculations.dart';
+import '../../services/gpx_exporter.dart';
+import '../../services/group_tank_range.dart';
+import '../../services/planned_fuel_stops.dart';
 import '../../services/mountain_pass_status_service.dart';
 import '../../services/road_jurisdiction.dart';
 import '../../services/route_elevation_curvature.dart';
@@ -20,9 +24,9 @@ import '../../services/route_weather_service.dart';
 import '../../services/solar_times.dart';
 import '../../services/trip_eta_calculator.dart';
 import 'border_crossing_brief_card.dart';
+import 'fuel_stop_sheet.dart';
 
-/// A forecast is the only part of review that sends samples of the route
-/// off-device. Keep it behind an explicit action, even after a replan.
+/// Fetch forecasts and fuel tiles only on request, including after a replan.
 class RouteInsightsPanel extends StatefulWidget {
   const RouteInsightsPanel({
     super.key = const Key('route-insights-panel'),
@@ -30,6 +34,8 @@ class RouteInsightsPanel extends StatefulWidget {
     this.duration,
     this.countryCodes = const [],
     this.bikeProfile,
+    this.sharedFuelRanges,
+    this.onAddFuelStops,
     this.distanceUnit = DistanceUnit.kilometres,
     this.weatherService = const RouteWeatherService(),
     this.now = DateTime.now,
@@ -39,6 +45,8 @@ class RouteInsightsPanel extends StatefulWidget {
   final Duration? duration;
   final List<String> countryCodes;
   final BikeProfile? bikeProfile;
+  final List<RiderFuelRange> Function()? sharedFuelRanges;
+  final ValueChanged<PlannedFuelStopPlan>? onAddFuelStops;
 
   /// Heights follow it: feet with miles, metres with kilometres.
   final DistanceUnit distanceUnit;
@@ -135,6 +143,29 @@ class _RouteInsightsPanelState extends State<RouteInsightsPanel>
         time.minute,
       ),
     );
+  }
+
+  Future<void> _planFuel() async {
+    final facts = _facts;
+    final group = GroupTankRangeSummary.compute(
+      widget.sharedFuelRanges?.call() ?? const [],
+      routeDistanceKm: facts.distance / 1000,
+    );
+    final plan = await showModalBottomSheet<PlannedFuelStopPlan>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      showDragHandle: true,
+      backgroundColor: TecColors.surface1,
+      builder: (_) => PlannedFuelStopSheet(
+        route: facts.points,
+        distanceUnit: widget.distanceUnit,
+        group: group,
+        canAdd: widget.onAddFuelStops != null,
+      ),
+    );
+    if (!mounted || facts != _facts || plan == null) return;
+    widget.onAddFuelStops?.call(plan);
   }
 
   Widget _weather(Duration duration) => FutureBuilder<RouteWeatherSummary?>(
@@ -370,6 +401,21 @@ class _RouteInsightsPanelState extends State<RouteInsightsPanel>
           ],
           const SizedBox(height: TecSize.gap),
           _weather(eta.totalRemainingDuration),
+          if (_facts.points.length >= 2) ...[
+            const SizedBox(height: TecSize.gap),
+            OutlinedButton.icon(
+              key: const Key('planned-fuel-stops'),
+              onPressed: _planFuel,
+              icon: const Icon(Icons.local_gas_station_outlined),
+              label: Text(context.l10n.plannedFuelStopsTitle),
+            ),
+            for (final stop in widget.route.waypoints)
+              if (fuelBackupFor(stop) case final backup?)
+                Text(
+                  'Backup for ${stop.name} · ${backup.name}',
+                  style: const TextStyle(color: TecColors.textMuted),
+                ),
+          ],
         ],
       ),
     );

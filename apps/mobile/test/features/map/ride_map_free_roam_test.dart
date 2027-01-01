@@ -23,6 +23,35 @@ import 'package:shared_preferences/shared_preferences.dart';
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
+  testWidgets('Map layers keeps clear of the location prompt before a fix', (
+    tester,
+  ) async {
+    SharedPreferences.setMockInitialValues({});
+    final position = ValueNotifier<MapNavigationPosition?>(null);
+    addTearDown(position.dispose);
+    await _pumpMap(tester, position: position);
+
+    final layers = find.byKey(const Key('free-roam-layers-button'));
+    final locate = find.byKey(const Key('free-roam-locate-button'));
+    final before = tester.getRect(layers);
+    expect(layers.hitTestable(), findsOneWidget);
+    expect(locate, findsNothing);
+
+    position.value = MapNavigationPosition(
+      point: const GeoPoint(latitude: 51.46, longitude: -2.59),
+      recordedAt: _start,
+      accuracyMeters: 5,
+      speedMetersPerSecond: 0,
+    );
+    await tester.pumpAndSettle();
+    // Home uses the lower slot for “Show my location” until the first fix.
+    expect(before.bottom, lessThan(tester.getRect(locate).top));
+    expect(tester.getRect(layers), before);
+    expect(layers.hitTestable(), findsOneWidget);
+    expect(locate.hitTestable(), findsOneWidget);
+    await _close(tester);
+  });
+
   group('automatic recording', () {
     late InMemoryCompletedRideStore rides;
     late ValueNotifier<MapNavigationPosition?> position;
@@ -186,17 +215,26 @@ void main() {
     addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
     final cache = await _pumpMap(tester);
     Future<void> ask() async {
-      await tester.tap(find.byKey(const Key('map-layer-actions')));
-      await tester.pumpAndSettle();
-      await tester.ensureVisible(find.text('Map layers'));
-      await tester.tap(find.text('Map layers'));
+      await tester.tap(find.byKey(const Key('free-roam-layers-button')));
       await tester.pumpAndSettle();
       expect(find.textContaining('Proof-of-concept'), findsNothing);
       expect(find.byKey(const Key('layers-send-suggestions')), findsNothing);
       expect(find.byType(CheckboxListTile), findsNothing);
       final clear = find.byKey(const Key('layers-clear-offline-tiles'));
-      await tester.ensureVisible(clear);
+      final close = find.byKey(const Key('sheet-close-button'));
+      final header = tester.getCenter(close);
+      await tester.scrollUntilVisible(
+        clear,
+        200,
+        scrollable: find
+            .descendant(
+              of: find.byType(BottomSheet),
+              matching: find.byType(Scrollable),
+            )
+            .first,
+      );
       await tester.pumpAndSettle();
+      expect(tester.getCenter(close), header);
       await tester.tap(clear);
       await tester.pumpAndSettle();
     }

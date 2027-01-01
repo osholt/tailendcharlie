@@ -152,6 +152,7 @@ test("GPX import reads waypoints, route points and track points", () => {
   </gpx>`);
   assert.equal(route.stops[0].name, "Stop 1");
   assert.equal(route.routeCoordinates.length, 2);
+  assert.equal(route.hasRoadLine, false);
 
   const track = helpers.parseImportedGpx(`<gpx>
     <trk><name>Ridge loop</name>
@@ -165,6 +166,21 @@ test("GPX import reads waypoints, route points and track points", () => {
   assert.equal(track.name, "Ridge loop");
   assert.equal(track.stops[0].name, "Start");
   assert.equal(track.routeCoordinates.length, 3);
+  assert.equal(track.hasRoadLine, true);
+});
+
+test("GPX import leaves backup fuel notes out of the stops", () => {
+  const plan = helpers.parseImportedGpx(`<gpx>
+    <wpt lat="51.5" lon="-0.12"><name>Start</name></wpt>
+    <wpt lat="51.55" lon="-0.12"><name>Fuel</name><sym>Gas Station</sym></wpt>
+    <wpt lat="51.56" lon="-0.12"><name>Backup</name><sym>Gas Station</sym>
+      <extensions><tec:alert kind="contingency-fuel" /></extensions></wpt>
+    <wpt lat="51.6" lon="-0.13"><name>Finish</name></wpt>
+  </gpx>`);
+  assert.deepEqual(
+    plan.stops.map(({ name, kind }) => [name, kind]),
+    [["Start", undefined], ["Fuel", "fuel"], ["Finish", undefined]],
+  );
 });
 
 test("the inline QR encoder draws finder patterns and a labelled SVG", () => {

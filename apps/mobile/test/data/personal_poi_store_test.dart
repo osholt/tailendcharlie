@@ -1,76 +1,17 @@
-import 'dart:async';
-import 'dart:convert';
-import 'dart:io';
-
-import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:ride_relay/data/personal_poi_store.dart';
 import 'package:ride_relay/domain/imported_route.dart';
 import 'package:ride_relay/services/place_memory.dart';
 import 'package:sqflite/sqflite.dart';
 
-// Exercise sqflite's real SQL generation and transactions on the host without
-// adding a native Flutter plugin dependency. Only the platform channel is a
-// stand-in, backed by Python's standard-library in-memory SQLite connection.
-Future<void> _sqliteHost() async {
-  const channel = MethodChannel('com.tekartik.sqflite');
-  final messenger =
-      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
-  final process = await Process.start('python3', [
-    '-u',
-    '-c',
-    r'''
-import json, sqlite3, sys
-db = sqlite3.connect(":memory:", isolation_level=None)
-for line in sys.stdin:
-    method, sql, args = json.loads(line)
-    try:
-        cur = db.execute(sql, args)
-        result = None
-        if method == "query":
-            result = {"columns": [c[0] for c in cur.description], "rows": cur.fetchall()}
-        elif method == "insert":
-            result = cur.lastrowid
-        elif method == "update":
-            result = cur.rowcount
-        print(json.dumps([result, None]))
-    except Exception as err:
-        print(json.dumps([None, str(err)]))
-''',
-  ]);
-  final output = StreamIterator(
-    process.stdout.transform(utf8.decoder).transform(const LineSplitter()),
-  );
-  messenger.setMockMethodCallHandler(channel, (call) async {
-    if (call.method == 'openDatabase') return {'id': 1};
-    if (call.method == 'closeDatabase') return null;
-    final params = call.arguments as Map;
-    process.stdin.writeln(
-      jsonEncode([call.method, params['sql'], params['arguments'] ?? []]),
-    );
-    if (!await output.moveNext()) {
-      throw StateError(await process.stderr.transform(utf8.decoder).join());
-    }
-    final result = jsonDecode(output.current) as List;
-    if (result.last != null) {
-      throw PlatformException(code: 'sqlite_error', message: result.last);
-    }
-    return result.first;
-  });
-  addTearDown(() async {
-    messenger.setMockMethodCallHandler(channel, null);
-    await process.stdin.close();
-    await output.cancel();
-    expect(await process.exitCode, 0);
-  });
-}
+import '../support/sqlite_host.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   final now = DateTime.utc(2026, 10, 1, 12, 32, 15, 234, 567);
   late PersonalPoiStore store;
   setUp(() async {
-    await _sqliteHost();
+    await sqliteHost();
     store = await PersonalPoiStore.open(
       factory: databaseFactorySqflitePlugin,
       databasePath: inMemoryDatabasePath,

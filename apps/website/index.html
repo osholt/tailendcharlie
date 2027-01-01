@@ -5,287 +5,231 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta
       name="description"
-      content="Tail End Charlie keeps motorcycle groups together, with a route, marker handoffs, and local relay when mobile coverage drops."
+      content="Plan a motorcycle ride, share the route with a code and see how far back the last bike is. Try the web planner or get Tail End Charlie for iPhone and Android."
     />
-    <meta name="theme-color" content="#2f126f" />
-    <meta
-      property="og:title"
-      content="Tail End Charlie | Nobody gets left behind."
-    />
+    <meta name="theme-color" content="#101820" />
+    <meta property="og:title" content="Tail End Charlie | Motorcycle navigation" />
     <meta
       property="og:description"
-      content="The offline-first group riding companion for the second-bike drop-off system."
+      content="Plan a route for the whole group. Find fuel stops, download your map and see where the other bikes are."
     />
-    <meta property="og:image" content="/assets/tail-end-charlie-icon.png" />
+    <meta property="og:image" content="https://tailendcharlie.app/assets/touring-pass.webp" />
+    <meta property="og:image:alt" content="Three motorcyclists riding into a mountain valley at sunset." />
     <meta property="og:type" content="website" />
-    <link rel="icon" href="/assets/tail-end-charlie-icon.png" />
+    <link rel="icon" href="/assets/tail-end-charlie-icon-144.png" />
     <link rel="apple-touch-icon" href="/assets/tail-end-charlie-icon.png" />
-    <link rel="stylesheet" href="/styles.css" />
-    <title>Tail End Charlie | Nobody gets left behind.</title>
+    <link rel="stylesheet" href="/styles.css?v=b4e39aee" />
+    <link rel="stylesheet" href="/home.css?v=720abfad" />
+    <title>Tail End Charlie | Motorcycle navigation for group rides</title>
   </head>
-  <body>
-    <div class="page-glow page-glow-top" aria-hidden="true"></div>
-    <div class="page-glow page-glow-bottom" aria-hidden="true"></div>
-
-    <header class="site-header wrap">
-      <a class="brand" href="#top" aria-label="Tail End Charlie home">
-        <img
-          src="/assets/tail-end-charlie-icon.png"
-          alt=""
-          width="46"
-          height="46"
-        />
-        <span>Tail End Charlie</span>
-      </a>
-      <nav aria-label="Main navigation">
-        <a href="/planner.html">Plan a ride</a>
-        <a href="#how-it-works">How it works</a>
-        <a href="#made-for-group-rides">Features</a>
-        <a href="#open-beta">Open beta</a>
-        <a class="nav-link" href="https://github.com/osholt/tailendcharlie"
-          >GitHub</a
-        >
-      </nav>
+  <body id="top">
+    <header class="masthead">
+      <div class="wrap">
+        <a class="brand" href="#top" aria-label="Tail End Charlie home">
+          <img src="/assets/tail-end-charlie-icon-144.png" width="44" height="44" alt="" />
+          Tail End Charlie
+        </a>
+        <nav aria-label="Main navigation">
+          <a href="#screens">The app</a>
+          <a href="/planner.html">Ride planner</a>
+          <a href="#open-beta">Join the beta</a>
+        </nav>
+      </div>
     </header>
 
-    <main id="top">
-      <section class="hero wrap">
-        <div class="hero-copy">
-          <p class="eyebrow"><span></span> Offline-first group riding</p>
-          <h1>Nobody gets<br />left behind.</h1>
-          <p class="hero-intro">
-            Tail End Charlie keeps the drop-off system simple: one route, a
-            clear marker handoff, and a group view that keeps working when the
-            signal does not.
+    <main>
+      <section class="hero" aria-labelledby="hero-title">
+        <img
+          class="landscape"
+          src="/assets/touring-pass.webp"
+          alt=""
+          width="1923"
+          height="818"
+          fetchpriority="high"
+        />
+        <div class="wrap">
+          <h1 id="hero-title">Nobody gets<br /> left behind.</h1>
+          <p>
+            Motorcycle navigation for group rides. Share a route with one
+            code and see how far back the last bike is.
           </p>
-          <div class="hero-actions">
-            <a class="button button-primary" href="/planner.html"
-              >Plan a ride</a
-            >
-            <a class="button button-secondary" href="#how-it-works"
-              >See how it works</a
-            >
-            <a
-              class="button button-secondary"
-              href="https://github.com/osholt/tailendcharlie"
-            >
-              View the project <span aria-hidden="true">↗</span>
+          <div class="actions">
+            <a class="action" href="/planner.html">
+              Plan a ride
+              <svg width="21" height="21" viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M4 12h16m-7-7 7 7-7 7" />
+              </svg>
+            </a>
+            <a class="explore" href="#screens">
+              See the app
+              <svg width="19" height="19" viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M12 4v16m-7-7 7 7 7-7" />
+              </svg>
             </a>
           </div>
-          <p class="alpha-note">UK-first open beta for iPhone and Android.</p>
-        </div>
-
-        <div class="hero-art" aria-label="Tail End Charlie group map">
-          <div class="route-spark route-spark-one" aria-hidden="true"></div>
-          <div class="route-spark route-spark-two" aria-hidden="true"></div>
-          <div class="device-frame hero-device">
-            <img
-              src="/assets/live-navigation-map.png"
-              alt="A Tail End Charlie route map showing the TEC gap and group mini-map."
-            />
-          </div>
-          <div class="tec-card">
-            <span class="tec-icon" aria-hidden="true">⌁</span>
-            <div>
-              <strong>TEC gap</strong>
-              <span>Charlie is with the group</span>
-            </div>
-            <span class="status-dot" aria-label="Connected"></span>
-          </div>
         </div>
       </section>
 
-      <section class="proof-strip wrap" aria-label="Key benefits">
-        <div>
-          <strong>One shared route</strong><span>on every rider’s phone</span>
-        </div>
-        <div>
-          <strong>Clear marker handoffs</strong
-          ><span>for second-bike drop-offs</span>
-        </div>
-        <div>
-          <strong>Local-first updates</strong
-          ><span>when coverage is patchy</span>
-        </div>
-      </section>
-
-      <section class="story wrap" id="how-it-works">
-        <div class="section-heading">
-          <p class="eyebrow"><span></span> Made for the real world</p>
-          <h2>The simple system you already use, made visible.</h2>
+      <section class="feature wrap" id="screens" aria-labelledby="group-title">
+        <div class="story">
+          <h2 id="group-title">Ride at your own pace.</h2>
           <p>
-            A rider marks the junction. The group passes. The TEC collects the
-            marker. Tail End Charlie keeps that shared picture in the
-            background, so the ride can keep flowing.
+            Half the group caught at the lights? The leader can see the gap
+            to the last bike in miles and minutes, right below the next turn.
+          </p>
+          <h3>One route for everyone</h3>
+          <p>
+            Start a group ride and give the others the six-digit code.
+            Each rider gets the route on their own phone.
+          </p>
+          <h3>When the signal goes</h3>
+          <p>
+            Download the map before you leave. You can still follow the
+            route and see your position. Updates from other riders need a signal.
           </p>
         </div>
-
-        <ol class="steps">
-          <li>
-            <span class="step-number">01</span>
-            <h3>Start together</h3>
-            <p>
-              Create a ride, share a six-digit code, and load the route before
-              you set off.
-            </p>
-          </li>
-          <li>
-            <span class="step-number">02</span>
-            <h3>Mark with confidence</h3>
-            <p>
-              The marker view records passing riders and shows when the TEC is
-              approaching.
-            </p>
-          </li>
-          <li>
-            <span class="step-number">03</span>
-            <h3>Keep the group in view</h3>
-            <p>
-              See group progress, hazards, and sustained off-route alerts on the
-              live map.
-            </p>
-          </li>
-        </ol>
-      </section>
-
-      <section class="feature-showcase" id="made-for-group-rides">
-        <div class="wrap feature-grid">
-          <article class="feature-card feature-card-large">
-            <div class="feature-copy">
-              <p class="eyebrow"><span></span> Group awareness</p>
-              <h2>See the route, the riders, and the ride ahead.</h2>
-              <p>
-                The map brings route progress, the lead, the TEC, and the rest
-                of the group into one calm, glanceable view.
-              </p>
-            </div>
-            <div class="device-frame">
+        <figure>
+          <div class="phones">
+            <a href="/assets/cotswolds-route.webp" aria-label="Enlarge the group route">
               <img
-                src="/assets/route-and-group-overview.png"
-                alt="A group overview map with riders spread across a road-following route."
+                src="/assets/cotswolds-route.webp"
+                alt="Five riders on the route from Castle Combe to Tetbury, with the offline map ready."
+                width="804"
+                height="1748"
+                loading="lazy"
               />
-            </div>
-          </article>
+            </a>
+            <a href="/assets/tetbury-guidance.webp" aria-label="Enlarge the turn guidance">
+              <img
+                src="/assets/tetbury-guidance.webp"
+                alt="A left turn in 0.2 miles. The last bike is 0.8 miles and three minutes behind."
+                width="804"
+                height="1748"
+                loading="lazy"
+              />
+            </a>
+          </div>
+          <figcaption>Castle Combe to Tetbury, simulated in Ride Lab</figcaption>
+        </figure>
+      </section>
 
-          <article class="feature-card feature-card-dark">
-            <div class="feature-copy">
-              <span class="feature-symbol" aria-hidden="true">↗</span>
-              <h3>Marker mode appears when you need it.</h3>
-              <p>
-                A focused overlay makes the handoff obvious, without losing the
-                map beneath it.
-              </p>
+      <section class="planning" id="planner" aria-labelledby="plan-title">
+        <div class="feature wrap">
+          <div class="story">
+            <h2 id="plan-title">Two hours to spare?</h2>
+            <p>
+              Pick a direction and let the app find a twisty loop back home.
+              For a longer trip, open the web planner and drag the route
+              onto the roads you want to ride.
+            </p>
+            <h3>Fuel stops for the whole group</h3>
+            <p>
+              Enter each bike’s range. The planner uses the shortest one to
+              suggest fuel stops and backups. Where prices are available,
+              you can favour cheaper fuel.
+            </p>
+            <h3>Road rules for 74 countries</h3>
+            <p>
+              Check what changes at the border. Then send the route to your
+              phone or download a GPX file for your sat nav.
+            </p>
+            <a class="action" href="/planner.html">
+              Open the ride planner
+              <svg width="21" height="21" viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M4 12h16m-7-7 7 7-7 7" />
+              </svg>
+            </a>
+          </div>
+          <figure>
+            <div class="phones">
+              <a href="/assets/circular-ride.webp" aria-label="Enlarge the circular ride planner">
+                <img
+                  src="/assets/circular-ride.webp"
+                  alt="Planning a twisty loop to the south-east with motorways switched off."
+                  width="804"
+                  height="1748"
+                  loading="lazy"
+                />
+              </a>
+              <a href="/assets/bristol-fuel.webp" aria-label="Enlarge the petrol station map">
+                <img
+                  src="/assets/bristol-fuel.webp"
+                  alt="Green petrol pump symbols mark stations around the rider in central Bristol."
+                  width="804"
+                  height="1748"
+                  loading="lazy"
+                />
+              </a>
             </div>
-            <img
-              class="feature-image"
-              src="/assets/junction-marker-handoff.png"
-              alt="The junction marker handoff view showing that the TEC has passed."
-            />
-          </article>
-
-          <article class="feature-card feature-card-alert">
-            <div class="feature-copy">
-              <span class="feature-symbol" aria-hidden="true">!</span>
-              <h3>Useful alerts, without the noise.</h3>
-              <p>
-                Riders can flag a problem, leaders can see a confirmed
-                off-course alert, and everyone has a simpler view of what needs
-                attention.
-              </p>
-            </div>
-            <img
-              class="feature-image"
-              src="/assets/ride-awareness-alerts.png"
-              alt="The Tail End Charlie awareness screen with a roadworks hazard and a coordinator alert."
-            />
-          </article>
+            <figcaption>Planning a loop and finding fuel in Bristol</figcaption>
+          </figure>
         </div>
       </section>
 
-      <section class="principles wrap">
-        <div class="principles-art" aria-hidden="true">
-          <img src="/assets/tail-end-charlie-icon.png" alt="" />
-          <div class="principles-route"></div>
-        </div>
-        <div class="section-heading">
-          <p class="eyebrow"><span></span> Built around the ride</p>
-          <h2>Less screen time. More road time.</h2>
-          <p>
-            Heading-up navigation, automatic marker prompts, a big rider alert,
-            and a mini-map for the group are designed to be read at a glance and
-            left alone while moving.
-          </p>
-          <ul class="checklist">
-            <li>Road-following GPX routes and downloadable map areas</li>
-            <li>
-              Navigation handoffs for Calimoto, MyRoute-app, Google Maps, and
-              more
-            </li>
-            <li>Optional nearby relay alongside the online group service</li>
-          </ul>
-        </div>
-      </section>
-
-      <section class="alpha wrap" id="open-beta">
-        <div>
-          <p class="eyebrow"><span></span> Open beta</p>
-          <h2>Built in the open, tested on real rides.</h2>
-          <p>
-            Tail End Charlie is in an early, UK-first open beta. Anyone in the
-            United Kingdom can join without a personal invitation. It is not an
-            emergency service and cannot call for help: the emergency-stop
-            alert reaches only the riders in your group. Navigation and speed
-            limits are advisory and can be wrong or out of date. Road signs
-            and the law come first. Never handle your phone while riding; set
-            it up before you move off. Offline maps help when coverage drops,
-            but they are not a substitute for a planned route and a charged
-            phone. Nearby Bluetooth sharing has not been verified, so do not
-            rely on it.
-          </p>
-        </div>
-        <div class="alpha-actions">
-          <a
-            class="button button-primary"
-            href="https://github.com/osholt/tailendcharlie"
-          >
-            Follow development <span aria-hidden="true">↗</span>
-          </a>
-          <span
-            >iOS open beta is on TestFlight. Android open testing is on Google
-            Play, starting in the United Kingdom.</span
-          >
-          <p class="alpha-note">
-            Questions, bugs and feedback go to
-            <a
-              href="mailto:testing@tailendcharlie.app?subject=Open%20beta%20support&amp;body=iOS%20or%20Android%3F%20"
-              >testing@tailendcharlie.app</a
-            >. Tail End Charlie is for riders aged 17 or over and is not an
-            emergency service.
-          </p>
+      <section class="beta" id="open-beta" aria-labelledby="beta-title">
+        <div class="wrap">
+          <div>
+            <h2 id="beta-title">Try Tail End Charlie</h2>
+            <p>
+              We’re preparing an early, UK-first open beta for iPhone and
+              Android. It’s for riders aged 17 or over.
+            </p>
+            <p>
+              The iOS open beta is on TestFlight. Android open testing is on
+              Google Play. Tell us which phone you use and we’ll send you
+              joining instructions.
+            </p>
+            <a class="action" href="mailto:testing@tailendcharlie.app?subject=Beta%20access&amp;body=I%27d%20like%20to%20try%20Tail%20End%20Charlie%20on%20">
+              Email for beta access
+              <svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true">
+                <rect x="2" y="4" width="20" height="16" rx="3" />
+                <path d="m3 6 9 7 9-7" />
+              </svg>
+            </a>
+          </div>
+          <aside aria-labelledby="safety-title">
+            <h3 id="safety-title">Before you ride</h3>
+            <p>
+              Never handle your phone while riding. Set it up before you move
+              off. Navigation and speed limits are advisory. Follow road signs
+              and local laws.
+            </p>
+            <p>
+              Tail End Charlie is not an emergency service and cannot call for
+              help. SOS only alerts riders in your group.
+            </p>
+            <p>
+              Nearby Bluetooth sharing has not been verified. Carry a charged
+              phone and know your route.
+            </p>
+          </aside>
         </div>
       </section>
     </main>
 
-    <footer class="site-footer wrap">
-      <a class="brand" href="#top">
-        <img
-          src="/assets/tail-end-charlie-icon.png"
-          alt=""
-          width="36"
-          height="36"
-        />
-        <span>Tail End Charlie</span>
-      </a>
-      <p>Nobody gets left behind.</p>
-      <nav aria-label="Legal">
-        <a href="/planner.html">Plan a ride</a>
-        <a href="/privacy.html">Privacy</a>
-        <a href="/terms.html">Terms</a>
-        <a href="mailto:testing@tailendcharlie.app?subject=Beta%20support"
-          >Beta support</a
-        >
-        <a href="https://github.com/osholt/tailendcharlie">GitHub</a>
-      </nav>
+    <footer>
+      <div class="wrap">
+        <a class="brand" href="#top">
+          <img src="/assets/tail-end-charlie-icon-144.png" width="36" height="36" alt="" />
+          Tail End Charlie
+        </a>
+        <nav aria-label="Footer">
+          <a href="/planner.html">Plan a ride</a>
+          <a href="/privacy.html">Privacy</a>
+          <a href="/terms.html">Terms</a>
+          <a href="mailto:testing@tailendcharlie.app">testing@tailendcharlie.app</a>
+          <a href="https://github.com/osholt/tailendcharlie">GitHub</a>
+        </nav>
+      </div>
     </footer>
+
+    <dialog aria-label="App screenshot" id="viewer">
+      <button type="button" aria-label="Close screenshot" autofocus>
+        <svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true">
+          <path d="m5 5 14 14M19 5 5 19" />
+        </svg>
+      </button>
+    </dialog>
+    <script src="/home.js?v=c6ac4b86"></script>
   </body>
 </html>

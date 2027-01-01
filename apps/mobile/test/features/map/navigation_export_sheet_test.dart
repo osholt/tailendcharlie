@@ -49,4 +49,38 @@ void main() {
     await tester.pumpAndSettle();
     expect(selected, NavigationTarget.harleyDavidson);
   });
+
+  testWidgets('back button dismisses the obsidian export sheet cleanly', (
+    tester,
+  ) async {
+    var closed = false;
+    NavigationTarget? selected;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Builder(
+          builder: (context) => Scaffold(
+            body: FilledButton(
+              onPressed: () async {
+                selected = await NavigationExportSheet.show(context);
+                closed = true;
+              },
+              child: const Text('Open'),
+            ),
+          ),
+        ),
+      ),
+    );
+
+    await tester.tap(find.text('Open'));
+    await tester.pumpAndSettle();
+
+    final back = find.byKey(const Key('navigation-export-back'));
+    expect(back, findsOneWidget);
+    await tester.tap(back);
+    await tester.pumpAndSettle();
+
+    expect(closed, isTrue);
+    expect(selected, isNull);
+    expect(find.byType(NavigationExportSheet), findsNothing);
+  });
 }

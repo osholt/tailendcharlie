@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 
 import '../../app/tec_theme.dart';
+import '../../l10n/l10n_extensions.dart';
 
 /// Width of the landscape riding column: the turn card and the dock.
 ///
@@ -333,7 +334,7 @@ class RideDock extends StatelessWidget {
               Expanded(child: _fade(action)),
           ]),
         ),
-      if (hasInfo) _infoRow(),
+      if (hasInfo) _infoRow(context),
       if (targets.isNotEmpty)
         Row(key: const Key('ride-dock-targets'), children: _spaced(targets)),
     ];
@@ -372,8 +373,9 @@ class RideDock extends StatelessWidget {
     ],
   ];
 
-  Widget _infoRow() {
+  Widget _infoRow(BuildContext context) {
     final open = onOpenMenu;
+    final menuLabel = context.l10n.menuLabel;
     final row = ConstrainedBox(
       constraints: const BoxConstraints(minHeight: 48),
       child: Row(
@@ -406,7 +408,7 @@ class RideDock extends StatelessWidget {
             Semantics(
               key: const Key('ride-menu-button'),
               button: true,
-              label: 'Menu',
+              label: menuLabel,
               onTap: open,
               excludeSemantics: true,
               child: _fade(_MenuTile(decorator: menuDecorator)),
@@ -439,15 +441,15 @@ class _MenuTile extends StatelessWidget {
         color: TecColors.surface3,
         borderRadius: BorderRadius.circular(TecRadius.control),
       ),
-      child: const Row(
+      child: Row(
         mainAxisSize: MainAxisSize.min,
         mainAxisAlignment: MainAxisAlignment.center,
         children: [
-          Icon(Icons.menu_rounded, size: 24, color: TecColors.text),
-          SizedBox(width: 6),
+          const Icon(Icons.menu_rounded, size: 24, color: TecColors.text),
+          const SizedBox(width: 6),
           Text(
-            'Menu',
-            style: TextStyle(
+            context.l10n.menuLabel,
+            style: const TextStyle(
               color: TecColors.text,
               fontSize: 16,
               fontWeight: FontWeight.w700,

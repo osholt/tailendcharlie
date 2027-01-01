@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../app/tec_theme.dart';
+import '../../l10n/l10n_extensions.dart';
 import '../../services/entitlements/tec_entitlements.dart';
 
 /// Honest, gloves-friendly Tail End Charlie Pro sheet.
@@ -103,6 +104,7 @@ class _TecProSheetState extends State<TecProSheet> {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = context.l10n;
     final textTheme = Theme.of(context).textTheme;
     return SafeArea(
       top: false,
@@ -111,12 +113,11 @@ class _TecProSheetState extends State<TecProSheet> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Text('Tail End Charlie Pro', style: textTheme.headlineSmall),
+            Text(l10n.tecProTitle, style: textTheme.headlineSmall),
             const SizedBox(height: 6),
-            const Text(
-              'Optional extras for riders who want more planning tools. '
-              'The group ride itself stays free.',
-              style: TextStyle(color: TecColors.textMuted, height: 1.35),
+            Text(
+              l10n.tecProSubtitle,
+              style: const TextStyle(color: TecColors.textMuted, height: 1.35),
             ),
             const SizedBox(height: 16),
             const _AlwaysFreeBanner(),
@@ -125,11 +126,11 @@ class _TecProSheetState extends State<TecProSheet> {
               const _BetaNotice(),
             ],
             const SizedBox(height: 18),
-            Text('Free and Pro', style: textTheme.titleMedium),
+            Text(l10n.tecProFreeAndPro, style: textTheme.titleMedium),
             const SizedBox(height: 10),
             const _FeatureComparison(),
             const SizedBox(height: 18),
-            Text('Plans', style: textTheme.titleMedium),
+            Text(l10n.tecProPlans, style: textTheme.titleMedium),
             const SizedBox(height: 10),
             for (final product in TecPlanProduct.values) ...[
               _PlanCard(
@@ -151,15 +152,17 @@ class _TecProSheetState extends State<TecProSheet> {
                   : null,
               child: Text(
                 _monetisationEnabled
-                    ? 'Continue with ${_selected.displayName}'
-                    : 'Available at public launch',
+                    ? l10n.tecProContinueWith(_selected.displayName)
+                    : l10n.tecProAvailableAtLaunch,
               ),
             ),
             const SizedBox(height: 10),
             OutlinedButton(
               key: const Key('tec-pro-restore'),
               onPressed: _restoring ? null : _restore,
-              child: Text(_restoring ? 'Restoring…' : 'Restore purchases'),
+              child: Text(
+                _restoring ? l10n.tecProRestoring : l10n.tecProRestorePurchases,
+              ),
             ),
             if (_restoreMessage != null) ...[
               const SizedBox(height: 8),
@@ -180,11 +183,11 @@ class _AlwaysFreeBanner extends StatelessWidget {
   const _AlwaysFreeBanner();
 
   @override
-  Widget build(BuildContext context) => const _Notice(
-    key: Key('tec-pro-always-free-banner'),
+  Widget build(BuildContext context) => _Notice(
+    key: const Key('tec-pro-always-free-banner'),
     icon: Icons.verified_outlined,
     iconColor: TecColors.ok,
-    text: TecProSheet.alwaysFreeBanner,
+    text: context.l10n.tecProAlwaysFree,
     textColor: TecColors.text,
   );
 }
@@ -193,11 +196,11 @@ class _BetaNotice extends StatelessWidget {
   const _BetaNotice();
 
   @override
-  Widget build(BuildContext context) => const _Notice(
-    key: Key('tec-pro-beta-copy'),
+  Widget build(BuildContext context) => _Notice(
+    key: const Key('tec-pro-beta-copy'),
     icon: Icons.info_outline,
     iconColor: TecColors.textMuted,
-    text: TecProSheet.openBetaCopy,
+    text: context.l10n.tecProOpenBeta,
     textColor: TecColors.textMuted,
   );
 }

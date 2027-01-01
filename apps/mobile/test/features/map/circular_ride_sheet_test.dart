@@ -214,6 +214,12 @@ void main() {
         ),
       ),
     );
+    final more = find.text('More road options');
+    expect(find.byKey(const Key('circular-heatmap-preference')), findsNothing);
+    await tester.ensureVisible(more);
+    await tester.pumpAndSettle();
+    await tester.tap(more);
+    await tester.pumpAndSettle();
     Future<bool> offered() async {
       final field = find.byKey(const Key('circular-heatmap-preference'));
       await tester.ensureVisible(field);

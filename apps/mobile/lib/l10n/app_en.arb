@@ -1,0 +1,189 @@
+{
+  "@@locale": "en",
+  "appTitle": "Tail End Charlie",
+  "menuLabel": "Menu",
+  "settingsTitle": "Settings",
+  "doneLabel": "Done",
+  "cancelLabel": "Cancel",
+  "saveLabel": "Save",
+  "backLabel": "Back",
+  "openLabel": "Open",
+  "loadLabel": "Load",
+  "retryLabel": "Retry",
+  "dismissLabel": "Dismiss",
+  "offLabel": "Off",
+  "systemDefaultLabel": "System default",
+  "groupLabel": "Group",
+  "rideWithOthersLabel": "Ride with others",
+  "joinWithCodeLabel": "Join with a code",
+  "startGroupRideLabel": "Start a group ride",
+  "joinRideLabel": "Join ride",
+  "editRouteLabel": "Edit route",
+  "recordRouteLabel": "Record a route",
+  "trySimulatedRideLabel": "Try a simulated ride",
+  "rejoinRideLabel": "Rejoin ride {code}",
+  "@rejoinRideLabel": {
+    "placeholders": {
+      "code": {
+        "type": "String"
+      }
+    }
+  },
+  "recallPlannedRouteTitle": "Recall a planned route",
+  "viewRideAndExportsLabel": "View ride and exports",
+  "shareRideDiagnosticsLabel": "Share ride diagnostics",
+  "retryRestoreLabel": "Retry restore",
+  "keepCodeForNextTime": "Keep this code for next time",
+  "forgetSavedCode": "Forget saved code",
+  "updateAppLabel": "Update Tail End Charlie",
+  "tryAgainLabel": "Try again",
+  "scanInvitationTooltip": "Scan an invitation code",
+  "pasteRideCodeTooltip": "Paste ride code",
+  "sosLabel": "SOS",
+  "reportLabel": "Report",
+  "tellGroupLabel": "Tell group",
+  "leaveLabel": "Leave",
+  "rainLockLabel": "Rain lock",
+  "followMeLabel": "Follow me",
+  "settingsSectionYou": "You",
+  "setUpRiderProfile": "Set up rider profile",
+  "settingsSectionLanguage": "Language",
+  "languagePickerTitle": "App language",
+  "languageSearchHint": "Search languages",
+  "languageSystemSubtitle": "Follows your phone language",
+  "settingsSectionRidingScreen": "Riding screen",
+  "ridingDisplaySizeLabel": "Riding display size",
+  "ridingDisplaySizeNote": "Larger turn arrows, directions and distances.",
+  "showMappedSpeedLimit": "Show mapped speed limit",
+  "showMappedSpeedLimitSubtitle": "Mapped limits in local road units. Roadside signs always apply.",
+  "zoomMapWithSpeed": "Zoom the map with speed",
+  "showRouteTimeAndDistance": "Show route time and distance",
+  "showGroupMiniMap": "Show the group mini-map",
+  "useRoleDefault": "Use the default for my role",
+  "settingsSectionSpokenGuidance": "Spoken guidance",
+  "speakTurnInstructions": "Speak turn instructions",
+  "settingsSectionHelmetHandlebar": "Helmet & handlebar",
+  "handlebarControllerLabel": "Handlebar controller",
+  "duckBackgroundMusic": "Duck background music during prompts",
+  "headsetWakeTone": "Headset wake tone (Sena / Cardo)",
+  "useCallAudioForPrompts": "Use call audio for prompts",
+  "testHelmetAudio": "Test helmet audio",
+  "playingHelmetAudioCheck": "Playing helmet audio check…",
+  "settingsSectionSafetyRecording": "Safety & automatic recording",
+  "crashDetectionTitle": "Crash & tip-over detection",
+  "autoRecordRidesOver": "Auto-record rides over {distance}",
+  "@autoRecordRidesOver": {
+    "placeholders": {
+      "distance": {
+        "type": "String"
+      }
+    }
+  },
+  "settingsSectionOfflineMaps": "Offline touring maps",
+  "regionalOfflinePacks": "Regional offline packs",
+  "regionalOfflinePacksSubtitle": "Choose the touring regions you want at launch.",
+  "settingsSectionMap": "Map",
+  "mapAppearanceLabel": "Appearance",
+  "daytimeMapLabel": "Daytime map",
+  "mapLayersTitle": "Map layers",
+  "mapLayersSubtitle": "Which optional layers appear on the map",
+  "settingsSectionDistanceUnits": "Distance units",
+  "useAutomaticUnits": "Use automatic units",
+  "settingsSectionHeatmap": "Global rides heatmap",
+  "settingsSectionAbout": "About",
+  "privacyPolicyLabel": "Privacy Policy",
+  "termsOfUseLabel": "Terms of Use",
+  "betaSupportLabel": "Beta support",
+  "bikeFuelRangeTitle": "Bike fuel range",
+  "customTypicalRange": "Custom typical range ({unit})",
+  "@customTypicalRange": {
+    "placeholders": {
+      "unit": {
+        "type": "String"
+      }
+    }
+  },
+  "reserveWarningThreshold": "Reserve warning threshold ({unit})",
+  "@reserveWarningThreshold": {
+    "placeholders": {
+      "unit": {
+        "type": "String"
+      }
+    }
+  },
+  "clearTankRange": "Clear tank range",
+  "roadQualityPreference": "Road quality preference",
+  "stayOnMainUrbanRoads": "Stay on main roads in cities",
+  "stayOnMainUrbanRoadsSubtitle": "Avoid narrow residential shortcuts and alleys",
+  "roadRulesForCountry": "Road rules · {country}",
+  "@roadRulesForCountry": {
+    "placeholders": {
+      "country": {
+        "type": "String"
+      }
+    }
+  },
+  "borderCrossingsCount": "Border crossings · {count} countries",
+  "@borderCrossingsCount": {
+    "placeholders": {
+      "count": {
+        "type": "String"
+      }
+    }
+  },
+  "driveOnLeft": "Drive on left",
+  "driveOnRight": "Drive on right",
+  "camerasProhibited": "Cameras & alerts prohibited",
+  "fixedCamerasOnly": "Fixed cameras only",
+  "cameraAlertsAllowed": "Alerts allowed",
+  "noGeneralToll": "No general toll",
+  "checkLocalTolls": "Check local tolls",
+  "checkLocalFuelGrade": "Check local fuel grade",
+  "tecProTitle": "Tail End Charlie Pro",
+  "tecProSubtitle": "Optional extras for riders who want more planning tools. The group ride itself stays free.",
+  "tecProAlwaysFree": "Always free for every rider & group. Joining a ride, safety alerts, marker drop-offs, solo navigation and public POI edits never require Pro.",
+  "tecProOpenBeta": "All features are unlocked during open beta. Pro plans will activate via the App Store / Google Play at public launch.",
+  "tecProFreeAndPro": "Free and Pro",
+  "tecProPlans": "Plans",
+  "tecProAvailableAtLaunch": "Available at public launch",
+  "tecProRestorePurchases": "Restore purchases",
+  "tecProRestoring": "Restoring…",
+  "tecProContinueWith": "Continue with {plan}",
+  "@tecProContinueWith": {
+    "placeholders": {
+      "plan": {
+        "type": "String"
+      }
+    }
+  },
+  "routeStyleDirect": "Direct",
+  "routeStyleFlowing": "Flowing",
+  "routeStyleTwisty": "Twisty",
+  "routeStyleVeryTwisty": "Very twisty",
+  "navigateOrExportTitle": "Navigate or export",
+  "plannedFuelStopsTitle": "Planned fuel stops",
+  "addFuelStopsToRoute": "Add fuel stops to route",
+  "contingencyBackupLabel": "Backup stop",
+  "saveOnFuelStrategy": "Save on fuel",
+  "balancedFuelStrategy": "Balanced",
+  "minDetourStrategy": "Min detour",
+  "navTurnLeft": "Turn left",
+  "navTurnRight": "Turn right",
+  "navSlightLeft": "Bear left",
+  "navSlightRight": "Bear right",
+  "navSharpLeft": "Sharp left",
+  "navSharpRight": "Sharp right",
+  "navMakeUTurn": "Make a U-turn",
+  "navContinueStraight": "Continue straight",
+  "navKeepLeft": "Keep left",
+  "navKeepRight": "Keep right",
+  "navArriveDestination": "Arrive at the destination",
+  "navRoundaboutExit": "At the roundabout, take exit {exit}",
+  "@navRoundaboutExit": {
+    "placeholders": {
+      "exit": {
+        "type": "String"
+      }
+    }
+  }
+}

@@ -1,8 +1,10 @@
 import 'dart:convert';
+import 'dart:ui' show Locale;
 
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../services/natural_voice_pack.dart';
+import '../services/navigation_language.dart';
 import '../services/neural_spoken_guidance.dart';
 import '../services/spoken_audio_mode.dart';
 import '../services/spoken_guidance.dart';
@@ -52,10 +54,12 @@ class SpokenGuidanceController extends ChangeNotifier
     final audioFocus = PlatformSpokenGuidanceAudioFocus();
     final fallback = FlutterTtsSpokenGuidanceEngine(
       voiceProvider: () => _voice,
+      languageLocaleProvider: () => preferredLocale,
       audioFocus: audioFocus,
       onLifecycle: onLifecycle,
     );
     return AdaptiveNeuralSpokenGuidanceEngine(
+      languageLocaleProvider: () => preferredLocale,
       enabled: () =>
           naturalVoicePack.enabled && naturalVoicePack.modelDirectory != null,
       neuralFactory: () => _createNaturalEngine(
@@ -89,7 +93,7 @@ class SpokenGuidanceController extends ChangeNotifier
   final SharedPreferences? _preferences;
   SpokenAudioMode _mode;
   SpokenGuidanceVoice? _voice;
-  final Future<List<SpokenGuidanceVoice>> Function() _voiceLoader;
+  final Future<List<SpokenGuidanceVoice>> Function()? _voiceLoader;
 
   static Future<SpokenGuidanceController> load() async {
     final preferences = await SharedPreferences.getInstance();
@@ -113,7 +117,7 @@ class SpokenGuidanceController extends ChangeNotifier
       ),
       _voiceOnLoad(preferences),
       null,
-      loadSpokenGuidanceVoices,
+      null,
       naturalVoicePack,
       null,
     );
@@ -151,7 +155,7 @@ class SpokenGuidanceController extends ChangeNotifier
              (enabled ? SpokenAudioMode.everything : SpokenAudioMode.silent),
          voice,
          engine,
-         voiceLoader ?? loadSpokenGuidanceVoices,
+         voiceLoader,
          naturalVoicePack ??
              NaturalVoicePackController.inMemory(
                store: _UnavailableNaturalVoicePackStore(),
@@ -167,9 +171,17 @@ class SpokenGuidanceController extends ChangeNotifier
   bool get enabled => _mode != SpokenAudioMode.silent;
 
   SpokenAudioMode get mode => _mode;
-  SpokenGuidanceVoice? get voice => _voice;
+  Locale get preferredLocale => NavigationLanguage.currentLocale;
 
-  Future<List<SpokenGuidanceVoice>> availableVoices() => _voiceLoader();
+  /// Retain the saved choice for a later switch back to its language.
+  SpokenGuidanceVoice? get voice =>
+      _voice?.languageCode == preferredLocale.languageCode ? _voice : null;
+
+  Future<List<SpokenGuidanceVoice>> availableVoices({
+    Locale? preferredLocale,
+  }) =>
+      _voiceLoader?.call() ??
+      loadSpokenGuidanceVoices(null, preferredLocale ?? this.preferredLocale);
 
   Future<void> setVoice(SpokenGuidanceVoice? voice) async {
     final changed = _voice != voice;
@@ -196,12 +208,18 @@ class SpokenGuidanceController extends ChangeNotifier
   /// successful if a platform has no working speech engine (#503).
   Future<void> setVoiceAndPreview(SpokenGuidanceVoice? voice) async {
     await setVoice(voice);
+    final locale = voice?.languageCode == 'en'
+        ? const Locale('en', 'GB')
+        : preferredLocale;
     final preview =
         _engineOverride?.call() ??
-        FlutterTtsSpokenGuidanceEngine(voiceProvider: () => _voice);
+        FlutterTtsSpokenGuidanceEngine(
+          voiceProvider: () => voice,
+          preferredLocale: locale,
+        );
     try {
       await preview.configure();
-      await preview.speak(voicePreviewPhrase);
+      await preview.speak(_previewPhrase(locale));
     } on Object {
       // A voice preview is helpful, not a prerequisite for saving the choice.
       // The ordinary speech path will still fall back to the system default if
@@ -220,7 +238,9 @@ class SpokenGuidanceController extends ChangeNotifier
   }
 
   Future<void> previewNaturalVoice() async {
-    if (!naturalVoicePack.installed) return;
+    if (!naturalVoicePack.installed || preferredLocale.languageCode != 'en') {
+      return;
+    }
     final preview =
         _naturalPreviewEngineOverride?.call() ??
         _createNaturalEngine(
@@ -257,6 +277,48 @@ class SpokenGuidanceController extends ChangeNotifier
   }
 
   void _onNaturalVoiceChanged() => notifyListeners();
+
+  /// A short sample in the voice's language, independent of any live route.
+  static String _previewPhrase(Locale locale) => switch (locale.languageCode) {
+    'es' => 'Gira a la derecha.',
+    'fr' => 'Tournez à droite.',
+    'de' => 'Biegen Sie rechts ab.',
+    'it' => 'Svolta a destra.',
+    'pt' => 'Vire à direita.',
+    'nl' => 'Sla rechtsaf.',
+    'ca' => 'Gira a la dreta.',
+    'nb' => 'Sving til høyre.',
+    'sv' => 'Sväng höger.',
+    'da' => 'Drej til højre.',
+    'fi' => 'Käänny oikealle.',
+    'is' => 'Beygðu til hægri.',
+    'pl' => 'Skręć w prawo.',
+    'cs' => 'Odbočte vpravo.',
+    'sk' => 'Odbočte doprava.',
+    'hu' => 'Forduljon jobbra.',
+    'sl' => 'Zavijte desno.',
+    'hr' || 'bs' => 'Skrenite desno.',
+    'el' => 'Στρίψτε δεξιά.',
+    'ro' => 'Virați la dreapta.',
+    'bg' => 'Завийте надясно.',
+    'sr' => 'Скрените десно.',
+    'sq' => 'Kthehuni djathtas.',
+    'mk' => 'Свртете десно.',
+    'et' => 'Pöörake paremale.',
+    'lv' => 'Pagriezieties pa labi.',
+    'lt' => 'Pasukite į dešinę.',
+    'tr' => 'Sağa dönün.',
+    'ja' => '右に曲がってください。',
+    'ko' => '우회전하세요.',
+    'zh' => '請右轉。',
+    'th' => 'เลี้ยวขวา',
+    'vi' => 'Rẽ phải.',
+    'ms' => 'Belok ke kanan.',
+    'id' => 'Belok kanan.',
+    'hi' => 'दाएँ मुड़ें।',
+    'ar' => 'انعطف يمينًا.',
+    _ => voicePreviewPhrase,
+  };
 
   /// What the rider gets by pressing the map control once more.
   SpokenAudioMode get nextMode => nextSpokenAudioMode(_mode);

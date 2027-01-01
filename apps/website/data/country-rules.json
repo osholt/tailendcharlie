@@ -1,0 +1,1620 @@
+{
+ "schemaVersion": 1,
+ "countries": {
+  "ES": {
+   "name": "Spain",
+   "drivingSide": "right",
+   "distanceUnit": "km",
+   "speedUnit": "km/h",
+   "limits": {
+    "motorway": 120,
+    "expressway": 120,
+    "rural": 90,
+    "urban": 50
+   },
+   "limitsNote": "Autopistas and autovías 120. Conventional roads 90. The +20 km/h overtaking allowance ended in March 2022. Urban limits depend on lanes per direction and shared platforms.",
+   "cameraWarnings": "fixedCamerasOnly",
+   "cameraNote": "Only DGT-published fixed and section cameras. No live police checkpoint warnings. Radar detectors and jammers are prohibited.",
+   "tolls": "mixed",
+   "currency": "EUR",
+   "petrolGrade": "e5",
+   "motorwaysProhibited": false,
+   "motorwayMinimumCc": 50,
+   "advisories": [
+    "Check Madrid and Barcelona ZBE access and DGT Distintivo Ambiental eligibility. Barcelona requires foreign vehicle registration in advance.",
+    "Check seasonal closures in the Pyrenees, Picos de Europa and Sierra Nevada.",
+    "No mopeds on autopistas or autovías. Motorcycles, including 125 cc bikes, normally must maintain at least 60 km/h.",
+    "Some AP motorways charge tolls. A autovías are generally free."
+   ],
+   "liveFuelPrices": true
+  },
+  "GB": {
+   "name": "United Kingdom",
+   "drivingSide": "left",
+   "distanceUnit": "mi",
+   "speedUnit": "mph",
+   "limits": {
+    "motorway": 70,
+    "expressway": 70,
+    "rural": 60,
+    "urban": 30
+   },
+   "limitsNote": "70 on dual carriageways. Restricted roads in Wales generally have a 20 mph limit.",
+   "cameraWarnings": "allowed",
+   "cameraNote": null,
+   "tolls": "barrierOrElectronic",
+   "currency": "GBP",
+   "petrolGrade": "e10",
+   "motorwaysProhibited": false,
+   "motorwayMinimumCc": 50,
+   "advisories": [
+    "Check London ULEZ eligibility and local clean air zones.",
+    "Learner motorcyclists and motorcycles under 50 cc cannot use motorways in Great Britain."
+   ],
+   "liveFuelPrices": true
+  },
+  "IM": {
+   "name": "Isle of Man",
+   "drivingSide": "left",
+   "distanceUnit": "mi",
+   "speedUnit": "mph",
+   "limits": {
+    "urban": 30
+   },
+   "limitsNote": "Only explicitly derestricted roads have no general maximum. Follow town, village and temporary limits.",
+   "cameraWarnings": "prohibited",
+   "cameraNote": "Enforcement alerts disabled pending local review.",
+   "tolls": "none",
+   "currency": "GBP",
+   "petrolGrade": "e5",
+   "motorwaysProhibited": false,
+   "motorwayMinimumCc": null,
+   "advisories": [
+    "Check TT closures and temporary one-way restrictions on the Mountain Road."
+   ],
+   "liveFuelPrices": false
+  },
+  "JE": {
+   "name": "Jersey",
+   "drivingSide": "left",
+   "distanceUnit": "mi",
+   "speedUnit": "mph",
+   "limits": {
+    "rural": 40,
+    "urban": 30
+   },
+   "limitsNote": "Island maximum 40 mph. Signed Green Lanes are 15 mph.",
+   "cameraWarnings": "prohibited",
+   "cameraNote": "Enforcement alerts disabled pending local review.",
+   "tolls": "none",
+   "currency": "GBP",
+   "petrolGrade": "e5",
+   "motorwaysProhibited": false,
+   "motorwayMinimumCc": null,
+   "advisories": [
+    "Give priority to walkers, cyclists and horse riders on Green Lanes."
+   ],
+   "liveFuelPrices": false
+  },
+  "GG": {
+   "name": "Guernsey",
+   "drivingSide": "left",
+   "distanceUnit": "mi",
+   "speedUnit": "mph",
+   "limits": {
+    "rural": 35
+   },
+   "limitsNote": "Guernsey island maximum 35 mph. Other islands have their own rules.",
+   "cameraWarnings": "prohibited",
+   "cameraNote": "Enforcement alerts disabled pending local review.",
+   "tolls": "none",
+   "currency": "GBP",
+   "petrolGrade": "e5",
+   "motorwaysProhibited": false,
+   "motorwayMinimumCc": null,
+   "advisories": [
+    "Take turns at filter-in-turn junctions. Check access before taking a motorcycle to a smaller island."
+   ],
+   "liveFuelPrices": false
+  },
+  "FR": {
+   "name": "France",
+   "drivingSide": "right",
+   "distanceUnit": "km",
+   "speedUnit": "km/h",
+   "limits": {
+    "motorway": 130,
+    "expressway": 110,
+    "rural": 80,
+    "urban": 50
+   },
+   "limitsNote": "Dry conditions. Lower limits apply in rain and poor visibility. Some rural roads are signed 90.",
+   "cameraWarnings": "prohibited",
+   "cameraNote": "Disable precise camera and enforcement locations under Code de la route R413-15.",
+   "tolls": "barrierOrElectronic",
+   "currency": "EUR",
+   "petrolGrade": "e10",
+   "motorwaysProhibited": false,
+   "motorwayMinimumCc": null,
+   "advisories": [
+    "Check Crit’Air sticker requirements for each ZFE.",
+    "Wear approved gloves and check Alpine pass closures."
+   ],
+   "liveFuelPrices": true
+  },
+  "PT": {
+   "name": "Portugal",
+   "drivingSide": "right",
+   "distanceUnit": "km",
+   "speedUnit": "km/h",
+   "limits": {
+    "motorway": 120,
+    "expressway": 100,
+    "rural": 90,
+    "urban": 50
+   },
+   "limitsNote": "For motorcycles over 50 cc without a sidecar. Lower limits apply to other classes.",
+   "cameraWarnings": "prohibited",
+   "cameraNote": "Enforcement alerts disabled pending local review.",
+   "tolls": "barrierOrElectronic",
+   "currency": "EUR",
+   "petrolGrade": "e5",
+   "motorwaysProhibited": false,
+   "motorwayMinimumCc": 50,
+   "advisories": [
+    "Motorcycles of 50 cc or less cannot use motorways.",
+    "Check electronic toll payment options for foreign plates before riding.",
+    "Check Lisbon low-emission zone access."
+   ],
+   "liveFuelPrices": false
+  },
+  "AD": {
+   "name": "Andorra",
+   "drivingSide": "right",
+   "distanceUnit": "km",
+   "speedUnit": "km/h",
+   "limits": {
+    "urban": 50
+   },
+   "limitsNote": "Main roads 90 and secondary roads 60. Check signed limits on passes and in tunnels.",
+   "cameraWarnings": "prohibited",
+   "cameraNote": "Enforcement alerts disabled pending local review.",
+   "tolls": "barrierOrElectronic",
+   "currency": "EUR",
+   "petrolGrade": "e5",
+   "motorwaysProhibited": false,
+   "motorwayMinimumCc": null,
+   "advisories": [
+    "Wear a helmet and gloves. Check snow restrictions at Port d’Envalira and the toll for the Envalira tunnel."
+   ],
+   "liveFuelPrices": false
+  },
+  "GI": {
+   "name": "Gibraltar",
+   "drivingSide": "right",
+   "distanceUnit": "km",
+   "speedUnit": "km/h",
+   "limits": {
+    "urban": 50
+   },
+   "limitsNote": "Observe lower signed limits in town and tunnels.",
+   "cameraWarnings": "prohibited",
+   "cameraNote": "Enforcement alerts disabled pending local review.",
+   "tolls": "none",
+   "currency": "GIP",
+   "petrolGrade": "e5",
+   "motorwaysProhibited": false,
+   "motorwayMinimumCc": null,
+   "advisories": [
+    "Keep right and read signs in km/h. Check border and tunnel access."
+   ],
+   "liveFuelPrices": false
+  },
+  "DE": {
+   "name": "Germany",
+   "drivingSide": "right",
+   "distanceUnit": "km",
+   "speedUnit": "km/h",
+   "limits": {
+    "rural": 100,
+    "urban": 50
+   },
+   "limitsNote": "130 km/h is advisory on unrestricted Autobahn sections. Obey fixed and variable limits.",
+   "cameraWarnings": "prohibited",
+   "cameraNote": "StVO §23(1c) prohibits using enforcement warning functions while driving.",
+   "tolls": "none",
+   "currency": "EUR",
+   "petrolGrade": "e10",
+   "motorwaysProhibited": false,
+   "motorwayMinimumCc": null,
+   "advisories": [
+    "Check motorcycle Streckensperrungen, especially on weekends and public holidays."
+   ],
+   "liveFuelPrices": false
+  },
+  "CH": {
+   "name": "Switzerland",
+   "drivingSide": "right",
+   "distanceUnit": "km",
+   "speedUnit": "km/h",
+   "limits": {
+    "motorway": 120,
+    "expressway": 100,
+    "rural": 80,
+    "urban": 50
+   },
+   "limitsNote": null,
+   "cameraWarnings": "prohibited",
+   "cameraNote": "SVG Art. 98a (formerly Art. 57b) restricts enforcement warnings. Remove camera data before entering.",
+   "tolls": "vignette",
+   "currency": "CHF",
+   "petrolGrade": "e5",
+   "motorwaysProhibited": false,
+   "motorwayMinimumCc": null,
+   "advisories": [
+    "Motorcycles need a CHF 40 annual vignette on designated motorways and expressways.",
+    "Check seasonal Alpine pass closures."
+   ],
+   "liveFuelPrices": false
+  },
+  "AT": {
+   "name": "Austria",
+   "drivingSide": "right",
+   "distanceUnit": "km",
+   "speedUnit": "km/h",
+   "limits": {
+    "motorway": 130,
+    "rural": 100,
+    "urban": 50
+   },
+   "limitsNote": "Observe signed IG-L limits and 110 km/h night restrictions on the A10, A12, A13 and A14.",
+   "cameraWarnings": "allowed",
+   "cameraNote": "GPS location warnings are allowed. Jammers are prohibited.",
+   "tolls": "vignette",
+   "currency": "EUR",
+   "petrolGrade": "e10",
+   "motorwaysProhibited": false,
+   "motorwayMinimumCc": null,
+   "advisories": [
+    "Check motorcycle vignette coverage and separate section tolls.",
+    "From 15 April to 31 October, selected Tirol roads ban motorcycles with registered stationary noise above 95 dB(A). Check weekend diversion closures."
+   ],
+   "liveFuelPrices": false
+  },
+  "IT": {
+   "name": "Italy",
+   "drivingSide": "right",
+   "distanceUnit": "km",
+   "speedUnit": "km/h",
+   "limits": {
+    "motorway": 130,
+    "expressway": 110,
+    "rural": 90,
+    "urban": 50
+   },
+   "limitsNote": "Rain reduces autostrada limits to 110 km/h and main extraurban limits to 90 km/h.",
+   "cameraWarnings": "fixedCamerasOnly",
+   "cameraNote": "Use published fixed camera locations only. Radar detectors are prohibited.",
+   "tolls": "barrierOrElectronic",
+   "currency": "EUR",
+   "petrolGrade": "e5",
+   "motorwaysProhibited": false,
+   "motorwayMinimumCc": null,
+   "advisories": [
+    "Check local ZTL permits before entering historic centres.",
+    "Check rider age and motorcycle eligibility, autostrada tolls and Tutor average-speed controls."
+   ],
+   "liveFuelPrices": true
+  },
+  "IE": {
+   "name": "Ireland",
+   "drivingSide": "left",
+   "distanceUnit": "km",
+   "speedUnit": "km/h",
+   "limits": {
+    "motorway": 120,
+    "urban": 50
+   },
+   "limitsNote": "Since February 2025 rural local roads generally have a 60 km/h limit. Regional roads are generally 80 and national roads 100. Follow local signs.",
+   "cameraWarnings": "prohibited",
+   "cameraNote": "Enforcement alerts disabled pending local review.",
+   "tolls": "barrierOrElectronic",
+   "currency": "EUR",
+   "petrolGrade": "e10",
+   "motorwaysProhibited": false,
+   "motorwayMinimumCc": null,
+   "advisories": [
+    "Keep left. Speed signs change from mph to km/h when entering from Northern Ireland."
+   ],
+   "liveFuelPrices": false
+  },
+  "BE": {
+   "name": "Belgium",
+   "drivingSide": "right",
+   "distanceUnit": "km",
+   "speedUnit": "km/h",
+   "limits": {
+    "motorway": 120
+   },
+   "limitsNote": "Ordinary rural roads generally 70 in Flanders and 90 in Wallonia. Most Brussels streets are 30.",
+   "cameraWarnings": "prohibited",
+   "cameraNote": "Enforcement alerts disabled pending local review.",
+   "tolls": "barrierOrElectronic",
+   "currency": "EUR",
+   "petrolGrade": "e10",
+   "motorwaysProhibited": false,
+   "motorwayMinimumCc": null,
+   "advisories": [
+    "The Brussels LEZ includes motorcycles from 2026. Check eligibility and register foreign plates where required."
+   ],
+   "liveFuelPrices": false
+  },
+  "NL": {
+   "name": "Netherlands",
+   "drivingSide": "right",
+   "distanceUnit": "km",
+   "speedUnit": "km/h",
+   "limits": {
+    "expressway": 100,
+    "rural": 80,
+    "urban": 50
+   },
+   "limitsNote": "The statutory motorway maximum is 130 km/h. Most sections are limited to 100 km/h from 06:00 to 19:00. Check overhead signs and time plates.",
+   "cameraWarnings": "prohibited",
+   "cameraNote": "Enforcement alerts disabled pending local review.",
+   "tolls": "barrierOrElectronic",
+   "currency": "EUR",
+   "petrolGrade": "e10",
+   "motorwaysProhibited": false,
+   "motorwayMinimumCc": null,
+   "advisories": [
+    "Filtering is allowed in congestion. Follow the Dutch motorcycle filtering code.",
+    "Check local motorcycle restrictions on dike roads and electronic tolls on the A24."
+   ],
+   "liveFuelPrices": false
+  },
+  "LU": {
+   "name": "Luxembourg",
+   "drivingSide": "right",
+   "distanceUnit": "km",
+   "speedUnit": "km/h",
+   "limits": {
+    "motorway": 130,
+    "rural": 90,
+    "urban": 50
+   },
+   "limitsNote": "Motorway limit drops to 110 km/h in rain.",
+   "cameraWarnings": "prohibited",
+   "cameraNote": "Enforcement alerts disabled pending local review.",
+   "tolls": "none",
+   "currency": "EUR",
+   "petrolGrade": "e10",
+   "motorwaysProhibited": false,
+   "motorwayMinimumCc": null,
+   "advisories": [
+    "Watch for changing wet-weather speed limits on motorways."
+   ],
+   "liveFuelPrices": false
+  },
+  "MC": {
+   "name": "Monaco",
+   "drivingSide": "right",
+   "distanceUnit": "km",
+   "speedUnit": "km/h",
+   "limits": {},
+   "limitsNote": null,
+   "cameraWarnings": "prohibited",
+   "cameraNote": "Enforcement alerts disabled pending local review.",
+   "tolls": "none",
+   "currency": "EUR",
+   "petrolGrade": null,
+   "motorwaysProhibited": false,
+   "motorwayMinimumCc": null,
+   "advisories": [
+    "No motorway. Follow signed 30 and 70 km/h sections in the urban network."
+   ],
+   "liveFuelPrices": false
+  },
+  "SM": {
+   "name": "San Marino",
+   "drivingSide": "right",
+   "distanceUnit": "km",
+   "speedUnit": "km/h",
+   "limits": {},
+   "limitsNote": null,
+   "cameraWarnings": "prohibited",
+   "cameraNote": "Enforcement alerts disabled pending local review.",
+   "tolls": "none",
+   "currency": "EUR",
+   "petrolGrade": null,
+   "motorwaysProhibited": false,
+   "motorwayMinimumCc": null,
+   "advisories": [
+    "The network maximum is 70 km/h unless signed lower. There is no motorway."
+   ],
+   "liveFuelPrices": false
+  },
+  "LI": {
+   "name": "Liechtenstein",
+   "drivingSide": "right",
+   "distanceUnit": "km",
+   "speedUnit": "km/h",
+   "limits": {
+    "expressway": 100,
+    "rural": 80,
+    "urban": 50
+   },
+   "limitsNote": null,
+   "cameraWarnings": "prohibited",
+   "cameraNote": "Enforcement alerts disabled pending local review.",
+   "tolls": "none",
+   "currency": "CHF",
+   "petrolGrade": null,
+   "motorwaysProhibited": false,
+   "motorwayMinimumCc": null,
+   "advisories": [
+    "No domestic motorway. Check Swiss vignette requirements before crossing the border."
+   ],
+   "liveFuelPrices": false
+  },
+  "MT": {
+   "name": "Malta",
+   "drivingSide": "left",
+   "distanceUnit": "km",
+   "speedUnit": "km/h",
+   "limits": {},
+   "limitsNote": null,
+   "cameraWarnings": "prohibited",
+   "cameraNote": "Enforcement alerts disabled pending local review.",
+   "tolls": "none",
+   "currency": "EUR",
+   "petrolGrade": null,
+   "motorwaysProhibited": false,
+   "motorwayMinimumCc": null,
+   "advisories": [
+    "Keep left on Malta and Gozo. There is no motorway. Follow posted limits."
+   ],
+   "liveFuelPrices": false
+  },
+  "NO": {
+   "name": "Norway",
+   "drivingSide": "right",
+   "distanceUnit": "km",
+   "speedUnit": "km/h",
+   "limits": {
+    "motorway": 100,
+    "rural": 80,
+    "urban": 50
+   },
+   "limitsNote": "Some motorway sections are signed 110 km/h.",
+   "cameraWarnings": "prohibited",
+   "cameraNote": "Enforcement alerts disabled pending local review.",
+   "tolls": "unknown",
+   "currency": "NOK",
+   "petrolGrade": null,
+   "motorwaysProhibited": false,
+   "motorwayMinimumCc": null,
+   "advisories": [
+    "Use daytime lights and keep a reflective vest within reach."
+   ],
+   "liveFuelPrices": false
+  },
+  "SE": {
+   "name": "Sweden",
+   "drivingSide": "right",
+   "distanceUnit": "km",
+   "speedUnit": "km/h",
+   "limits": {
+    "rural": 70,
+    "urban": 50
+   },
+   "limitsNote": "Motorway limits of 110 or 120 km/h depend on signs.",
+   "cameraWarnings": "prohibited",
+   "cameraNote": "Enforcement alerts disabled pending local review.",
+   "tolls": "barrierOrElectronic",
+   "currency": "SEK",
+   "petrolGrade": null,
+   "motorwaysProhibited": false,
+   "motorwayMinimumCc": null,
+   "advisories": [
+    "Check congestion charge exemptions and the Öresund bridge toll."
+   ],
+   "liveFuelPrices": false
+  },
+  "DK": {
+   "name": "Denmark",
+   "drivingSide": "right",
+   "distanceUnit": "km",
+   "speedUnit": "km/h",
+   "limits": {
+    "motorway": 130,
+    "rural": 80,
+    "urban": 50
+   },
+   "limitsNote": null,
+   "cameraWarnings": "prohibited",
+   "cameraNote": "Enforcement alerts disabled pending local review.",
+   "tolls": "barrierOrElectronic",
+   "currency": "DKK",
+   "petrolGrade": null,
+   "motorwaysProhibited": false,
+   "motorwayMinimumCc": null,
+   "advisories": [
+    "Do not filter between lanes in a traffic jam. Check bridge tolls."
+   ],
+   "liveFuelPrices": false
+  },
+  "FI": {
+   "name": "Finland",
+   "drivingSide": "right",
+   "distanceUnit": "km",
+   "speedUnit": "km/h",
+   "limits": {
+    "rural": 80,
+    "urban": 50
+   },
+   "limitsNote": "Motorways can be signed 120 km/h in summer and 100 km/h in winter.",
+   "cameraWarnings": "prohibited",
+   "cameraNote": "Enforcement alerts disabled pending local review.",
+   "tolls": "unknown",
+   "currency": "EUR",
+   "petrolGrade": null,
+   "motorwaysProhibited": false,
+   "motorwayMinimumCc": null,
+   "advisories": [
+    "Do not filter in traffic. Check seasonal speed signs."
+   ],
+   "liveFuelPrices": false
+  },
+  "IS": {
+   "name": "Iceland",
+   "drivingSide": "right",
+   "distanceUnit": "km",
+   "speedUnit": "km/h",
+   "limits": {
+    "urban": 50
+   },
+   "limitsNote": "No motorway. Outside towns the maximum is 90 km/h on paved roads and 80 on gravel.",
+   "cameraWarnings": "prohibited",
+   "cameraNote": "Enforcement alerts disabled pending local review.",
+   "tolls": "unknown",
+   "currency": "ISK",
+   "petrolGrade": null,
+   "motorwaysProhibited": false,
+   "motorwayMinimumCc": null,
+   "advisories": [
+    "Check gravel surfaces, weather and closures before departure."
+   ],
+   "liveFuelPrices": false
+  },
+  "PL": {
+   "name": "Poland",
+   "drivingSide": "right",
+   "distanceUnit": "km",
+   "speedUnit": "km/h",
+   "limits": {
+    "motorway": 140,
+    "rural": 90,
+    "urban": 50
+   },
+   "limitsNote": null,
+   "cameraWarnings": "prohibited",
+   "cameraNote": "Enforcement alerts disabled pending local review.",
+   "tolls": "barrierOrElectronic",
+   "currency": "PLN",
+   "petrolGrade": null,
+   "motorwaysProhibited": false,
+   "motorwayMinimumCc": null,
+   "advisories": [
+    "Check motorway toll sections and local bus-lane permissions."
+   ],
+   "liveFuelPrices": false
+  },
+  "CZ": {
+   "name": "Czechia",
+   "drivingSide": "right",
+   "distanceUnit": "km",
+   "speedUnit": "km/h",
+   "limits": {
+    "motorway": 130,
+    "rural": 90,
+    "urban": 50
+   },
+   "limitsNote": null,
+   "cameraWarnings": "prohibited",
+   "cameraNote": "Enforcement alerts disabled pending local review.",
+   "tolls": "none",
+   "currency": "CZK",
+   "petrolGrade": null,
+   "motorwaysProhibited": false,
+   "motorwayMinimumCc": null,
+   "advisories": [
+    "Motorcycles are exempt from the motorway vignette."
+   ],
+   "liveFuelPrices": false
+  },
+  "SK": {
+   "name": "Slovakia",
+   "drivingSide": "right",
+   "distanceUnit": "km",
+   "speedUnit": "km/h",
+   "limits": {
+    "motorway": 130,
+    "rural": 90,
+    "urban": 50
+   },
+   "limitsNote": null,
+   "cameraWarnings": "prohibited",
+   "cameraNote": "Enforcement alerts disabled pending local review.",
+   "tolls": "none",
+   "currency": "EUR",
+   "petrolGrade": null,
+   "motorwaysProhibited": false,
+   "motorwayMinimumCc": null,
+   "advisories": [
+    "Motorcycles are exempt from the motorway vignette. Check vehicle classification for combinations."
+   ],
+   "liveFuelPrices": false
+  },
+  "HU": {
+   "name": "Hungary",
+   "drivingSide": "right",
+   "distanceUnit": "km",
+   "speedUnit": "km/h",
+   "limits": {
+    "motorway": 130,
+    "rural": 90,
+    "urban": 50
+   },
+   "limitsNote": null,
+   "cameraWarnings": "prohibited",
+   "cameraNote": "Enforcement alerts disabled pending local review.",
+   "tolls": "vignette",
+   "currency": "HUF",
+   "petrolGrade": null,
+   "motorwaysProhibited": false,
+   "motorwayMinimumCc": null,
+   "advisories": [
+    "Check the D1M motorcycle e-vignette before using toll roads. Filter only where permitted in stationary queues."
+   ],
+   "liveFuelPrices": false
+  },
+  "SI": {
+   "name": "Slovenia",
+   "drivingSide": "right",
+   "distanceUnit": "km",
+   "speedUnit": "km/h",
+   "limits": {
+    "motorway": 130,
+    "rural": 90,
+    "urban": 50
+   },
+   "limitsNote": null,
+   "cameraWarnings": "prohibited",
+   "cameraNote": "Enforcement alerts disabled pending local review.",
+   "tolls": "vignette",
+   "currency": "EUR",
+   "petrolGrade": null,
+   "motorwaysProhibited": false,
+   "motorwayMinimumCc": null,
+   "advisories": [
+    "Buy a motorcycle e-vignette before entering designated motorways or expressways."
+   ],
+   "liveFuelPrices": false
+  },
+  "HR": {
+   "name": "Croatia",
+   "drivingSide": "right",
+   "distanceUnit": "km",
+   "speedUnit": "km/h",
+   "limits": {
+    "motorway": 130,
+    "rural": 90,
+    "urban": 50
+   },
+   "limitsNote": null,
+   "cameraWarnings": "prohibited",
+   "cameraNote": "Enforcement alerts disabled pending local review.",
+   "tolls": "barrierOrElectronic",
+   "currency": "EUR",
+   "petrolGrade": null,
+   "motorwaysProhibited": false,
+   "motorwayMinimumCc": null,
+   "advisories": [
+    "Allow for distance-based motorway tolls."
+   ],
+   "liveFuelPrices": false
+  },
+  "GR": {
+   "name": "Greece",
+   "drivingSide": "right",
+   "distanceUnit": "km",
+   "speedUnit": "km/h",
+   "limits": {
+    "motorway": 130,
+    "rural": 90,
+    "urban": 50
+   },
+   "limitsNote": null,
+   "cameraWarnings": "prohibited",
+   "cameraNote": "Enforcement alerts disabled pending local review.",
+   "tolls": "barrierOrElectronic",
+   "currency": "EUR",
+   "petrolGrade": null,
+   "motorwaysProhibited": false,
+   "motorwayMinimumCc": null,
+   "advisories": [
+    "Allow for motorway tolls. Check lower limits for motorcycles up to 125 cc and the rider alcohol limit of 0.2 g/L."
+   ],
+   "liveFuelPrices": false
+  },
+  "CY": {
+   "name": "Cyprus",
+   "drivingSide": "left",
+   "distanceUnit": "km",
+   "speedUnit": "km/h",
+   "limits": {
+    "motorway": 100,
+    "rural": 80,
+    "urban": 50
+   },
+   "limitsNote": null,
+   "cameraWarnings": "prohibited",
+   "cameraNote": "Enforcement alerts disabled pending local review.",
+   "tolls": "unknown",
+   "currency": "EUR",
+   "petrolGrade": null,
+   "motorwaysProhibited": false,
+   "motorwayMinimumCc": null,
+   "advisories": [
+    "Keep left and read speed signs in km/h. Enforcement alerts are disabled."
+   ],
+   "liveFuelPrices": false
+  },
+  "RO": {
+   "name": "Romania",
+   "drivingSide": "right",
+   "distanceUnit": "km",
+   "speedUnit": "km/h",
+   "limits": {
+    "motorway": 130,
+    "rural": 90,
+    "urban": 50
+   },
+   "limitsNote": "European routes can have a 100 km/h limit.",
+   "cameraWarnings": "prohibited",
+   "cameraNote": "Enforcement alerts disabled pending local review.",
+   "tolls": "none",
+   "currency": "RON",
+   "petrolGrade": null,
+   "motorwaysProhibited": false,
+   "motorwayMinimumCc": null,
+   "advisories": [
+    "Motorcycles are exempt from the rovinieta."
+   ],
+   "liveFuelPrices": false
+  },
+  "BG": {
+   "name": "Bulgaria",
+   "drivingSide": "right",
+   "distanceUnit": "km",
+   "speedUnit": "km/h",
+   "limits": {
+    "motorway": 140,
+    "rural": 90,
+    "urban": 50
+   },
+   "limitsNote": "Road Traffic Act art. 21 (DV 64/2025, from 7 September 2025) sets 140 km/h for A and A2 motorcycles on motorways. Do not infer a posted limit.",
+   "cameraWarnings": "prohibited",
+   "cameraNote": "Enforcement alerts disabled pending local review.",
+   "tolls": "none",
+   "currency": "EUR",
+   "petrolGrade": null,
+   "motorwaysProhibited": false,
+   "motorwayMinimumCc": null,
+   "advisories": [
+    "Motorcycles are exempt from the vignette. Check the licence category and signs before joining a motorway."
+   ],
+   "liveFuelPrices": false
+  },
+  "RS": {
+   "name": "Serbia",
+   "drivingSide": "right",
+   "distanceUnit": "km",
+   "speedUnit": "km/h",
+   "limits": {},
+   "limitsNote": null,
+   "cameraWarnings": "prohibited",
+   "cameraNote": "Enforcement alerts disabled pending local review.",
+   "tolls": "barrierOrElectronic",
+   "currency": "RSD",
+   "petrolGrade": null,
+   "motorwaysProhibited": false,
+   "motorwayMinimumCc": null,
+   "advisories": [
+    "Motorcycles have a zero alcohol limit. Check posted motorway speeds and tolls."
+   ],
+   "liveFuelPrices": false
+  },
+  "BA": {
+   "name": "Bosnia and Herzegovina",
+   "drivingSide": "right",
+   "distanceUnit": "km",
+   "speedUnit": "km/h",
+   "limits": {
+    "motorway": 130,
+    "rural": 80,
+    "urban": 50
+   },
+   "limitsNote": null,
+   "cameraWarnings": "prohibited",
+   "cameraNote": "Enforcement alerts disabled pending local review.",
+   "tolls": "barrierOrElectronic",
+   "currency": "BAM",
+   "petrolGrade": null,
+   "motorwaysProhibited": false,
+   "motorwayMinimumCc": null,
+   "advisories": [
+    "Check motorway toll sections. Enforcement alerts are disabled."
+   ],
+   "liveFuelPrices": false
+  },
+  "ME": {
+   "name": "Montenegro",
+   "drivingSide": "right",
+   "distanceUnit": "km",
+   "speedUnit": "km/h",
+   "limits": {
+    "motorway": 130,
+    "rural": 80,
+    "urban": 50
+   },
+   "limitsNote": null,
+   "cameraWarnings": "prohibited",
+   "cameraNote": "Enforcement alerts disabled pending local review.",
+   "tolls": "barrierOrElectronic",
+   "currency": "EUR",
+   "petrolGrade": null,
+   "motorwaysProhibited": false,
+   "motorwayMinimumCc": null,
+   "advisories": [
+    "Check tunnel and motorway tolls and lower signed limits."
+   ],
+   "liveFuelPrices": false
+  },
+  "AL": {
+   "name": "Albania",
+   "drivingSide": "right",
+   "distanceUnit": "km",
+   "speedUnit": "km/h",
+   "limits": {
+    "motorway": 110,
+    "rural": 80,
+    "urban": 40
+   },
+   "limitsNote": null,
+   "cameraWarnings": "prohibited",
+   "cameraNote": "Enforcement alerts disabled pending local review.",
+   "tolls": "unknown",
+   "currency": "ALL",
+   "petrolGrade": null,
+   "motorwaysProhibited": false,
+   "motorwayMinimumCc": null,
+   "advisories": [
+    "Watch for lower signed limits when entering towns."
+   ],
+   "liveFuelPrices": false
+  },
+  "MK": {
+   "name": "North Macedonia",
+   "drivingSide": "right",
+   "distanceUnit": "km",
+   "speedUnit": "km/h",
+   "limits": {
+    "motorway": 130,
+    "rural": 90,
+    "urban": 50
+   },
+   "limitsNote": null,
+   "cameraWarnings": "prohibited",
+   "cameraNote": "Enforcement alerts disabled pending local review.",
+   "tolls": "barrierOrElectronic",
+   "currency": "MKD",
+   "petrolGrade": null,
+   "motorwaysProhibited": false,
+   "motorwayMinimumCc": null,
+   "advisories": [
+    "Allow for motorway toll sections. Enforcement alerts are disabled."
+   ],
+   "liveFuelPrices": false
+  },
+  "EE": {
+   "name": "Estonia",
+   "drivingSide": "right",
+   "distanceUnit": "km",
+   "speedUnit": "km/h",
+   "limits": {
+    "rural": 90,
+    "urban": 50
+   },
+   "limitsNote": "Some dual carriageways are signed up to 110 km/h in summer.",
+   "cameraWarnings": "prohibited",
+   "cameraNote": "Enforcement alerts disabled pending local review.",
+   "tolls": "unknown",
+   "currency": "EUR",
+   "petrolGrade": null,
+   "motorwaysProhibited": false,
+   "motorwayMinimumCc": null,
+   "advisories": [
+    "Check seasonal dual carriageway signs before increasing speed."
+   ],
+   "liveFuelPrices": false
+  },
+  "LV": {
+   "name": "Latvia",
+   "drivingSide": "right",
+   "distanceUnit": "km",
+   "speedUnit": "km/h",
+   "limits": {},
+   "limitsNote": null,
+   "cameraWarnings": "prohibited",
+   "cameraNote": "Enforcement alerts disabled pending local review.",
+   "tolls": "unknown",
+   "currency": "EUR",
+   "petrolGrade": null,
+   "motorwaysProhibited": false,
+   "motorwayMinimumCc": null,
+   "advisories": [
+    "Follow posted limits on main roads. There is no general motorway limit."
+   ],
+   "liveFuelPrices": false
+  },
+  "LT": {
+   "name": "Lithuania",
+   "drivingSide": "right",
+   "distanceUnit": "km",
+   "speedUnit": "km/h",
+   "limits": {
+    "rural": 90,
+    "urban": 50
+   },
+   "limitsNote": "Motorways 130 km/h in summer and 110 in winter.",
+   "cameraWarnings": "prohibited",
+   "cameraNote": "Enforcement alerts disabled pending local review.",
+   "tolls": "unknown",
+   "currency": "EUR",
+   "petrolGrade": null,
+   "motorwaysProhibited": false,
+   "motorwayMinimumCc": null,
+   "advisories": [
+    "Check winter motorway limits and weather restrictions."
+   ],
+   "liveFuelPrices": false
+  },
+  "TR": {
+   "name": "Türkiye",
+   "drivingSide": "right",
+   "distanceUnit": "km",
+   "speedUnit": "km/h",
+   "limits": {
+    "motorway": 100,
+    "expressway": 90,
+    "rural": 80,
+    "urban": 50
+   },
+   "limitsNote": "KGM L3 motorcycle limits. Divided roads 90 and motorways 100 km/h. Other motorcycle classes have lower limits.",
+   "cameraWarnings": "prohibited",
+   "cameraNote": "Enforcement alerts disabled pending local review.",
+   "tolls": "barrierOrElectronic",
+   "currency": "TRY",
+   "petrolGrade": null,
+   "motorwaysProhibited": false,
+   "motorwayMinimumCc": null,
+   "advisories": [
+    "Register foreign plates for HGS electronic tolls before using toll roads."
+   ],
+   "liveFuelPrices": false
+  },
+  "US": {
+   "name": "United States",
+   "drivingSide": "right",
+   "distanceUnit": "mi",
+   "speedUnit": "mph",
+   "limits": {},
+   "limitsNote": "Limits vary by state, road and local ordinance.",
+   "cameraWarnings": "prohibited",
+   "cameraNote": "Alerts disabled pending state-specific review.",
+   "tolls": "barrierOrElectronic",
+   "currency": "USD",
+   "petrolGrade": "e10",
+   "motorwaysProhibited": false,
+   "motorwayMinimumCc": null,
+   "advisories": [
+    "23 U.S.C. 166(b)(2) permits motorcycles in HOV lanes unless the authority certifies a safety exception.",
+    "Check state helmet and lane filtering laws. Check E-ZPass or regional toll arrangements.",
+    "New York City prohibits right turns on red unless expressly signed.",
+    "Pumps show AKI octane and prices per US gallon. Check ethanol content separately."
+   ],
+   "liveFuelPrices": false
+  },
+  "CA": {
+   "name": "Canada",
+   "drivingSide": "right",
+   "distanceUnit": "km",
+   "speedUnit": "km/h",
+   "limits": {},
+   "limitsNote": "Limits vary by province, territory and municipality.",
+   "cameraWarnings": "prohibited",
+   "cameraNote": "Alerts disabled pending provincial and territorial review.",
+   "tolls": "barrierOrElectronic",
+   "currency": "CAD",
+   "petrolGrade": "e10",
+   "motorwaysProhibited": false,
+   "motorwayMinimumCc": null,
+   "advisories": [
+    "Do not turn right on red on the island of Montréal or where signs prohibit it.",
+    "Read MAXIMUM signs in km/h. Check seasonal highway closures and provincial motorcycle rules."
+   ],
+   "liveFuelPrices": false
+  },
+  "MX": {
+   "name": "Mexico",
+   "drivingSide": "right",
+   "distanceUnit": "km",
+   "speedUnit": "km/h",
+   "limits": {
+    "urban": 50
+   },
+   "limitsNote": "Federal highways can be signed up to 110 km/h. Unsigned carreteras are 100 by day and 90 at night. Check local rules.",
+   "cameraWarnings": "prohibited",
+   "cameraNote": "Enforcement alerts disabled pending local review.",
+   "tolls": "barrierOrElectronic",
+   "currency": "MXN",
+   "petrolGrade": null,
+   "motorwaysProhibited": false,
+   "motorwayMinimumCc": null,
+   "advisories": [
+    "Check cuota tolls and libre alternatives. Cross topes at no more than 5 km/h."
+   ],
+   "liveFuelPrices": false
+  },
+  "AU": {
+   "name": "Australia",
+   "drivingSide": "left",
+   "distanceUnit": "km",
+   "speedUnit": "km/h",
+   "limits": {},
+   "limitsNote": "Common limits are 50 km/h urban and 100 open, with 110 on signed sections. Limits vary by state.",
+   "cameraWarnings": "prohibited",
+   "cameraNote": "Enforcement alerts disabled pending local review.",
+   "tolls": "unknown",
+   "currency": "AUD",
+   "petrolGrade": null,
+   "motorwaysProhibited": false,
+   "motorwayMinimumCc": null,
+   "advisories": [
+    "Keep left. Check state or territory rules, especially learner and provisional licence caps."
+   ],
+   "liveFuelPrices": false
+  },
+  "NZ": {
+   "name": "New Zealand",
+   "drivingSide": "left",
+   "distanceUnit": "km",
+   "speedUnit": "km/h",
+   "limits": {},
+   "limitsNote": null,
+   "cameraWarnings": "prohibited",
+   "cameraNote": "Enforcement alerts disabled pending local review.",
+   "tolls": "unknown",
+   "currency": "NZD",
+   "petrolGrade": null,
+   "motorwaysProhibited": false,
+   "motorwayMinimumCc": null,
+   "advisories": [
+    "Keep left. Follow lower town and school-zone signs."
+   ],
+   "liveFuelPrices": false
+  },
+  "JP": {
+   "name": "Japan",
+   "drivingSide": "left",
+   "distanceUnit": "km",
+   "speedUnit": "km/h",
+   "limits": {
+    "motorway": 100,
+    "rural": 60,
+    "urban": 30
+   },
+   "limitsNote": "60 km/h on ordinary roads with a centre line. The 30 km/h rule applies to qualifying unmarked residential roads.",
+   "cameraWarnings": "prohibited",
+   "cameraNote": "Enforcement alerts disabled pending local review.",
+   "tolls": "unknown",
+   "currency": "JPY",
+   "petrolGrade": null,
+   "motorwaysProhibited": false,
+   "motorwayMinimumCc": 125,
+   "advisories": [
+    "Motorcycles of 125 cc or less cannot use expressways.",
+    "Ordinary mopeds (typically up to 50 cc) use two-stage right turns at signed or qualifying signalised junctions with three or more lanes."
+   ],
+   "liveFuelPrices": false
+  },
+  "KR": {
+   "name": "South Korea",
+   "drivingSide": "right",
+   "distanceUnit": "km",
+   "speedUnit": "km/h",
+   "limits": {
+    "urban": 50
+   },
+   "limitsNote": "Rural limits vary between 60 and 80 km/h. Watch for 30 km/h side streets.",
+   "cameraWarnings": "prohibited",
+   "cameraNote": "Enforcement alerts disabled pending local review.",
+   "tolls": "unknown",
+   "currency": "KRW",
+   "petrolGrade": null,
+   "motorwaysProhibited": true,
+   "motorwayMinimumCc": null,
+   "advisories": [
+    "Road Traffic Act Art. 63 bans all ordinary motorcycles from expressways and car-only roads, regardless of displacement. Only emergency motorcycles are excepted."
+   ],
+   "liveFuelPrices": false
+  },
+  "TW": {
+   "name": "Taiwan",
+   "drivingSide": "right",
+   "distanceUnit": "km",
+   "speedUnit": "km/h",
+   "limits": {},
+   "limitsNote": null,
+   "cameraWarnings": "prohibited",
+   "cameraNote": "Enforcement alerts disabled pending local review.",
+   "tolls": "unknown",
+   "currency": "TWD",
+   "petrolGrade": null,
+   "motorwaysProhibited": false,
+   "motorwayMinimumCc": 550,
+   "advisories": [
+    "Green plates up to 50 cc, white above 50 through 250, yellow above 250 and below 550, red from 550 cc.",
+    "Only eligible red plates may use national freeways on officially announced sections and hours. No passengers or same-lane overtaking. Check separate expressway restrictions."
+   ],
+   "liveFuelPrices": false
+  },
+  "SG": {
+   "name": "Singapore",
+   "drivingSide": "left",
+   "distanceUnit": "km",
+   "speedUnit": "km/h",
+   "limits": {},
+   "limitsNote": null,
+   "cameraWarnings": "prohibited",
+   "cameraNote": "Enforcement alerts disabled pending local review.",
+   "tolls": "barrierOrElectronic",
+   "currency": "SGD",
+   "petrolGrade": null,
+   "motorwaysProhibited": false,
+   "motorwayMinimumCc": null,
+   "advisories": [
+    "Keep left and check Electronic Road Pricing requirements before riding."
+   ],
+   "liveFuelPrices": false
+  },
+  "HK": {
+   "name": "Hong Kong",
+   "drivingSide": "left",
+   "distanceUnit": "km",
+   "speedUnit": "km/h",
+   "limits": {},
+   "limitsNote": null,
+   "cameraWarnings": "prohibited",
+   "cameraNote": "Enforcement alerts disabled pending local review.",
+   "tolls": "barrierOrElectronic",
+   "currency": "HKD",
+   "petrolGrade": null,
+   "motorwaysProhibited": false,
+   "motorwayMinimumCc": null,
+   "advisories": [
+    "Keep left. Check cross-border permits and tunnel tolls."
+   ],
+   "liveFuelPrices": false
+  },
+  "TH": {
+   "name": "Thailand",
+   "drivingSide": "left",
+   "distanceUnit": "km",
+   "speedUnit": "km/h",
+   "limits": {
+    "expressway": 80,
+    "rural": 70,
+    "urban": 60
+   },
+   "limitsNote": "Ordinary motorcycle limit on divided roads is 80 km/h.",
+   "cameraWarnings": "prohibited",
+   "cameraNote": "Enforcement alerts disabled pending local review.",
+   "tolls": "unknown",
+   "currency": "THB",
+   "petrolGrade": null,
+   "motorwaysProhibited": false,
+   "motorwayMinimumCc": null,
+   "advisories": [
+    "Check motorcycle access before using a motorway. High-power motorcycle rules differ."
+   ],
+   "liveFuelPrices": false
+  },
+  "VN": {
+   "name": "Vietnam",
+   "drivingSide": "right",
+   "distanceUnit": "km",
+   "speedUnit": "km/h",
+   "limits": {},
+   "limitsNote": null,
+   "cameraWarnings": "prohibited",
+   "cameraNote": "Enforcement alerts disabled pending local review.",
+   "tolls": "unknown",
+   "currency": "VND",
+   "petrolGrade": null,
+   "motorwaysProhibited": false,
+   "motorwayMinimumCc": null,
+   "advisories": [
+    "Check motorcycle restrictions in cities and on expressways. Follow posted limits for your vehicle class."
+   ],
+   "liveFuelPrices": false
+  },
+  "MY": {
+   "name": "Malaysia",
+   "drivingSide": "left",
+   "distanceUnit": "km",
+   "speedUnit": "km/h",
+   "limits": {
+    "motorway": 110
+   },
+   "limitsNote": "Rural limits vary from 70 to 90 km/h and urban limits from 50 to 80.",
+   "cameraWarnings": "prohibited",
+   "cameraNote": "Enforcement alerts disabled pending local review.",
+   "tolls": "unknown",
+   "currency": "MYR",
+   "petrolGrade": null,
+   "motorwaysProhibited": false,
+   "motorwayMinimumCc": null,
+   "advisories": [
+    "Keep left and check route-specific motorcycle lanes and restrictions."
+   ],
+   "liveFuelPrices": false
+  },
+  "ID": {
+   "name": "Indonesia",
+   "drivingSide": "left",
+   "distanceUnit": "km",
+   "speedUnit": "km/h",
+   "limits": {
+    "motorway": 100,
+    "rural": 80,
+    "urban": 50
+   },
+   "limitsNote": null,
+   "cameraWarnings": "prohibited",
+   "cameraNote": "Enforcement alerts disabled pending local review.",
+   "tolls": "unknown",
+   "currency": "IDR",
+   "petrolGrade": null,
+   "motorwaysProhibited": false,
+   "motorwayMinimumCc": null,
+   "advisories": [
+    "Keep left and check motorcycle access before using toll roads."
+   ],
+   "liveFuelPrices": false
+  },
+  "IN": {
+   "name": "India",
+   "drivingSide": "left",
+   "distanceUnit": "km",
+   "speedUnit": "km/h",
+   "limits": {
+    "motorway": 80,
+    "expressway": 80,
+    "urban": 60
+   },
+   "limitsNote": "80 km/h on divided roads and expressways only where motorcycles are permitted.",
+   "cameraWarnings": "prohibited",
+   "cameraNote": "Enforcement alerts disabled pending local review.",
+   "tolls": "unknown",
+   "currency": "INR",
+   "petrolGrade": null,
+   "motorwaysProhibited": false,
+   "motorwayMinimumCc": null,
+   "advisories": [
+    "Many access-controlled roads ban motorcycles. Confirm permission for the specific corridor first."
+   ],
+   "liveFuelPrices": false
+  },
+  "AE": {
+   "name": "United Arab Emirates",
+   "drivingSide": "right",
+   "distanceUnit": "km",
+   "speedUnit": "km/h",
+   "limits": {},
+   "limitsNote": null,
+   "cameraWarnings": "prohibited",
+   "cameraNote": "Enforcement alerts disabled pending local review.",
+   "tolls": "barrierOrElectronic",
+   "currency": "AED",
+   "petrolGrade": null,
+   "motorwaysProhibited": false,
+   "motorwayMinimumCc": null,
+   "advisories": [
+    "Check emirate-specific lane restrictions and electronic tolls."
+   ],
+   "liveFuelPrices": false
+  },
+  "OM": {
+   "name": "Oman",
+   "drivingSide": "right",
+   "distanceUnit": "km",
+   "speedUnit": "km/h",
+   "limits": {},
+   "limitsNote": null,
+   "cameraWarnings": "prohibited",
+   "cameraNote": "Enforcement alerts disabled pending local review.",
+   "tolls": "unknown",
+   "currency": "OMR",
+   "petrolGrade": null,
+   "motorwaysProhibited": false,
+   "motorwayMinimumCc": null,
+   "advisories": [
+    "Check road access and weather before crossing wadis."
+   ],
+   "liveFuelPrices": false
+  },
+  "ZA": {
+   "name": "South Africa",
+   "drivingSide": "left",
+   "distanceUnit": "km",
+   "speedUnit": "km/h",
+   "limits": {
+    "motorway": 120,
+    "rural": 100,
+    "urban": 60
+   },
+   "limitsNote": null,
+   "cameraWarnings": "prohibited",
+   "cameraNote": "Enforcement alerts disabled pending local review.",
+   "tolls": "barrierOrElectronic",
+   "currency": "ZAR",
+   "petrolGrade": null,
+   "motorwaysProhibited": false,
+   "motorwayMinimumCc": 50,
+   "advisories": [
+    "Freeways exclude motorcycles of 50 cc or less and electric motorcycles."
+   ],
+   "liveFuelPrices": false
+  },
+  "MA": {
+   "name": "Morocco",
+   "drivingSide": "right",
+   "distanceUnit": "km",
+   "speedUnit": "km/h",
+   "limits": {
+    "motorway": 120,
+    "rural": 100,
+    "urban": 60
+   },
+   "limitsNote": null,
+   "cameraWarnings": "prohibited",
+   "cameraNote": "Enforcement alerts disabled pending local review.",
+   "tolls": "barrierOrElectronic",
+   "currency": "MAD",
+   "petrolGrade": null,
+   "motorwaysProhibited": false,
+   "motorwayMinimumCc": null,
+   "advisories": [
+    "Allow for autoroute tolls and border formalities at the Ceuta and Melilla crossings."
+   ],
+   "liveFuelPrices": false
+  },
+  "NA": {
+   "name": "Namibia",
+   "drivingSide": "left",
+   "distanceUnit": "km",
+   "speedUnit": "km/h",
+   "limits": {},
+   "limitsNote": null,
+   "cameraWarnings": "prohibited",
+   "cameraNote": "Enforcement alerts disabled pending local review.",
+   "tolls": "unknown",
+   "currency": "NAD",
+   "petrolGrade": null,
+   "motorwaysProhibited": false,
+   "motorwayMinimumCc": null,
+   "advisories": [
+    "Keep left. Check surface conditions and posted limits on gravel roads."
+   ],
+   "liveFuelPrices": false
+  },
+  "AR": {
+   "name": "Argentina",
+   "drivingSide": "right",
+   "distanceUnit": "km",
+   "speedUnit": "km/h",
+   "limits": {
+    "motorway": 130,
+    "rural": 110
+   },
+   "limitsNote": "Urban streets 40 km/h and avenues 60.",
+   "cameraWarnings": "prohibited",
+   "cameraNote": "Enforcement alerts disabled pending local review.",
+   "tolls": "unknown",
+   "currency": "ARS",
+   "petrolGrade": null,
+   "motorwaysProhibited": false,
+   "motorwayMinimumCc": null,
+   "advisories": [
+    "Check urban street and avenue limits separately."
+   ],
+   "liveFuelPrices": false
+  },
+  "CL": {
+   "name": "Chile",
+   "drivingSide": "right",
+   "distanceUnit": "km",
+   "speedUnit": "km/h",
+   "limits": {
+    "expressway": 120,
+    "rural": 100,
+    "urban": 50
+   },
+   "limitsNote": "120 km/h applies to qualifying multi-lane rural roads.",
+   "cameraWarnings": "prohibited",
+   "cameraNote": "Enforcement alerts disabled pending local review.",
+   "tolls": "unknown",
+   "currency": "CLP",
+   "petrolGrade": null,
+   "motorwaysProhibited": false,
+   "motorwayMinimumCc": null,
+   "advisories": [
+    "Check signed limits on multi-lane rural roads."
+   ],
+   "liveFuelPrices": false
+  },
+  "BR": {
+   "name": "Brazil",
+   "drivingSide": "right",
+   "distanceUnit": "km",
+   "speedUnit": "km/h",
+   "limits": {
+    "expressway": 110,
+    "rural": 100
+   },
+   "limitsNote": "Dual rural highways 110 km/h, single carriageways 100. Urban limits vary from 30 to 80.",
+   "cameraWarnings": "prohibited",
+   "cameraNote": "Enforcement alerts disabled pending local review.",
+   "tolls": "unknown",
+   "currency": "BRL",
+   "petrolGrade": null,
+   "motorwaysProhibited": false,
+   "motorwayMinimumCc": null,
+   "advisories": [
+    "Wear a helmet and protective clothing. Check urban road classifications."
+   ],
+   "liveFuelPrices": false
+  },
+  "CO": {
+   "name": "Colombia",
+   "drivingSide": "right",
+   "distanceUnit": "km",
+   "speedUnit": "km/h",
+   "limits": {
+    "expressway": 120,
+    "rural": 90,
+    "urban": 50
+   },
+   "limitsNote": "Up to 120 km/h on qualifying dual carriageways only.",
+   "cameraWarnings": "prohibited",
+   "cameraNote": "Enforcement alerts disabled pending local review.",
+   "tolls": "unknown",
+   "currency": "COP",
+   "petrolGrade": null,
+   "motorwaysProhibited": false,
+   "motorwayMinimumCc": null,
+   "advisories": [
+    "Check local pico y placa restrictions for motorcycles. Watch for 30 km/h school and residential zones."
+   ],
+   "liveFuelPrices": false
+  },
+  "PE": {
+   "name": "Peru",
+   "drivingSide": "right",
+   "distanceUnit": "km",
+   "speedUnit": "km/h",
+   "limits": {},
+   "limitsNote": null,
+   "cameraWarnings": "prohibited",
+   "cameraNote": "Enforcement alerts disabled pending local review.",
+   "tolls": "unknown",
+   "currency": "PEN",
+   "petrolGrade": null,
+   "motorwaysProhibited": false,
+   "motorwayMinimumCc": null,
+   "advisories": [
+    "Check local signs, tolls and motorcycle access restrictions."
+   ],
+   "liveFuelPrices": false
+  },
+  "UY": {
+   "name": "Uruguay",
+   "drivingSide": "right",
+   "distanceUnit": "km",
+   "speedUnit": "km/h",
+   "limits": {},
+   "limitsNote": null,
+   "cameraWarnings": "prohibited",
+   "cameraNote": "Enforcement alerts disabled pending local review.",
+   "tolls": "unknown",
+   "currency": "UYU",
+   "petrolGrade": null,
+   "motorwaysProhibited": false,
+   "motorwayMinimumCc": null,
+   "advisories": [
+    "Check local signs, tolls and motorcycle access restrictions."
+   ],
+   "liveFuelPrices": false
+  },
+  "EC": {
+   "name": "Ecuador",
+   "drivingSide": "right",
+   "distanceUnit": "km",
+   "speedUnit": "km/h",
+   "limits": {},
+   "limitsNote": null,
+   "cameraWarnings": "prohibited",
+   "cameraNote": "Enforcement alerts disabled pending local review.",
+   "tolls": "unknown",
+   "currency": "USD",
+   "petrolGrade": null,
+   "motorwaysProhibited": false,
+   "motorwayMinimumCc": null,
+   "advisories": [
+    "Check local signs, tolls and motorcycle access restrictions."
+   ],
+   "liveFuelPrices": false
+  },
+  "CR": {
+   "name": "Costa Rica",
+   "drivingSide": "right",
+   "distanceUnit": "km",
+   "speedUnit": "km/h",
+   "limits": {},
+   "limitsNote": null,
+   "cameraWarnings": "prohibited",
+   "cameraNote": "Enforcement alerts disabled pending local review.",
+   "tolls": "unknown",
+   "currency": "CRC",
+   "petrolGrade": null,
+   "motorwaysProhibited": false,
+   "motorwayMinimumCc": null,
+   "advisories": [
+    "Check local signs, tolls and motorcycle access restrictions."
+   ],
+   "liveFuelPrices": false
+  },
+  "PA": {
+   "name": "Panama",
+   "drivingSide": "right",
+   "distanceUnit": "km",
+   "speedUnit": "km/h",
+   "limits": {},
+   "limitsNote": null,
+   "cameraWarnings": "prohibited",
+   "cameraNote": "Enforcement alerts disabled pending local review.",
+   "tolls": "unknown",
+   "currency": "USD",
+   "petrolGrade": null,
+   "motorwaysProhibited": false,
+   "motorwayMinimumCc": null,
+   "advisories": [
+    "Check local signs, tolls and motorcycle access restrictions."
+   ],
+   "liveFuelPrices": false
+  }
+ }
+}

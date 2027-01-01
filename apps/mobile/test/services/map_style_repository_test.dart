@@ -94,6 +94,29 @@ void main() {
     expect(await directory.list().where((item) => item is File).length, 1);
   });
 
+  test('exposes resolved style synchronously from memory cache', () async {
+    MapStyleRepository.clearMemoryCache();
+    expect(MapStyleRepository.cachedStyleFor(_configuration), isNull);
+
+    final repository = MapStyleRepository(
+      directory: directory,
+      configuration: _configuration,
+      client: MockClient(
+        (_) async => http.Response(
+          _minimalStyle,
+          200,
+          headers: {'content-type': 'application/json'},
+        ),
+      ),
+    );
+    final resolved = await repository.resolve();
+    expect(resolved.hasBasemap, isTrue);
+    expect(MapStyleRepository.cachedStyleFor(_configuration), resolved.style);
+
+    MapStyleRepository.clearMemoryCache();
+    expect(MapStyleRepository.cachedStyleFor(_configuration), isNull);
+  });
+
   test(
     'repaints the fetched dark style toward a more legible palette',
     () async {

@@ -5,9 +5,9 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta
       name="description"
-      content="Plan a road-following group ride, create an app code, or download it as a GPX file for Tail End Charlie."
+      content="Plan a motorcycle route with fuel stops, border notes and mountain passes. Send it to Tail End Charlie or download a GPX file."
     />
-    <meta name="theme-color" content="#171124" />
+    <meta name="theme-color" content="#0b4f3c" />
     <meta
       name="tec-discovery-api"
       content="https://relay.tailendcharlie.app"
@@ -15,27 +15,27 @@
     <meta property="og:title" content="Ride planner | Tail End Charlie" />
     <meta
       property="og:description"
-      content="Choose your stops, build a road-following route, then create an app code or download a GPX file."
+      content="Choose your stops, plan your fuel, then create an app code or download a GPX file."
     />
     <meta property="og:image" content="/assets/tail-end-charlie-icon.png" />
     <meta property="og:type" content="website" />
-    <link rel="icon" href="/assets/tail-end-charlie-icon.png" />
+    <link rel="icon" href="/assets/tail-end-charlie-icon-144.png" />
     <link rel="apple-touch-icon" href="/assets/tail-end-charlie-icon.png" />
-    <link rel="stylesheet" href="/styles.css" />
+    <link rel="stylesheet" href="/styles.css?v=b4e39aee" />
     <link
       rel="stylesheet"
       href="https://unpkg.com/maplibre-gl@5.24.0/dist/maplibre-gl.css"
       integrity="sha384-uTttxo/aOKbdE5RlD/SPzSDoDmNvGlUYPjONi2MN/b7c9HPSvW07OIuyP7uL6jxK"
       crossorigin="anonymous"
     />
-    <link rel="stylesheet" href="/planner.css?v=c6bf30e0" />
+    <link rel="stylesheet" href="/planner.css?v=7cc95e29" />
     <title>Ride planner | Tail End Charlie</title>
   </head>
   <body class="planner-page">
     <header class="planner-header">
       <a class="brand" href="/" aria-label="Tail End Charlie home">
         <img
-          src="/assets/tail-end-charlie-icon.png"
+          src="/assets/tail-end-charlie-icon-144.png"
           alt=""
           width="42"
           height="42"
@@ -44,7 +44,7 @@
       </a>
       <div class="planner-header-copy">
         <span>Ride planner</span>
-        <small>Build a route. Send it to the app. Ride together.</small>
+        <small>Plan here, then send the route to the app or a sat nav.</small>
       </div>
       <a class="planner-home-link" href="/">Back to website</a>
     </header>
@@ -52,25 +52,10 @@
     <main class="planner-layout">
       <aside class="planner-panel" aria-label="Ride details">
         <div class="planner-panel-intro">
-          <p class="eyebrow"><span></span> New route</p>
-          <h1>Plan your ride.</h1>
+          <h1>Plan your ride</h1>
           <p>
-            Search for a place or tap the map to add stops. Drag stops to
-            reorder them, or drag the purple route to reshape it along roads.
-          </p>
-        </div>
-
-        <div class="field-group">
-          <label for="import-gpx">Import a GPX file</label>
-          <input
-            id="import-gpx"
-            name="import-gpx"
-            type="file"
-            accept=".gpx,application/gpx+xml,application/xml,text/xml"
-          />
-          <p class="field-help">
-            Waypoints become stops. Track or route points become the planned
-            line when the file already has one.
+            Search for a place or tap the map to add stops. Drag the green route
+            to pull it onto the road you want.
           </p>
         </div>
 
@@ -86,7 +71,7 @@
           />
           <p class="local-save-note">
             <span id="draft-save-status">
-              Saved on this device for this planner. No tracking.
+              Saved in this browser. No tracking.
               <a href="/privacy.html#website-planner-storage">Privacy</a>
             </span>
             <button id="clear-saved-draft" type="button">
@@ -95,120 +80,8 @@
           </p>
         </div>
 
-        <details class="route-generator" id="circular-generator">
-          <summary>Create a circular or day ride</summary>
-          <p class="field-help">
-            Add or search for a start point first. The generated loop starts
-            and finishes there and remains fully editable.
-          </p>
-          <div class="generator-grid">
-            <label for="circular-length">Ride length</label>
-            <select id="circular-length">
-              <option value="custom">Custom distance</option>
-              <option value="half-day">Half day</option>
-              <option value="day">Full day</option>
-            </select>
-            <label for="circular-distance">Approximate total distance</label>
-            <div class="generator-distance">
-              <input id="circular-distance" type="number" min="5" max="497" value="80" />
-              <span>miles</span>
-            </div>
-            <label for="circular-direction">General direction</label>
-            <select id="circular-direction">
-              <option value="N">North</option>
-              <option value="NE">North-east</option>
-              <option value="E">East</option>
-              <option value="SE">South-east</option>
-              <option value="S">South</option>
-              <option value="SW">South-west</option>
-              <option value="W">West</option>
-              <option value="NW">North-west</option>
-            </select>
-            <label for="circular-fuel-frequency">Fuel interval</label>
-            <select id="circular-fuel-frequency">
-              <option value="60">Every hour</option>
-              <option value="90">Every 1½ hours</option>
-              <option value="120" selected>Every 2 hours</option>
-              <option value="180">Every 3 hours</option>
-            </select>
-            <label for="circular-comfort-frequency">Bathroom / comfort interval</label>
-            <select id="circular-comfort-frequency">
-              <option value="60">Every hour</option>
-              <option value="90" selected>Every 1½ hours</option>
-              <option value="120">Every 2 hours</option>
-              <option value="180">Every 3 hours</option>
-            </select>
-            <label for="circular-meal-time">Meal time</label>
-            <select id="circular-meal-time">
-              <option value="120">After 2 hours</option>
-              <option value="180" selected>After 3 hours</option>
-              <option value="240">After 4 hours</option>
-              <option value="300">After 5 hours</option>
-            </select>
-            <label for="circular-heatmap-preference">Road popularity preference</label>
-            <select id="circular-heatmap-preference">
-              <option value="none">Off</option>
-              <option value="global" disabled>Popular public roads · not enough coverage</option>
-            </select>
-          </div>
-          <p class="field-help">
-            Routing style and avoidances below also apply. Day rides prefer a
-            biker café for a meal; fuel and comfort points remain editable and
-            clearly say when no verified facility was available. Heatmap bias is
-            gentle, excludes the area near the start and never requires a road.
-          </p>
-          <div class="generator-actions">
-            <button class="icon-button" id="generate-circular" type="button">
-              Generate ride
-            </button>
-            <button class="text-button" id="generate-circular-another" type="button" disabled>
-              Try another
-            </button>
-          </div>
-          <p class="generator-status" id="circular-generator-status" aria-live="polite"></p>
-        </details>
-
-        <fieldset class="route-preferences">
-          <legend>Route preferences</legend>
-          <label for="route-style">Routing style</label>
-          <select id="route-style" name="route-style">
-            <option value="quickest">Quickest route</option>
-            <option value="balanced">Flowing (up to 25% longer)</option>
-            <option value="twisty">Twisty (up to 50% longer)</option>
-            <option value="very-twisty">Very twisty (up to 75% longer)</option>
-          </select>
-          <label class="checkbox-field" for="avoid-motorways">
-            <input id="avoid-motorways" type="checkbox" />
-            <span>Avoid motorways</span>
-          </label>
-          <label class="checkbox-field" for="avoid-major-roads">
-            <input id="avoid-major-roads" type="checkbox" />
-            <span>Avoid major roads</span>
-          </label>
-          <label class="checkbox-field" for="avoid-tolls">
-            <input id="avoid-tolls" type="checkbox" />
-            <span>Avoid toll roads</span>
-          </label>
-          <label class="checkbox-field" for="avoid-ferries">
-            <input id="avoid-ferries" type="checkbox" />
-            <span>Avoid ferries</span>
-          </label>
-          <label class="checkbox-field" for="avoid-unsurfaced-byways">
-            <input id="avoid-unsurfaced-byways" type="checkbox" checked />
-            <span>Avoid unsurfaced byways</span>
-          </label>
-          <p class="field-help">
-            The bendier styles choose the highest bend score within the stated
-            time allowance. “Avoid major roads” is the quieter-road option; the
-            other avoidances exclude only their named road or crossing type.
-            A byway open to all traffic is legal to ride but often unsurfaced,
-            so it is avoided by default; clear the box to allow ways
-            OpenStreetMap tags as unsurfaced or as a track.
-          </p>
-        </fieldset>
-
         <form class="place-search" id="place-search" role="search">
-          <label for="place-query">Find a point of interest</label>
+          <label for="place-query">Find a place</label>
           <div class="search-row">
             <input
               id="place-query"
@@ -221,12 +94,12 @@
             <button class="icon-button" type="submit">Search</button>
           </div>
           <p class="field-help">
-            Search runs only when you press Search. Do not enter personal or
-            confidential information.
+            Your search is sent only when you press Search. Leave out personal
+            details.
           </p>
           <details class="catalog-browser" id="biker-browser">
             <summary class="catalog-button" id="browse-biker-stops">
-              Browse biker cafés &amp; start locations
+              Biker cafés and meeting points
             </summary>
             <div class="catalog-browser-body">
               <div class="catalog-control">
@@ -252,7 +125,7 @@
                 for="biker-layer-visible-menu"
               >
                 <input id="biker-layer-visible-menu" type="checkbox" checked />
-                <span>Show café dots on the map</span>
+                <span>Show cafés and meeting points</span>
               </label>
               <p
                 class="catalog-status"
@@ -264,14 +137,14 @@
                 id="biker-catalog-results"
                 aria-label="Biker café results"
               ></div>
+              <label class="checkbox-field">
+                <input type="checkbox" id="brew-2026" />
+                Bike + Brew 2026 archive
+              </label>
               <p class="catalog-attribution">
-                Authorised Bike + Brew 2026 venues, checked against the
-                <a
-                  href="https://ukbikercafes.co.uk/bike-and-brew-list/"
-                  target="_blank"
-                  rel="noreferrer"
-                  >current directory</a
-                >.
+                Some <a href="https://ukbikercafes.co.uk/bike-and-brew-list/"
+                  target="_blank" rel="noreferrer">2026 venues</a> have closed.
+                Grey dots mark archived stops. Green dots mark visits.
               </p>
             </div>
           </details>
@@ -282,71 +155,67 @@
           ></div>
         </form>
 
-        <details class="discovery-panel">
-          <summary>Motorcycle discovery layers</summary>
-          <p class="field-help">
-            Optional proof-of-concept highlights. They are not safety
-            endorsements; check restrictions, conditions and closures.
-          </p>
-          <label class="checkbox-field" for="layer-twisty">
-            <input id="layer-twisty" type="checkbox" />
-            <i class="legend-discovery legend-twisty"></i>
-            <span>Twisty highlights</span>
-          </label>
-          <label class="checkbox-field" for="layer-mountain-pass">
-            <input id="layer-mountain-pass" type="checkbox" />
-            <i class="legend-discovery legend-pass"></i>
-            <span>Mountain passes</span>
-          </label>
-          <label class="checkbox-field" for="layer-good-road">
-            <input id="layer-good-road" type="checkbox" />
-            <i class="legend-discovery legend-good-road"></i>
-            <span>Good biking roads</span>
-          </label>
-          <p class="discovery-layer-status" id="discovery-layer-status">
-            Layers are off by default.
-          </p>
-          <hr />
-          <label class="checkbox-field" for="layer-global-rides">
-            <input id="layer-global-rides" type="checkbox" />
-            <i class="legend-discovery legend-global-rides"></i>
-            <span>Global rides heatmap</span>
-          </label>
-          <p class="discovery-layer-status" id="global-heatmap-status" aria-live="polite">
-            Global rides are off. Viewing never contributes your rides.
-          </p>
-          <p class="field-help">
-            Only thresholded public coverage is shown; sparse roads stay hidden.
-            <a href="/privacy.html#global-ride-heatmap">How this protects riders</a>
-          </p>
-          <button class="text-button" id="suggest-discovery" type="button">
-            Suggest an addition or correction
-          </button>
-          <button
-            class="text-button"
-            id="send-suggestion-queue"
-            type="button"
-            hidden
-          >
-            Send queued suggestions
-          </button>
-          <p class="catalog-attribution">
-            Proof-of-concept data ©
-            <a
-              href="https://www.openstreetmap.org/copyright"
-              target="_blank"
-              rel="noreferrer"
-              >OpenStreetMap contributors</a
-            >, ODbL. Public additions require moderator approval.
-          </p>
+        <div id="passport-ride" aria-live="polite" hidden></div>
+        <details class="fold" id="passports">
+          <summary>Passports <small id="passport-count"></small></summary>
+          <div class="fold-body">
+            <p id="passport-message" role="status" class="field-help"></p>
+            <div id="passport-list" class="passport-body"></div>
+            <label class="checkbox-field">
+              <input type="checkbox" id="passport-suggest" />
+              Suggest a ride from my route start
+            </label>
+            <p class="field-help">
+              When a route start is set, send it and one unvisited stop to
+              the routing service for a distance and time estimate.
+              Your visits stay in this browser.
+            </p>
+          </div>
+        </details>
+
+        <details class="fold" id="own-places">
+          <summary>Your places <small id="own-places-count"></small></summary>
+          <div class="fold-body">
+            <p class="field-help">
+              Save a garage, viewpoint or meeting point for next time. Your
+              places stay in this browser and are never published.
+            </p>
+            <ul class="own-places" id="own-places-list"></ul>
+            <button class="outline-button" id="own-place-new" type="button">
+              Save a new place
+            </button>
+            <form class="own-place-form" id="own-place-form" hidden>
+              <label
+                >Name
+                <input id="own-place-name" maxlength="80" required autocomplete="off" />
+              </label>
+              <label
+                >Note (optional)
+                <input id="own-place-note" maxlength="200" autocomplete="off" />
+              </label>
+              <p id="own-place-position" aria-live="polite">No position yet.</p>
+              <div class="row-actions">
+                <button class="text-button" id="own-place-pick" type="button">
+                  Pick on map
+                </button>
+                <button class="text-button" id="own-place-centre" type="button">
+                  Use map centre
+                </button>
+              </div>
+              <div class="generator-actions">
+                <button class="icon-button" type="submit">Save place</button>
+                <button class="text-button" id="own-place-cancel" type="button">
+                  Cancel
+                </button>
+              </div>
+              <p class="field-help panel-message is-error" id="own-place-error" aria-live="polite"></p>
+            </form>
+          </div>
         </details>
 
         <section class="route-stops" aria-labelledby="route-stops-title">
           <div class="panel-section-heading">
-            <div>
-              <span class="section-kicker">Route points</span>
-              <h2 id="route-stops-title">Your stops</h2>
-            </div>
+            <h2 id="route-stops-title">Your stops</h2>
             <div class="route-history-actions">
               <button
                 class="text-button"
@@ -381,9 +250,8 @@
           </button>
           <ol class="stop-list" id="stop-list"></ol>
           <div class="empty-stops" id="empty-stops">
-            <span aria-hidden="true">＋</span>
             <strong>Add your first stop</strong>
-            <p>Tap anywhere on the map or find a place above.</p>
+            <p>Tap the map or find a place above.</p>
           </div>
         </section>
 
@@ -402,16 +270,323 @@
           </div>
         </section>
 
-        <details class="marker-review" id="marker-review" hidden>
+        <p class="route-status" id="route-status" aria-live="polite">
+          Add at least two stops to generate a route.
+        </p>
+
+        <details class="fold" id="fuel-planner">
+          <summary>Fuel stops</summary>
+          <div class="fold-body">
+            <fieldset>
+              <legend>Who is riding?</legend>
+              <div class="choice-row">
+                <label class="checkbox-field">
+                  <input type="radio" name="fuel-mode" value="solo" checked />
+                  <span>Just me</span>
+                </label>
+                <label class="checkbox-field">
+                  <input type="radio" name="fuel-mode" value="group" />
+                  <span>A group</span>
+                </label>
+              </div>
+            </fieldset>
+            <div id="fuel-solo">
+              <label for="fuel-range">Range on a full tank</label>
+              <input id="fuel-range" type="number" inputmode="decimal" min="19" max="620" />
+            </div>
+            <div id="fuel-group" hidden>
+              <p class="field-help">
+                Add each bike and its range. Stops are planned for the shortest.
+              </p>
+              <div class="bike-rows" id="fuel-bikes"></div>
+              <button class="text-button" id="fuel-add-bike" type="button">
+                Add a bike
+              </button>
+            </div>
+            <div class="panel-grid">
+              <div>
+                <label for="fuel-unit">Distances in</label>
+                <select id="fuel-unit">
+                  <option value="mi">Miles</option>
+                  <option value="km">Kilometres</option>
+                </select>
+              </div>
+              <div>
+                <label for="fuel-reserve">Reserve to keep</label>
+                <input
+                  id="fuel-reserve"
+                  type="number"
+                  inputmode="decimal"
+                  min="0"
+                  placeholder="15% of range"
+                />
+              </div>
+              <div>
+                <label for="fuel-grade">Fuel</label>
+                <select id="fuel-grade">
+                  <option value="e10">E10</option>
+                  <option value="e5">E5</option>
+                  <option value="diesel">Diesel</option>
+                  <option value="electric">Electric</option>
+                </select>
+              </div>
+              <div id="fuel-connector-field" hidden>
+                <label for="fuel-connector">Connector</label>
+                <select id="fuel-connector">
+                  <option value="type2">Type 2</option>
+                  <option value="ccs">CCS</option>
+                  <option value="chademo">CHAdeMO</option>
+                </select>
+              </div>
+              <div>
+                <label for="fuel-strategy">Priority</label>
+                <select id="fuel-strategy">
+                  <option value="save">Save on fuel</option>
+                  <option value="balanced" selected>Balanced</option>
+                  <option value="detour">Minimum detour</option>
+                </select>
+              </div>
+            </div>
+            <button class="icon-button" id="plan-fuel" type="button" disabled>
+              Plan fuel stops
+            </button>
+            <p class="field-help panel-message" id="fuel-status" aria-live="polite">
+              Add a route first, then plan its fuel stops.
+            </p>
+            <div class="fuel-plan" id="fuel-plan" hidden>
+              <p class="fuel-summary" id="fuel-summary"></p>
+              <ol class="fuel-legs" id="fuel-legs"></ol>
+              <p class="notice" id="fuel-warning" hidden></p>
+              <p class="notice" id="fuel-longer" hidden></p>
+              <button class="outline-button" id="fuel-add-all" type="button">
+                Add fuel stops to route
+              </button>
+              <label class="checkbox-field" for="fuel-gpx-backups">
+                <input id="fuel-gpx-backups" type="checkbox" />
+                <span>Include backup stations in GPX files</span>
+              </label>
+              <p class="field-help" id="fuel-assumptions"></p>
+              <p class="catalog-attribution" id="fuel-attribution"></p>
+            </div>
+          </div>
+        </details>
+
+        <details class="fold" id="route-brief" hidden>
+          <summary>Countries and passes <small id="brief-count"></small></summary>
+          <div class="fold-body">
+            <ul class="notice-list" id="bike-notices"></ul>
+            <ol class="brief-list" id="country-list"></ol>
+            <div id="pass-section" hidden>
+              <h3>Mountain passes on this route</h3>
+              <label for="ride-month">Month you ride</label>
+              <select id="ride-month"></select>
+              <ul class="brief-list" id="pass-list"></ul>
+            </div>
+            <p class="field-help">
+              Use this for planning. Borders are approximate, and laws and
+              tolls change. Check the official source, and follow the signs.
+            </p>
+          </div>
+        </details>
+
+        <details class="fold" id="route-preferences">
+          <summary>Route preferences</summary>
+          <div class="fold-body">
+          <div class="panel-field">
+          <label for="route-style">Routing style</label>
+          <select id="route-style" name="route-style">
+            <option value="quickest">Quickest route</option>
+            <option value="balanced">Flowing (up to 25% longer)</option>
+            <option value="twisty">Twisty (up to 50% longer)</option>
+            <option value="very-twisty">Very twisty (up to 75% longer)</option>
+          </select>
+          </div>
+          <fieldset>
+            <legend>Avoid</legend>
+          <label class="checkbox-field" for="avoid-motorways">
+            <input id="avoid-motorways" type="checkbox" />
+            <span>Motorways</span>
+          </label>
+          <label class="checkbox-field" for="avoid-major-roads">
+            <input id="avoid-major-roads" type="checkbox" />
+            <span>Major roads</span>
+          </label>
+          <label class="checkbox-field" for="avoid-tolls">
+            <input id="avoid-tolls" type="checkbox" />
+            <span>Toll roads</span>
+          </label>
+          <label class="checkbox-field" for="avoid-ferries">
+            <input id="avoid-ferries" type="checkbox" />
+            <span>Ferries</span>
+          </label>
+          <label class="checkbox-field" for="avoid-unsurfaced-byways">
+            <input id="avoid-unsurfaced-byways" type="checkbox" checked />
+            <span>Unsurfaced byways</span>
+          </label>
+          </fieldset>
+          <p class="field-help">
+            The bendier styles pick the bendiest route within the extra time
+            shown. Avoid major roads for a quieter ride. Byways are legal to
+            ride but often unsurfaced, so they are avoided until you clear the
+            box.
+          </p>
+          </div>
+        </details>
+
+        <details class="fold" id="bike-profile">
+          <summary>Your bike</summary>
+          <div class="fold-body">
+            <div class="panel-grid">
+              <div>
+                <label for="bike-class">Engine size</label>
+                <select id="bike-class">
+                  <option value="">Not set</option>
+                  <option value="moped50">50 cc or less</option>
+                  <option value="light125">51 to 125 cc</option>
+                  <option value="mid250">126 to 250 cc</option>
+                  <option value="standard">Over 250 cc</option>
+                  <option value="large400Plus">400 cc or more</option>
+                </select>
+              </div>
+              <div>
+                <label for="bike-emissions">Emissions standard</label>
+                <select id="bike-emissions">
+                  <option value="">Not set</option>
+                  <option value="zeroEmission">Zero emission</option>
+                  <option value="euro5Plus">Euro 5+</option>
+                  <option value="euro4">Euro 4</option>
+                  <option value="euro3">Euro 3</option>
+                  <option value="preEuro3">Pre-Euro 3</option>
+                </select>
+              </div>
+            </div>
+            <div>
+              <label for="bike-noise">Stationary noise in dB(A)</label>
+              <input
+                id="bike-noise"
+                type="number"
+                inputmode="numeric"
+                min="60"
+                max="130"
+                step="1"
+                aria-describedby="bike-noise-help"
+              />
+              <p class="field-help" id="bike-noise-help">
+                Field U.1 on the registration document. Some Tirol roads ban
+                bikes above 95 dB(A) from 15 April to 31 October.
+              </p>
+            </div>
+            <div>
+              <label for="bike-roads">Roads you are happy on</label>
+              <select id="bike-roads">
+                <option value="mainPavedRoads">Main paved roads</option>
+                <option value="twistyBRoads" selected>Twisty B-roads</option>
+                <option value="narrowLanesOk">Narrow lanes OK</option>
+                <option value="gravelAdventureOk">Gravel OK</option>
+              </select>
+              <p class="field-help">
+                Set this for your bike and your riding. It is separate from
+                engine size.
+              </p>
+            </div>
+            <label class="checkbox-field" for="bike-urban">
+              <input id="bike-urban" type="checkbox" />
+              <span>Stay on main urban roads</span>
+            </label>
+            <p class="field-help">
+              Saved in this browser. Bikes of 125 cc or less stay off motorways.
+              Limits for larger bikes apply in South Korea, Taiwan and the
+              Philippines.
+            </p>
+          </div>
+        </details>
+
+        <details class="fold route-generator" id="circular-generator">
+          <summary>Generate a circular ride</summary>
+          <div class="fold-body">
+          <p class="field-help">
+            Add a start point first. The loop starts and finishes there, and you
+            can edit it afterwards.
+          </p>
+          <div class="generator-grid">
+            <label for="circular-length">Ride length</label>
+            <select id="circular-length">
+              <option value="custom">Custom distance</option>
+              <option value="half-day">Half day</option>
+              <option value="day">Full day</option>
+            </select>
+            <label for="circular-distance">Approximate total distance</label>
+            <div class="generator-distance">
+              <input id="circular-distance" type="number" min="5" max="497" value="80" />
+              <span>miles</span>
+            </div>
+            <label for="circular-direction">General direction</label>
+            <select id="circular-direction">
+              <option value="N">North</option>
+              <option value="NE">North-east</option>
+              <option value="E">East</option>
+              <option value="SE">South-east</option>
+              <option value="S">South</option>
+              <option value="SW">South-west</option>
+              <option value="W">West</option>
+              <option value="NW">North-west</option>
+            </select>
+            <label for="circular-fuel-frequency">Fuel interval</label>
+            <select id="circular-fuel-frequency">
+              <option value="60">Every hour</option>
+              <option value="90">Every 1½ hours</option>
+              <option value="120" selected>Every 2 hours</option>
+              <option value="180">Every 3 hours</option>
+            </select>
+            <label for="circular-comfort-frequency">Comfort stop interval</label>
+            <select id="circular-comfort-frequency">
+              <option value="60">Every hour</option>
+              <option value="90" selected>Every 1½ hours</option>
+              <option value="120">Every 2 hours</option>
+              <option value="180">Every 3 hours</option>
+            </select>
+            <label for="circular-meal-time">Meal time</label>
+            <select id="circular-meal-time">
+              <option value="120">After 2 hours</option>
+              <option value="180" selected>After 3 hours</option>
+              <option value="240">After 4 hours</option>
+              <option value="300">After 5 hours</option>
+            </select>
+            <label for="circular-heatmap-preference">Road popularity preference</label>
+            <select id="circular-heatmap-preference">
+              <option value="none">Off</option>
+              <option value="global" disabled>Popular public roads (not enough coverage)</option>
+            </select>
+          </div>
+          <p class="field-help">
+            Your routing style and avoidances also apply. Day rides look for a
+            biker café at meal time. If no facility was found for a stop, the
+            stop says so. Road popularity is a light preference and leaves out
+            the area near your start.
+          </p>
+          <div class="generator-actions">
+            <button class="icon-button" id="generate-circular" type="button">
+              Generate ride
+            </button>
+            <button class="text-button" id="generate-circular-another" type="button" disabled>
+              Try another
+            </button>
+          </div>
+          <p class="generator-status" id="circular-generator-status" aria-live="polite"></p>
+          </div>
+        </details>
+
+        <details class="fold marker-review" id="marker-review" hidden>
           <summary id="marker-review-summary">Review marker positions</summary>
+          <div class="fold-body">
           <p class="marker-review-advisory">
-            Yellow dots are suggested turn-marker positions, not instructions
-            to stop. The leader must choose a legal, visible place away from
-            live lanes. Red safety reviews need particular care.
+            Yellow dots are suggested turn-marker positions. They are not
+            instructions to stop. The leader must choose a legal, visible place
+            away from live lanes. Take particular care with the red ones.
           </p>
           <ul class="marker-review-list" id="marker-review-list"></ul>
           <div class="marker-review-add">
-            <label for="marker-candidate">Detector missed a junction?</label>
+            <label for="marker-candidate">Missing a junction?</label>
             <select id="marker-candidate"></select>
             <button type="button" id="add-marker-candidate">
               Add marker position
@@ -421,15 +596,89 @@
             <h3>Rejected suggestions</h3>
             <ul class="marker-review-list" id="marker-rejected-list"></ul>
           </div>
+          </div>
         </details>
 
-        <p class="route-status" id="route-status" aria-live="polite">
-          Add at least two stops to generate a route.
-        </p>
+        <details class="fold discovery-panel">
+          <summary>Roads to discover</summary>
+          <div class="fold-body">
+          <p class="field-help">
+            Trial map layers. A highlight does not mean a road is safe, so check
+            restrictions, conditions and closures.
+          </p>
+          <label class="checkbox-field" for="layer-twisty">
+            <input id="layer-twisty" type="checkbox" />
+            <i class="legend-discovery legend-twisty"></i>
+            <span>Twisty highlights</span>
+          </label>
+          <label class="checkbox-field" for="layer-mountain-pass">
+            <input id="layer-mountain-pass" type="checkbox" />
+            <i class="legend-discovery legend-pass"></i>
+            <span>Mountain passes</span>
+          </label>
+          <label class="checkbox-field" for="layer-good-road">
+            <input id="layer-good-road" type="checkbox" />
+            <i class="legend-discovery legend-good-road"></i>
+            <span>Good biking roads</span>
+          </label>
+          <p class="discovery-layer-status" id="discovery-layer-status">
+            Layers are off by default.
+          </p>
+          <hr />
+          <label class="checkbox-field" for="layer-global-rides">
+            <input id="layer-global-rides" type="checkbox" />
+            <i class="legend-discovery legend-global-rides"></i>
+            <span>Global rides heatmap</span>
+          </label>
+          <p class="discovery-layer-status" id="global-heatmap-status" aria-live="polite">
+            Global rides are off. Viewing never contributes your rides.
+          </p>
+          <p class="field-help">
+            A road appears only once enough public rides cover it.
+            <a href="/privacy.html#global-ride-heatmap">How this protects riders</a>
+          </p>
+          <button class="text-button" id="suggest-discovery" type="button">
+            Suggest an addition or correction
+          </button>
+          <button
+            class="text-button"
+            id="send-suggestion-queue"
+            type="button"
+            hidden
+          >
+            Send queued suggestions
+          </button>
+          <p class="catalog-attribution">
+            Trial data ©
+            <a
+              href="https://www.openstreetmap.org/copyright"
+              target="_blank"
+              rel="noreferrer"
+              >OpenStreetMap contributors</a
+            >, ODbL. A moderator checks every public addition.
+          </p>
+          </div>
+        </details>
+
+        <div class="field-group">
+          <label for="import-gpx">Import a GPX file</label>
+          <input
+            id="import-gpx"
+            name="import-gpx"
+            type="file"
+            accept=".gpx,application/gpx+xml,application/xml,text/xml"
+          />
+          <p class="field-help">
+            Waypoints become stops. A track becomes the planned line. Route points are joined by road.
+          </p>
+        </div>
 
         <div class="planner-actions">
           <button class="button button-primary" id="download-gpx" disabled>
             Download GPX
+          </button>
+          <button class="button button-secondary" id="download-club-gpx" disabled>
+            Download Club GPX
           </button>
           <button class="button button-secondary" id="create-plan-code" disabled>
             Create app code
@@ -438,9 +687,10 @@
             Email route
           </button>
           <span>
-            A code loads the route in the app without transferring a GPX file
-            manually. Email prepares a message with the code, editable route,
-            and ride summary.
+            Club GPX is one file for a group on Garmin, TomTom, BMW and phones,
+            with the stops, a short route and the full track. An app code opens
+            the route in the app. Email route writes a message with the code and
+            a link.
           </span>
           <section class="plan-share-result" id="plan-share-result" hidden>
             <p>
@@ -450,7 +700,6 @@
             <figure
               id="plan-code-qr"
               hidden
-              style="margin: 12px auto 0; width: max-content; background: #fff; padding: 8px; border-radius: 8px;"
             ></figure>
             <p id="plan-expiry"></p>
             <div>
@@ -464,7 +713,7 @@
       <section class="planner-map-shell" id="map-shell" aria-label="Route map">
         <div class="map" id="map"></div>
         <div class="map-instructions" id="map-instructions">
-          Tap the map to add a route point
+          Tap the map to add a stop
         </div>
         <button
           class="map-expand-button"
@@ -473,18 +722,17 @@
           aria-pressed="false"
           aria-label="Open map full screen"
         >
-          <span aria-hidden="true">⛶</span>
           <span class="map-expand-label">Full screen</span>
         </button>
         <div class="map-legend" aria-label="Map legend and layers">
-          <span><i class="legend-stop"></i> Stops</span>
+          <span><i class="legend-stop"></i> Stop</span>
           <label class="map-layer-toggle" for="biker-layer-visible">
             <input id="biker-layer-visible" type="checkbox" checked />
             <i class="legend-poi"></i>
-            <span>Biker cafés</span>
+            <span>Cafés and meeting points</span>
           </label>
-          <span><i class="legend-route"></i> Road route</span>
-          <span><i class="legend-marker"></i> Turn markers</span>
+          <span><i class="legend-route"></i> Route</span>
+          <span><i class="legend-marker"></i> Turn marker</span>
         </div>
       </section>
     </main>
@@ -492,10 +740,7 @@
     <dialog class="suggestion-dialog" id="suggestion-dialog">
       <form method="dialog" id="suggestion-form">
         <div class="suggestion-heading">
-          <div>
-            <span class="section-kicker">Community map</span>
-            <h2>Suggest a map update</h2>
-          </div>
+          <h2>Suggest a map update</h2>
           <button
             class="dialog-close"
             value="cancel"
@@ -506,8 +751,8 @@
           </button>
         </div>
         <p class="field-help">
-          Suggestions stay private until an administrator approves them. Do
-          not copy locations from proprietary map or route collections.
+          A moderator sees your suggestion before anyone else does. Do not copy
+          places from a commercial map or route collection.
         </p>
         <div class="suggestion-grid">
           <label>
@@ -551,8 +796,8 @@
         </div>
         <div class="suggestion-nearby" id="suggestion-nearby" aria-live="polite"></div>
         <p class="field-help">
-          Submission does not endorse a road as safe. Offline suggestions are
-          kept on this device and only sent after you explicitly confirm.
+          Listing a road does not mean it is safe. If you are offline, the
+          suggestion waits in this browser until you confirm sending it.
         </p>
         <div class="suggestion-actions">
           <button value="cancel" formnovalidate>Cancel</button>
@@ -574,6 +819,6 @@
       integrity="sha384-5+cfbwT0iiub6VsQAdn6yz16nr6sDiQoHx6tm4O8OVYXHYOxcffFmCJBL0dgdvGp"
       crossorigin="anonymous"
     ></script>
-    <script type="module" src="/planner.js?v=2d7edfb3"></script>
+    <script type="module" src="/planner.js?v=4d3dab96"></script>
   </body>
 </html>

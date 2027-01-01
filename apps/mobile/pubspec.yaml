@@ -30,6 +30,9 @@ environment:
 dependencies:
   flutter:
     sdk: flutter
+  flutter_localizations:
+    sdk: flutter
+  intl: any
 
   # The following adds the Cupertino Icons font to your application.
   # Use with the CupertinoIcons class for iOS style icons.
@@ -38,6 +41,7 @@ dependencies:
   audioplayers: ^6.8.1
   crypto: ^3.0.7
   file_selector: ^1.1.0
+  image_picker: ^1.2.4
   flutter_map: ^8.3.1
   flutter_secure_storage: ^10.3.1
   geolocator: ^14.0.3
@@ -87,6 +91,7 @@ flutter:
   # included with your application, so that you can use the icons in
   # the material Icons class.
   uses-material-design: true
+  generate: true
 
   assets:
     - assets/demo_route.gpx
@@ -100,6 +105,7 @@ flutter:
     - assets/demo_route_usa.gpx
     - assets/demo_route_usa_maneuvers.json
     - assets/biker_places.json
+    - assets/bike_and_brew_2026.json
     - assets/discovery_catalogue.geojson
     - assets/fixed_speed_cameras.geojson
     - assets/fuel_stations.json

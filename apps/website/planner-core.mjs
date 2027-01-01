@@ -714,14 +714,24 @@ export function motorcycleCostingOptions({
   avoidTolls = false,
   avoidFerries = false,
   avoidUnsurfacedByways = true,
+  bikeClass = null,
+  roadSuitability = "twistyBRoads",
+  stayOnMainUrbanRoads = false,
 } = {}) {
+  const mainRoads = roadSuitability === "mainPavedRoads";
+  const gravel = roadSuitability === "gravelAdventureOk";
+  const avoidUnpaved = effectiveAvoidUnpaved({ avoidUnsurfacedByways, roadSuitability });
   const curveHighwayPreference = {
     balanced: 0.6,
     twisty: 0.35,
     "very-twisty": 0.15,
   }[routeStyle];
   return {
-    use_highways: avoidMajorRoads ? 0.08 : curveHighwayPreference ?? 1,
+    use_highways: avoidMajorRoads
+      ? 0.08
+      : mainRoads && !avoidMotorways
+        ? 1
+        : curveHighwayPreference ?? 1,
     use_tolls: avoidTolls ? 0 : 0.5,
     use_ferry: avoidFerries ? 0 : 0.5,
     // A byway open to all traffic is a legal designation, not a surface, so the
@@ -731,12 +741,28 @@ export function motorcycleCostingOptions({
     // `surface=*`. See docs/route-twistiness.md for the default and its
     // reasoning; apps/mobile/lib/domain/route_preferences.dart is the same
     // contract in Dart.
-    use_trails: avoidUnsurfacedByways ? 0 : 0.5,
+    use_trails: avoidUnpaved ? 0 : gravel ? 0.35 : 0.5,
+    // Only sent once a rider has described the bike, so a plan made without a
+    // profile keeps the routing it always had.
+    ...(bikeClass || stayOnMainUrbanRoads || roadSuitability !== "twistyBRoads"
+      ? {
+          use_tracks:
+            roadSuitability === "narrowLanesOk" ? 0.15 : gravel ? 0.5 : avoidUnpaved ? 0 : 0.5,
+        }
+      : {}),
+    ...(mainRoads || stayOnMainUrbanRoads ? { use_living_streets: 0 } : {}),
+    ...(stayOnMainUrbanRoads ? { service_penalty: 45 } : {}),
     exclude_highways: Boolean(avoidMotorways),
     exclude_tolls: Boolean(avoidTolls),
     exclude_ferries: Boolean(avoidFerries),
-    exclude_unpaved: Boolean(avoidUnsurfacedByways),
+    exclude_unpaved: avoidUnpaved,
   };
+}
+
+function effectiveAvoidUnpaved({ avoidUnsurfacedByways, roadSuitability }) {
+  if (roadSuitability === "mainPavedRoads") return true;
+  if (roadSuitability === "gravelAdventureOk") return false;
+  return Boolean(avoidUnsurfacedByways);
 }
 
 /// Whether a set of preferences needs the Valhalla motorcycle service rather
@@ -752,13 +778,17 @@ export function requiresMotorcycleCosting({
   avoidTolls = false,
   avoidFerries = false,
   avoidUnsurfacedByways = true,
+  roadSuitability = "twistyBRoads",
+  stayOnMainUrbanRoads = false,
 } = {}) {
   return Boolean(
     avoidMotorways ||
       avoidMajorRoads ||
       avoidTolls ||
       avoidFerries ||
-      !avoidUnsurfacedByways,
+      roadSuitability !== "twistyBRoads" ||
+      stayOnMainUrbanRoads ||
+      !effectiveAvoidUnpaved({ avoidUnsurfacedByways, roadSuitability }),
   );
 }
 
@@ -784,6 +814,8 @@ export function standardRoutingFallbackWarning({
   avoidTolls = false,
   avoidFerries = false,
   avoidUnsurfacedByways = true,
+  roadSuitability = "twistyBRoads",
+  stayOnMainUrbanRoads = false,
 } = {}) {
   const unavailable = [
     ...(avoidMotorways ? ["Avoid motorways"] : []),
@@ -791,6 +823,8 @@ export function standardRoutingFallbackWarning({
     ...(avoidTolls ? ["Avoid toll roads"] : []),
     ...(avoidFerries ? ["Avoid ferries"] : []),
     ...(!avoidUnsurfacedByways ? ["Allow unsurfaced byways"] : []),
+    ...(roadSuitability !== "twistyBRoads" ? ["Your bike's road choice"] : []),
+    ...(stayOnMainUrbanRoads ? ["Stay on main urban roads"] : []),
   ];
   const limitation = unavailable.length
     ? ` ${unavailable.join(", ")} could not be guaranteed.`
@@ -957,6 +991,8 @@ export function buildGpx({
   createdAt,
   preferences = null,
   markerReview = null,
+  backupFuelStops = [],
+  club = false,
 }) {
   const safeName = String(rideName).trim();
   if (!safeName) throw new Error("Name the ride before downloading it.");
@@ -976,10 +1012,11 @@ export function buildGpx({
       return [
         `  <wpt lat="${formatCoordinate(stop.latitude)}" lon="${formatCoordinate(stop.longitude)}">`,
         `    <name>${escapeXml(name)}</name>`,
-        "    <sym>Flag</sym>",
+        `    <sym>${stop.kind === "fuel" ? "Gas Station" : "Flag"}</sym>`,
         "  </wpt>",
       ].join("\n");
     })
+    .concat(backupFuelStops.map(backupFuelWaypoint))
     .join("\n");
   const trackPoints = routeCoordinates
     .map(([longitude, latitude]) => {
@@ -1000,11 +1037,12 @@ export function buildGpx({
     '<gpx version="1.1" creator="Tail End Charlie" xmlns="http://www.topografix.com/GPX/1/1" xmlns:tec="https://tailendcharlie.app/gpx/1">',
     "  <metadata>",
     `    <name>${escapeXml(safeName)}</name>`,
-    "    <desc>Road-following group ride planned at tailendcharlie.app.</desc>",
+    `    <desc>${club ? CLUB_GPX_DESCRIPTION : "Road-following group ride planned at tailendcharlie.app."}</desc>`,
     `    <time>${timestamp}</time>`,
     ...(metadataExtensions ? [metadataExtensions] : []),
     "  </metadata>",
     waypoints,
+    ...(club ? [clubRouteElement(safeName, stops, routeCoordinates)] : []),
     "  <trk>",
     `    <name>${escapeXml(safeName)}</name>`,
     "    <extensions><tec:road-route>true</tec:road-route></extensions>",
@@ -1015,6 +1053,134 @@ export function buildGpx({
     "</gpx>",
     "",
   ].join("\n");
+}
+
+export const CLUB_GPX_MAXIMUM_ROUTE_POINTS = 30;
+const CLUB_GPX_DESCRIPTION =
+  "Mixed-device club export (Garmin, TomTom, BMW, phone): stops, a bounded route and the full track.";
+
+export function clubGpxFileName(rideName) {
+  return gpxFileName(rideName).replace(/\.gpx$/, "-club.gpx");
+}
+
+/// A backup is a pin to look at, never a stop to ride to. The app and this
+/// planner both skip waypoints carrying the `tec:alert` extension on import.
+function backupFuelWaypoint({ name, longitude, latitude, forStop }) {
+  validateCoordinate(longitude, latitude);
+  return [
+    `  <wpt lat="${formatCoordinate(latitude)}" lon="${formatCoordinate(longitude)}">`,
+    `    <name>${escapeXml(`Backup fuel: ${name}`)}</name>`,
+    `    <desc>${escapeXml(`Use this if ${forStop} is shut or dry.`)}</desc>`,
+    "    <sym>Gas Station</sym>",
+    '    <extensions><tec:alert kind="contingency-fuel" /></extensions>',
+    "  </wpt>",
+  ].join("\n");
+}
+
+function clubRouteElement(name, stops, coordinates) {
+  return [
+    "  <rte>",
+    `    <name>${escapeXml(name)}</name>`,
+    ...clubRoutePoints(stops, coordinates).map(({ longitude, latitude, name: label }) => {
+      const position = `lat="${formatCoordinate(latitude)}" lon="${formatCoordinate(longitude)}"`;
+      return label
+        ? `    <rtept ${position}><name>${escapeXml(label)}</name></rtept>`
+        : `    <rtept ${position} />`;
+    }),
+    "  </rte>",
+  ].join("\n");
+}
+
+function cumulativeMetres(coordinates) {
+  const along = [0];
+  for (let index = 1; index < coordinates.length; index += 1) {
+    along.push(along[index - 1] + coordinateDistance(coordinates[index - 1], coordinates[index]));
+  }
+  return along;
+}
+
+/// Where each stop or shaping point sits on the route, in riding order. The
+/// first and last are pinned to the ends. Searching forwards keeps a loop in
+/// order: a near miss on this pass beats a slightly closer point on a later one.
+function controlTrackIndexes(controls, coordinates, along) {
+  const last = coordinates.length - 1;
+  let searchFrom = 0;
+  return controls.map((control, index) => {
+    if (index === 0) return 0;
+    if (index === controls.length - 1) return last;
+    let trackIndex = searchFrom;
+    let nearest = Infinity;
+    for (let candidate = searchFrom; candidate <= last; candidate += 1) {
+      const metres = coordinateDistance(
+        [control.longitude, control.latitude],
+        coordinates[candidate],
+      );
+      if (metres < nearest - 1) {
+        nearest = metres;
+        trackIndex = candidate;
+      } else if (nearest < 150 && along[candidate] - along[trackIndex] > 2_000) break;
+    }
+    searchFrom = trackIndex;
+    return trackIndex;
+  });
+}
+
+/// The control a new stop should follow, given its distance along the route.
+export function controlBefore(controls, coordinates, alongMetres) {
+  const along = cumulativeMetres(coordinates);
+  const indexes = controlTrackIndexes(controls, coordinates, along);
+  let before = 0;
+  for (let index = 1; index < controls.length - 1; index += 1) {
+    if (along[indexes[index]] <= alongMetres) before = index;
+  }
+  return before;
+}
+
+/// Route points for a sat nav that builds its own route: every stop that
+/// fits, then points along the road shared out by the length of each leg.
+export function clubRoutePoints(
+  stops,
+  coordinates,
+  maximum = CLUB_GPX_MAXIMUM_ROUTE_POINTS,
+) {
+  const last = coordinates.length - 1;
+  const along = cumulativeMetres(coordinates);
+  const positions = controlTrackIndexes(stops, coordinates, along);
+  const placed = stops.map(({ longitude, latitude, name }, index) => ({
+    trackIndex: positions[index],
+    longitude,
+    latitude,
+    name,
+  }));
+  const middle = placed.slice(1, -1);
+  const room = maximum - 2;
+  const kept =
+    middle.length <= room
+      ? middle
+      : Array.from(
+          { length: room },
+          (_, index) => middle[Math.round((index * (middle.length - 1)) / Math.max(1, room - 1))],
+        );
+  const anchors = [placed[0], ...kept, placed.at(-1)];
+  const spare = maximum - anchors.length;
+  const total = along[last] || 1;
+  const shaping = [];
+  for (let index = 1; index <= spare; index += 1) {
+    const target = (total * index) / (spare + 1);
+    const trackIndex = along.findIndex((metres) => metres >= target);
+    const [longitude, latitude] = coordinates[trackIndex];
+    if (
+      trackIndex > 0 &&
+      trackIndex < last &&
+      !shaping.some((point) => point.trackIndex === trackIndex) &&
+      !anchors.some((point) => Math.abs(along[point.trackIndex] - along[trackIndex]) < 200)
+    ) {
+      shaping.push({ trackIndex, longitude, latitude });
+    }
+  }
+  return [...anchors, ...shaping].sort(
+    (first, second) => first.trackIndex - second.trackIndex,
+  );
 }
 
 function validateCoordinate(longitude, latitude) {

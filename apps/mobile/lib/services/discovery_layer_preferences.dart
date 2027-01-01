@@ -1,67 +1,51 @@
+import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'motorcycle_discovery.dart';
 
-/// Persisted visibility for optional free-roam discovery overlays.
+/// The map and Settings use the same stored choices. Other open maps redraw
+/// when either sheet changes a layer.
 class DiscoveryLayerPreferences {
-  DiscoveryLayerPreferences._(
-    this._preferences,
-    this.categories,
-    this.bikerCafesVisible,
-    this.fuelStationsVisible,
-  );
+  DiscoveryLayerPreferences._(this._preferences);
 
   static const bikerCafesKey = 'map_layer_biker_cafes_visible';
-
-  /// Fuel stations and chargers for the rider's fuel (#951). On by default:
-  /// knowing where the next pump is matters on any ride.
   static const fuelStationsKey = 'map_layer_fuel_stations_visible';
+  static const _archiveKey = 'map_layer_brew_2026';
   static const _categoryPrefix = 'map_layer_discovery_';
+  static final _changes = ValueNotifier<int>(0);
+  static ValueListenable<int> get changes => _changes;
 
   final SharedPreferences _preferences;
-  final Set<MotorcycleDiscoveryCategory> categories;
-  bool bikerCafesVisible;
-  bool fuelStationsVisible;
+  static Future<DiscoveryLayerPreferences> load() async =>
+      DiscoveryLayerPreferences._(await SharedPreferences.getInstance());
 
-  static Future<DiscoveryLayerPreferences> load() async {
-    final preferences = await SharedPreferences.getInstance();
-    final categories = <MotorcycleDiscoveryCategory>{};
-    for (final category in MotorcycleDiscoveryCategory.values) {
-      final defaultVisible =
-          category == MotorcycleDiscoveryCategory.twistyHighlight;
-      if (preferences.getBool(_key(category)) ?? defaultVisible) {
-        categories.add(category);
-      }
+  bool get showArchive => _preferences.getBool(_archiveKey) ?? false;
+  bool get bikerCafesVisible => _preferences.getBool(bikerCafesKey) ?? true;
+  bool get fuelStationsVisible => _preferences.getBool(fuelStationsKey) ?? true;
+
+  Set<MotorcycleDiscoveryCategory> get categories => {
+    for (final category in MotorcycleDiscoveryCategory.values)
+      if (_preferences.getBool(_key(category)) ??
+          category == MotorcycleDiscoveryCategory.twistyHighlight)
+        category,
+  };
+
+  Future<void> _set(String key, bool visible) async {
+    if (!await _preferences.setBool(key, visible)) {
+      throw StateError('Could not save this map layer.');
     }
-    return DiscoveryLayerPreferences._(
-      preferences,
-      categories,
-      preferences.getBool(bikerCafesKey) ?? true,
-      preferences.getBool(fuelStationsKey) ?? true,
-    );
+    _changes.value++;
   }
 
+  Future<void> setArchive(bool visible) => _set(_archiveKey, visible);
+  Future<void> setBikerCafesVisible(bool visible) =>
+      _set(bikerCafesKey, visible);
+  Future<void> setFuelStationsVisible(bool visible) =>
+      _set(fuelStationsKey, visible);
   Future<void> setCategory(
     MotorcycleDiscoveryCategory category,
     bool visible,
-  ) async {
-    if (visible) {
-      categories.add(category);
-    } else {
-      categories.remove(category);
-    }
-    await _preferences.setBool(_key(category), visible);
-  }
-
-  Future<void> setBikerCafesVisible(bool visible) async {
-    bikerCafesVisible = visible;
-    await _preferences.setBool(bikerCafesKey, visible);
-  }
-
-  Future<void> setFuelStationsVisible(bool visible) async {
-    fuelStationsVisible = visible;
-    await _preferences.setBool(fuelStationsKey, visible);
-  }
+  ) => _set(_key(category), visible);
 
   static String _key(MotorcycleDiscoveryCategory category) =>
       '$_categoryPrefix${category.apiValue}_visible';

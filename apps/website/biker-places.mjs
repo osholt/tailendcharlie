@@ -1,12 +1,16 @@
-import { BIKE_AND_BREW_PLACES } from "./bike-and-brew-places.mjs";
+import { BIKE_AND_BREW_PLACES } from "./bike-and-brew-places.mjs?v=43f4e413";
 
-const CURATED_BIKER_PLACES = Object.freeze([
+// Only independently listed places go on the everyday map. Preserve the
+// original IDs of participating cafés so a stamp can count on both lists.
+// A nearby business may have its own identity even at the same coordinates.
+export const BIKER_PLACES = Object.freeze([
   {
     name: "King's Oak Academy car park",
     address: "Brook Road, Kingswood, Bristol BS15 4JT",
     latitude: 51.462674,
     longitude: -2.484519,
     aliases: ["Kings Oak", "Kingswood start"],
+    category: "start",
   },
   {
     name: "Cross Hands Hotel car park",
@@ -14,6 +18,7 @@ const CURATED_BIKER_PLACES = Object.freeze([
     latitude: 51.528729,
     longitude: -2.342245,
     aliases: ["Cross Hands", "Old Sodbury"],
+    category: "start",
   },
   {
     name: "Leather & Lace Bar and Grill",
@@ -21,6 +26,8 @@ const CURATED_BIKER_PLACES = Object.freeze([
     latitude: 51.1528,
     longitude: -2.888,
     aliases: ["Leather and Lace", "Leather Lace", "Taunton biker cafe"],
+    sourceId: 11206,
+    category: "cafe",
   },
   {
     name: "Choppers Cafe",
@@ -28,6 +35,8 @@ const CURATED_BIKER_PLACES = Object.freeze([
     latitude: 51.3384772,
     longitude: -1.6741862,
     aliases: ["Chopper's Cafe", "Chopper Cafe"],
+    sourceId: 2537,
+    category: "cafe",
   },
   {
     name: "Ace Cafe London",
@@ -35,6 +44,7 @@ const CURATED_BIKER_PLACES = Object.freeze([
     latitude: 51.5412726,
     longitude: -0.2776857,
     aliases: ["Ace Cafe"],
+    category: "cafe",
   },
   {
     name: "Loomies Moto Cafe",
@@ -42,6 +52,8 @@ const CURATED_BIKER_PLACES = Object.freeze([
     latitude: 51.0304331,
     longitude: -1.0757297,
     aliases: ["Loomies"],
+    sourceId: 2770,
+    category: "cafe",
   },
   {
     name: "Sammy's Pit Stop",
@@ -49,13 +61,8 @@ const CURATED_BIKER_PLACES = Object.freeze([
     latitude: 50.7657167,
     longitude: -1.6733903,
     aliases: ["Sammy Miller Cafe"],
-  },
-  {
-    name: "The Bikers Loft",
-    address: "Ventura Place, Poole BH16 5SW",
-    latitude: 50.734976,
-    longitude: -2.0201387,
-    aliases: ["Bikers Loft"],
+    sourceId: 2437,
+    category: "cafe",
   },
   {
     name: "Harry's Cafe at Fowlers",
@@ -63,6 +70,8 @@ const CURATED_BIKER_PLACES = Object.freeze([
     latitude: 51.4466279,
     longitude: -2.5813014,
     aliases: ["Fowlers Cafe", "Harrys Cafe"],
+    sourceId: 2667,
+    category: "cafe",
   },
   {
     name: "Westcountry Choppers at Explorers Hangout",
@@ -70,6 +79,8 @@ const CURATED_BIKER_PLACES = Object.freeze([
     latitude: 51.482122,
     longitude: -2.585891,
     aliases: ["Westcountry Choppers", "Explorers Hangout"],
+    sourceId: 20841,
+    category: "cafe",
   },
   {
     name: "Fuel Stop Cafe A27",
@@ -77,6 +88,8 @@ const CURATED_BIKER_PLACES = Object.freeze([
     latitude: 50.827641,
     longitude: -0.7566195,
     aliases: ["Fuel Stop Chichester"],
+    sourceId: 20657,
+    category: "cafe",
   },
   {
     name: "Cotswold Cafe / Pats Baps",
@@ -84,13 +97,8 @@ const CURATED_BIKER_PLACES = Object.freeze([
     latitude: 51.972472,
     longitude: -1.633504,
     aliases: ["Pats Baps", "Cotswold Cafe"],
-  },
-  {
-    name: "The JollyRoger (Josies)",
-    address: "The Mill, St John's Lane, Bovey Tracey TQ13 9FF",
-    latitude: 50.59248,
-    longitude: -3.68041,
-    aliases: ["Jolly Roger", "Josies"],
+    sourceId: 2558,
+    category: "cafe",
   },
   {
     name: "Baffles Cafe at Davant Bikes",
@@ -98,6 +106,8 @@ const CURATED_BIKER_PLACES = Object.freeze([
     latitude: 50.48389,
     longitude: -3.54836,
     aliases: ["Baffles Cafe", "Davant Bikes"],
+    sourceId: 2568,
+    category: "cafe",
   },
   {
     name: "Pit Stop Cafe Plymouth",
@@ -105,6 +115,8 @@ const CURATED_BIKER_PLACES = Object.freeze([
     latitude: 50.385787,
     longitude: -4.020334,
     aliases: ["Plymouth Pit Stop"],
+    sourceId: 19749,
+    category: "cafe",
   },
   {
     name: "Louis Tea Rooms & Cafe",
@@ -112,13 +124,8 @@ const CURATED_BIKER_PLACES = Object.freeze([
     latitude: 50.5146041,
     longitude: -4.2835432,
     aliases: ["Louis Tea Rooms"],
-  },
-  {
-    name: "TTT Motorcycle Village",
-    address: "Bulmer Road Industrial Estate, Sudbury CO10 7HJ",
-    latitude: 52.0364175,
-    longitude: 0.7137209,
-    aliases: ["TTT Cafe"],
+    sourceId: 2772,
+    category: "cafe",
   },
   {
     name: "Amici Coffee Cafe & Grill",
@@ -126,42 +133,31 @@ const CURATED_BIKER_PLACES = Object.freeze([
     latitude: 52.127758,
     longitude: -0.299927,
     aliases: ["Amici Cafe"],
+    sourceId: 10065,
+    category: "cafe",
   },
 ]);
 
-const importedPlaces = BIKE_AND_BREW_PLACES.map((place) => {
-  const curatedMatch = CURATED_BIKER_PLACES.find(
-    (candidate) => distanceBetweenPlaces(candidate, place) <= 250,
-  );
-  return {
-    ...place,
-    aliases: [curatedMatch?.name, ...(curatedMatch?.aliases || [])].filter(
-      (alias, index, aliases) =>
-        alias && alias !== place.name && aliases.indexOf(alias) === index,
-    ),
-    category: "cafe",
-  };
-});
+export const ARCHIVE_2026 = Object.freeze(
+  BIKE_AND_BREW_PLACES.map((place) => ({ ...place, category: "cafe", archived: true })),
+);
 
-const curatedOnly = CURATED_BIKER_PLACES.filter(
-  (place) =>
-    !BIKE_AND_BREW_PLACES.some(
-      (importedPlace) => distanceBetweenPlaces(place, importedPlace) <= 250,
-    ),
-).map((place) => ({
-  ...place,
-  category: /car park/i.test(place.name) ? "start" : "cafe",
-}));
+export function visiblePlaces(general, archive) {
+  const places = new Map();
+  if (archive) for (const p of ARCHIVE_2026) places.set(bikerPlaceKey(p), p);
+  if (general) for (const p of BIKER_PLACES) places.set(bikerPlaceKey(p), p);
+  return [...places.values()];
+}
 
-export const BIKER_PLACES = Object.freeze([...curatedOnly, ...importedPlaces]);
-
-export function bikerPlacesGeoJson() {
+export function bikerPlacesGeoJson(places = BIKER_PLACES, visitDay = () => "") {
   return {
     type: "FeatureCollection",
-    features: BIKER_PLACES.map((place, index) => ({
+    features: places.map((place) => ({
       type: "Feature",
       properties: {
-        index,
+        key: bikerPlaceKey(place),
+        visited: visitDay(place),
+        archived: !!place.archived,
         name: place.name,
         address: place.address,
         category: place.category,
@@ -212,6 +208,7 @@ export function searchBikerPlaces(query, limit = 8) {
 }
 
 export function bikerPlaceKey(place) {
+  if (place.own) return `personal:${place.id}`;
   return place.sourceId != null
     ? `source-${place.sourceId}`
     : `coordinate-${Number(place.latitude).toFixed(6)},${Number(place.longitude).toFixed(6)}`;
@@ -260,8 +257,6 @@ export function distanceBetweenPlaces(first, second) {
   const longitudeDelta = (second.longitude - first.longitude) * radians;
   const haversine =
     Math.sin(latitudeDelta / 2) ** 2 +
-    Math.cos(latitude1) *
-      Math.cos(latitude2) *
-      Math.sin(longitudeDelta / 2) ** 2;
+    Math.cos(latitude1) * Math.cos(latitude2) * Math.sin(longitudeDelta / 2) ** 2;
   return 6371000 * 2 * Math.atan2(Math.sqrt(haversine), Math.sqrt(1 - haversine));
 }

@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:ui' show Locale;
 
 import 'package:audioplayers/audioplayers.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -378,6 +379,56 @@ void main() {
   );
 
   test(
+    'only English warms and uses Sherpa across live language changes',
+    () async {
+      var locale = const Locale('fr');
+      final neural = _FakeNeuralStarter();
+      final fallback = _RecordingEngine();
+      final outputs = <SpokenGuidanceOutput>[];
+      var creations = 0;
+      final engine = AdaptiveNeuralSpokenGuidanceEngine(
+        enabled: () => true,
+        languageLocaleProvider: () => locale,
+        neuralFactory: () {
+          creations++;
+          return neural;
+        },
+        fallback: fallback,
+        onOutput: (_, output) => outputs.add(output),
+      );
+      await engine.configure();
+      await engine.warmUp();
+      await engine.speak('Tournez à droite.');
+      expect(creations, 0);
+      expect(neural.prepareCalls, 0);
+      locale = const Locale('en', 'GB');
+      await engine.speak('Turn right.');
+      locale = const Locale('ja');
+      await engine.speak('右に曲がってください。');
+      expect(neural.stopCalls, 1);
+      locale = const Locale('ar');
+      await engine.speak('انتبه.', audioClass: SpokenAudioClass.safety);
+      locale = const Locale('en', 'US');
+      await engine.speak('Turn left.');
+      expect(creations, 2);
+      expect(neural.phrases, ['Turn right.', 'Turn left.']);
+      expect(fallback.spoken, ['Tournez à droite.', '右に曲がってください。', 'انتبه.']);
+      expect(fallback.classes, [
+        SpokenAudioClass.navigation,
+        SpokenAudioClass.navigation,
+        SpokenAudioClass.safety,
+      ]);
+      expect(outputs, [
+        SpokenGuidanceOutput.systemFallback,
+        SpokenGuidanceOutput.natural,
+        SpokenGuidanceOutput.systemFallback,
+        SpokenGuidanceOutput.systemFallback,
+        SpokenGuidanceOutput.natural,
+      ]);
+    },
+  );
+
+  test(
     'disabling natural speech during a ride immediately uses fallback',
     () async {
       var enabled = true;
@@ -455,6 +506,7 @@ class _FakeNeuralStarter implements NeuralSpeechStarter {
 
 class _RecordingEngine implements SpokenGuidanceEngine {
   final spoken = <String>[];
+  final classes = <SpokenAudioClass>[];
 
   @override
   Future<void> configure() async {}
@@ -463,7 +515,10 @@ class _RecordingEngine implements SpokenGuidanceEngine {
   Future<void> speak(
     String phrase, {
     SpokenAudioClass audioClass = SpokenAudioClass.navigation,
-  }) async => spoken.add(phrase);
+  }) async {
+    spoken.add(phrase);
+    classes.add(audioClass);
+  }
 
   @override
   Future<void> stop() async {}

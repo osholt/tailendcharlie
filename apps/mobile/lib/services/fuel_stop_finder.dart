@@ -13,6 +13,8 @@ import 'charging_data.dart';
 import 'fuel_prices.dart';
 import 'fuel_station_catalogue.dart';
 import 'fuel_stop_ranking.dart';
+import 'group_tank_range.dart';
+import 'planned_fuel_stops.dart';
 
 /// Where to look: along the route still to ride, or around the rider.
 @immutable
@@ -77,6 +79,148 @@ class FuelStopFinder {
   fetchChargers;
   final FuelStopRankingRules rules;
   final DateTime Function() _clock;
+
+  /// Load the entire offline corridor. The relay clients cache fixed tiles
+  /// and read them serially. Charging accepts only eight per call.
+  Future<PlannedFuelStopPlan> planForRoute({
+    required List<GeoPoint> route,
+    required FuelPlanningRange range,
+    FuelCostStrategy strategy = FuelCostStrategy.saveMoney,
+    double? corridorKm,
+    double minimumSpacingFraction = 0.45,
+    double refillLitres = 14,
+    double chargeKwh = 12,
+    bool includeOptionalStop = false,
+  }) async {
+    final wanted = preference.value;
+    final corridor = FuelRouteCorridor(
+      route,
+      corridorKm ?? strategy.corridorKm,
+    );
+    final credits = <String>{};
+    final reports = <Uri>{};
+    final notes = <String>[];
+    PlannedFuelStopPlan plan(Iterable<FuelStopOption> options) => planFuelStops(
+      route: route,
+      limitingRangeKm: range.limitingRangeKm,
+      reserveKm: range.reserveKm,
+      sourceLabel: range.sourceLabel,
+      preference: wanted,
+      options: options,
+      strategy: strategy,
+      corridorKm: corridorKm,
+      minimumSpacingFraction: minimumSpacingFraction,
+      refillLitres: refillLitres,
+      chargeKwh: chargeKwh,
+      includeOptionalStop: includeOptionalStop,
+      now: _clock(),
+      attributions: credits.toList(),
+      reportErrorUrls: reports.toList(),
+      coverageCaveat: notes.join(' '),
+    );
+    if (corridor.distanceKm <= range.safeRangeKm && !includeOptionalStop) {
+      return plan(const []);
+    }
+    final layer = await catalogue();
+    if (layer.attribution.isNotEmpty) credits.add(layer.attribution);
+    if (layer.coverageCaveat.isNotEmpty) {
+      notes.add(
+        layer.coverageCaveat.contains('carry no tariff or live availability')
+            ? 'Map coverage is incomplete. Check opening hours before riding.'
+            : layer.coverageCaveat,
+      );
+    }
+    final stations = <String, FuelStation>{};
+    final tiles = <FuelPriceTile>{};
+    for (final box in corridor.boxes) {
+      for (final station in layer.within(
+        west: box.west,
+        south: box.south,
+        east: box.east,
+        north: box.north,
+        kind: wanted.isElectric
+            ? FuelStationKind.charging
+            : FuelStationKind.fuel,
+      )) {
+        stations[station.id] = station;
+      }
+      tiles.addAll(
+        fuelPriceTiles(
+          west: box.west.clamp(-180, 180),
+          south: box.south.clamp(-90, 90),
+          east: box.east.clamp(-180, 180),
+          north: box.north.clamp(-90, 90),
+          limit: 16,
+        ),
+      );
+    }
+    // For exceptionally long journeys spread the live budget along the whole
+    // ride. The bundled layer always covers every box, even after a timeout.
+    const maxTiles = 32;
+    final all = tiles.toList();
+    final selected = all.length <= maxTiles
+        ? all
+        : [
+            for (var i = 0; i < maxTiles; i++)
+              all[(i * (all.length - 1) / (maxTiles - 1)).round()],
+          ];
+    if (tiles.length > maxTiles) {
+      notes.add('Live coverage sampled along this long route.');
+    }
+    final readings = <String, ChargerReading>{};
+    FuelPriceSnapshot? snapshot;
+    final elapsed = Stopwatch()..start();
+    for (var i = 0; i < selected.length; i += 8) {
+      final batch = selected.skip(i).take(8).toList();
+      final remaining = const Duration(seconds: 15) - elapsed.elapsed;
+      try {
+        if (remaining.isNegative) {
+          throw TimeoutException('Fuel search timed out');
+        }
+        if (wanted.isElectric) {
+          if (fetchChargers == null) break;
+          for (final reading in await fetchChargers!(
+            batch,
+          ).timeout(remaining)) {
+            readings[reading.id] = reading;
+          }
+        } else {
+          final result = await fetchPrices(batch).timeout(remaining);
+          if (result.availability == FuelPriceAvailability.notOffered) break;
+          if (result.availability == FuelPriceAvailability.unavailable) {
+            notes.add('Live prices unavailable for part of the route.');
+            break;
+          }
+          if (result.snapshot.stations.isNotEmpty) {
+            snapshot = snapshot?.merge(result.snapshot) ?? result.snapshot;
+          }
+        }
+      } on Exception {
+        notes.add('Live data unavailable for part of the route.');
+        break;
+      }
+    }
+    for (final source
+        in snapshot?.sources.values ?? const <FuelPriceSource>[]) {
+      if (source.attribution.isNotEmpty) credits.add(source.attribution);
+      if (source.reportErrorUrl case final url?) reports.add(url);
+    }
+    for (final reading in readings.values) {
+      if (reading.attribution.isNotEmpty) credits.add(reading.attribution);
+    }
+    final options = wanted.isElectric
+        ? attachChargers(
+            stations: stations.values,
+            readings: readings.values.toList(),
+            preference: wanted,
+          )
+        : attachFuelPrices(
+            stations: stations.values,
+            snapshot: snapshot ?? FuelPriceSnapshot.empty,
+            preference: wanted,
+          );
+    return plan(options);
+  }
 
   Future<FuelStopSearchResult> find(FuelStopQuery query) async {
     final wanted = preference.value;

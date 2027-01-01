@@ -7,7 +7,7 @@
       name="description"
       content="Tail End Charlie's privacy policy: what data the app collects, why, how long it is kept, and your rights."
     />
-    <meta name="theme-color" content="#2f126f" />
+    <meta name="theme-color" content="#0b4f3c" />
     <meta property="og:title" content="Privacy Policy | Tail End Charlie" />
     <meta
       property="og:description"
@@ -15,19 +15,16 @@
     />
     <meta property="og:image" content="/assets/tail-end-charlie-icon.png" />
     <meta property="og:type" content="website" />
-    <link rel="icon" href="/assets/tail-end-charlie-icon.png" />
+    <link rel="icon" href="/assets/tail-end-charlie-icon-144.png" />
     <link rel="apple-touch-icon" href="/assets/tail-end-charlie-icon.png" />
-    <link rel="stylesheet" href="/styles.css" />
+    <link rel="stylesheet" href="/styles.css?v=b4e39aee" />
     <title>Privacy Policy | Tail End Charlie</title>
   </head>
   <body>
-    <div class="page-glow page-glow-top" aria-hidden="true"></div>
-    <div class="page-glow page-glow-bottom" aria-hidden="true"></div>
-
     <header class="site-header wrap">
       <a class="brand" href="/" aria-label="Tail End Charlie home">
         <img
-          src="/assets/tail-end-charlie-icon.png"
+          src="/assets/tail-end-charlie-icon-144.png"
           alt=""
           width="46"
           height="46"
@@ -35,17 +32,15 @@
         <span>Tail End Charlie</span>
       </a>
       <nav aria-label="Main navigation">
+        <a href="/planner.html">Plan a ride</a>
         <a href="/terms.html">Terms</a>
-        <a class="nav-link" href="https://github.com/osholt/tailendcharlie"
-          >GitHub</a
-        >
       </nav>
     </header>
 
     <main class="wrap legal">
       <h1>Privacy Policy</h1>
       <p class="legal-meta">
-        Effective 27 December 2026 &middot; Tail End Charlie is operated by
+        Effective 30 December 2026 &middot; Tail End Charlie is operated by
         <strong>Holt Racing Limited</strong> ("we", "us")
       </p>
 
@@ -189,6 +184,13 @@
       </p>
       <ul>
         <li>Your distance-unit and display preferences.</li>
+        <li>
+          Your passports, joined challenges, visit dates, comments and any
+          photos you choose. You can change or delete a visit by opening its
+          date. Deleting a passport leaves the visits available to other
+          lists. The app does not send your journal to event organisers,
+          include it in shared rides or sync it to the website.
+        </li>
         <li>Imported or recorded GPX route files you haven't shared.</li>
         <li>
           Places you have chosen in the app's destination search, so the search
@@ -321,6 +323,32 @@
         planner features described here, not for analytics, advertising, or
         tracking.
       </p>
+      <p id="website-passports">
+        The planner stores passports and joined challenges in this browser.
+        It uses IndexedDB for visit dates, comments and photos. You can delete
+        individual visits or use <strong>Clear local data</strong> to remove
+        the journal and your lists. These records stay separate from route
+        codes and GPX files.
+      </p>
+      <p>
+        Ride suggestions are off by default. When you enable them, the app
+        can send your current position and a suggested stop to the routing
+        service when you open the app while parked. The website uses the
+        start of your route, including a restored route, and one suggested
+        stop. The routing service uses those coordinates to estimate distance
+        and travel time. Choosing another suggestion repeats this lookup.
+        You can turn suggestions off under <strong>Passports</strong>.
+      </p>
+      <p id="website-planner-bike">
+        If you fill them in, the same browser storage also keeps your bike
+        details, your fuel settings, including any bike or rider names and tank
+        ranges you enter for a group, and the places you save. These are not
+        sent to us. They stay until you delete them or choose
+        <strong>Clear local data</strong>. A place you add to a route becomes a
+        stop and is then handled like any other stop. A route request carries
+        the road choices your bike settings lead to, such as avoiding
+        motorways.
+      </p>
       <p>
         If you select <strong>Create app code</strong>, the route name, stops
         and GPX route shape are sent to our relay and encrypted at rest. The
@@ -349,8 +377,8 @@
         queued suggestions. A failed send leaves the draft on the device.
       </p>
       <p>
-        The built-in biker café catalogue and its map locations are stored in
-        the website and matched locally in your browser. When a search does not
+        The website matches searches against its built-in places and map
+        locations in your browser. When a search does not
         match that catalogue, the submitted search text is sent to the
         destination-search service the Tail End Charlie relay advertises. That
         is our self-hosted Photon geocoder when it is available, otherwise the
@@ -406,6 +434,15 @@
         does not store it. Bundled charger locations stay on the phone; only
         the live status lookup leaves the device, and only while that layer is
         in view.
+      </p>
+      <p id="website-planner-fuel">
+        When you press <strong>Plan fuel stops</strong> in the website ride
+        planner, your browser asks the relay for prices or charger status in
+        the same coarse grid of boxes along your route. The request does not
+        contain the route line, your stops, your tank range or any name. The
+        planner also asks the relay for the current list of mountain pass
+        closures when your route crosses a known pass, without saying which
+        pass. The station list and country notes load from this website.
       </p>
 
       <h3>Device identifier</h3>
@@ -693,15 +730,15 @@
     <footer class="site-footer wrap">
       <a class="brand" href="/">
         <img
-          src="/assets/tail-end-charlie-icon.png"
+          src="/assets/tail-end-charlie-icon-144.png"
           alt=""
           width="36"
           height="36"
         />
         <span>Tail End Charlie</span>
       </a>
-      <p>Nobody gets left behind.</p>
-      <nav aria-label="Legal">
+      <nav aria-label="Footer">
+        <a href="/planner.html">Plan a ride</a>
         <a href="/privacy.html">Privacy</a>
         <a href="/terms.html">Terms</a>
         <a href="https://github.com/osholt/tailendcharlie">GitHub</a>

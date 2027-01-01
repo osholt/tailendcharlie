@@ -133,12 +133,8 @@ void main() {
       await tester.pump();
       expect(tester.widget<ListTile>(ready).selected, isFalse);
       // The leader has nobody in front to catch.
-      expect(
-        tester
-            .widget<ListTile>(find.byKey(const Key('ride-catchup-button')))
-            .enabled,
-        isFalse,
-      );
+      expect(find.byKey(const Key('ride-catchup-button')), findsNothing);
+      expect(find.byKey(const Key('ride-menu-open-roster')), findsOneWidget);
       await _tearDown(tester);
     });
 
@@ -146,7 +142,19 @@ void main() {
       final ride = await _Ride.start(tester, mode: RideCoordinationMode.solo);
       await ride.pump(tester);
       expect(find.byKey(const Key('ride-actions-alerts')), findsOneWidget);
+      final more = find.byKey(const Key('ride-more-options'));
+      await tester.ensureVisible(more);
+      await tester.pumpAndSettle();
+      await tester.tap(more);
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('ride-menu-emergency-info')), findsOneWidget);
+      expect(find.byKey(const Key('ride-menu-notifications')), findsOneWidget);
       for (final key in [
+        'ride-menu-open-roster',
+        'ride-menu-share-roster',
+        'ride-menu-share-own-number',
+        'ride-menu-share-ice-info',
+        'ride-menu-view-ice-shares',
         'ride-ready-checkin-button',
         'ride-catchup-button',
         'ride-low-fuel-button',
@@ -230,6 +238,9 @@ void main() {
       final lock = find.byKey(const Key('ride-menu-rain-lock'));
       await tester.tap(menu);
       await tester.pumpAndSettle();
+      expect(find.byKey(const Key('ride-menu-destination-0')), findsNothing);
+      expect(find.byKey(const Key('ride-menu-destination-1')), findsOneWidget);
+      expect(find.byKey(const Key('ride-menu-destination-2')), findsOneWidget);
       final off = tester.widgetList(
         find.descendant(of: lock, matching: find.byType(Icon)),
       );

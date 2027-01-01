@@ -8,9 +8,11 @@ import 'package:ride_relay/domain/imported_route.dart';
 import 'package:ride_relay/features/map/route_insights_panel.dart';
 import 'package:ride_relay/features/map/route_review_screen.dart';
 import 'package:ride_relay/services/basemap_configuration.dart';
+import 'package:ride_relay/services/group_tank_range.dart';
 import 'package:ride_relay/services/road_jurisdiction.dart';
 import 'package:ride_relay/services/route_verification.dart';
 import 'package:ride_relay/services/route_weather_service.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 const _path = [
   GeoPoint(latitude: 45.0641, longitude: 6.4078, elevationMeters: 2642),
@@ -89,6 +91,35 @@ Widget _panel({
 );
 
 void main() {
+  testWidgets('unsaved range uses the selected unit and stays on this ride', (
+    tester,
+  ) async {
+    SharedPreferences.setMockInitialValues({});
+    final weather = _Weather();
+    await tester.pumpWidget(
+      _panel(
+        now: () => DateTime.utc(2026, 1, 15),
+        weather: weather,
+        distanceUnit: DistanceUnit.miles,
+      ),
+    );
+    await tester.pumpAndSettle();
+    final button = find.byKey(const Key('planned-fuel-stops'));
+    await tester.ensureVisible(button);
+    await tester.tap(button);
+    await tester.pumpAndSettle();
+    expect(find.text('Full range (mi)'), findsOneWidget);
+    await tester.enterText(find.byKey(const Key('planned-fuel-range')), '100');
+    await tester.tap(find.text('Plan stops'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('85.0 mi safe range'), findsOneWidget);
+    expect(find.text('Within safe range on one tank.'), findsOneWidget);
+    expect(find.text('Find an optional stop'), findsOneWidget);
+    expect(find.text('Add fuel stops to route'), findsNothing);
+    expect(await BikeFuelRangeProfile.load(), isNull);
+    expect(weather.calls, 0);
+  });
+
   testWidgets('profile card follows the route countries and clears on change', (
     tester,
   ) async {

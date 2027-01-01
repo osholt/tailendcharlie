@@ -234,11 +234,18 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    SwitchListTile row(String key) =>
-        tester.widget<SwitchListTile>(find.byKey(Key(key)));
-    expect(row('intercom-duck-toggle').onChanged, isNull);
-    expect(row('intercom-sco-fallback-toggle').onChanged, isNull);
-    expect(row('intercom-hfp-preamble-toggle').onChanged, isNotNull);
+    await tester.tap(find.text('Helmet & handlebar'));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('intercom-duck-toggle')), findsNothing);
+    expect(find.byKey(const Key('intercom-sco-fallback-toggle')), findsNothing);
+    expect(
+      tester
+          .widget<SwitchListTile>(
+            find.byKey(const Key('intercom-hfp-preamble-toggle')),
+          )
+          .onChanged,
+      isNotNull,
+    );
   });
 
   testWidgets(
@@ -275,7 +282,15 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      expect(find.text('Helmet & handlebar'), findsOneWidget);
+      final headset = find.text('Helmet & handlebar');
+      expect(headset, findsOneWidget);
+      expect(
+        find.byKey(const Key('handlebar-controller-preset')),
+        findsNothing,
+      );
+      await tester.ensureVisible(headset);
+      await tester.tap(headset);
+      await tester.pumpAndSettle();
       expect(
         find.byKey(const Key('handlebar-controller-preset')),
         findsOneWidget,
@@ -286,7 +301,7 @@ void main() {
         findsOneWidget,
       );
       expect(find.byKey(const Key('test-helmet-audio-button')), findsOneWidget);
-      expect(find.byKey(const Key('crash-detection-toggle')), findsOneWidget);
+      expect(find.byKey(const Key('crash-detection-toggle')), findsNothing);
       expect(find.byKey(const Key('auto-record-rides-toggle')), findsOneWidget);
       expect(
         find.byKey(const Key('open-regional-offline-packs')),
@@ -294,7 +309,7 @@ void main() {
       );
       expect(
         find.text(
-          'Coming soon · Needs motion sensor calibration before launch. Manual SOS is always one tap away.',
+          'Automatic crash detection is unavailable. Use SOS to send an alert manually.',
         ),
         findsOneWidget,
       );
@@ -308,14 +323,9 @@ void main() {
         isTrue,
       );
 
-      final crash = tester.widget<SwitchListTile>(
-        find.byKey(const Key('crash-detection-toggle')),
-      );
       final autoRecord = tester.widget<SwitchListTile>(
         find.byKey(const Key('auto-record-rides-toggle')),
       );
-      expect(crash.value, isFalse);
-      expect(crash.onChanged, isNull);
       expect(autoRecord.value, isFalse);
 
       await tester.ensureVisible(
@@ -394,6 +404,10 @@ void main() {
       );
       await tester.pumpAndSettle();
 
+      final headset = find.text('Helmet & handlebar');
+      await tester.ensureVisible(headset);
+      await tester.tap(headset);
+      await tester.pumpAndSettle();
       await tester.ensureVisible(
         find.byKey(const Key('test-helmet-audio-button')),
       );
